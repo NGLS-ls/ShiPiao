@@ -115,7 +115,7 @@ const pad = (n) => String(n).padStart(2, '0'),
     currency,
     track: true,
   }),
-  timeNow = () => new Date().toTimeString().slice(0, 5);
+  timeNow = () => new Date().toTimeString().slice(0, 8);
 function initial(demo) {
   const d = {
     version: 3,

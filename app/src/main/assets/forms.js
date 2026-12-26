@@ -54,7 +54,7 @@ function txnDetails(t) {
         row('类型', { expense: '支出', income: '收入', transfer: '转账' }[t.type]) +
           row('分类', category(t.category)[0]) +
           row('账户', esc(acc?.name) + (t.to ? ' → ' + esc(account(t.to)?.name) : '')) +
-          row('日期', esc(t.time.replace('T', ' ').slice(0, 16))) +
+          row('日期', esc(t.time.replace('T', ' ').slice(0, 19))) +
           row('来源', esc(t.source || (t.subId ? '周期账单' : '手动记账'))) +
           (t.note ? row('备注', esc(t.note)) : ''),
       ) +
@@ -66,6 +66,20 @@ function txnDetails(t) {
   );
 }
 function entry(original = {}) {
+  const normTime = (raw, fallback) => {
+    const base = String(raw || fallback || now() + 'T' + timeNow()).trim();
+    if (base.length === 16) {
+      const fbSec = String(fallback || '').length >= 19 ? String(fallback).slice(16, 19) : ':00';
+      return base + fbSec;
+    }
+    return base.slice(0, 19);
+  };
+  const fmtTimePill = (isoStr) => {
+    const t = normTime(isoStr, draft.time);
+    const dPart = t.slice(0, 10);
+    const hms = t.slice(11, 19) || timeNow();
+    return (dPart === now() ? '今天' : dPart.slice(5, 7) + '/' + dPart.slice(8, 10)) + ' ' + hms;
+  };
   let draft = {
       type: 'expense',
       accountId: book.methods[0].id,
@@ -73,12 +87,12 @@ function entry(original = {}) {
       ...original,
     },
     expr = draft.amount ? String(draft.amount) : '';
+  draft.time = normTime(draft.time);
   const remember = () => {
-    draft.title = val('title');
-    draft.note = val('note');
-    draft.time = val('time');
-    draft.accountId = val('acct');
-    draft.to = $('#to')?.value;
+    if ($('#note')) draft.note = val('note');
+    if ($('#time')) draft.time = normTime(val('time'), draft.time);
+    if ($('#acct')) draft.accountId = val('acct');
+    if ($('#to')) draft.to = $('#to').value;
   };
   const result = () => round((expr.match(/[+-]?\d*\.?\d+/g) || []).reduce((t, x) => t + Number(x), 0));
   function tap(k) {
@@ -86,15 +100,17 @@ function entry(original = {}) {
     else if (k === '完成' || k === '再记') {
       remember();
       let n = result();
-      if (!draft.time || draft.time < '1900-01-01' || draft.time > '2200-12-31T23:59' || !ok(n))
+      if (!draft.time || draft.time < '1900-01-01' || draft.time > '2200-12-31T23:59:59' || !ok(n))
         return warn();
       if (draft.type === 'transfer' && (!draft.to || draft.to === draft.accountId))
         return toast('请选择不同的转入账户');
       if (draft.type !== 'transfer') delete draft.to;
+      let keepOrigTitle =
+        original.id && original.title && draft.category === original.category && draft.type === original.type;
       let t = {
         ...draft,
         amount: n,
-        title: draft.title || category(draft.category)[0],
+        title: keepOrigTitle ? original.title : category(draft.category)[0],
         currency:
           original.currency && draft.accountId === original.accountId
             ? original.currency
@@ -123,6 +139,13 @@ function entry(original = {}) {
     let amtEl = $('#amount');
     if (amtEl) amtEl.textContent = (symbols[cur] || '¥') + (expr || '0.00');
   }
+  function syncAcctPill(selectId, faceId) {
+    const sel = $('#' + selectId);
+    const face = $('#' + faceId);
+    if (!sel || !face) return;
+    const a = account(sel.value) || book.methods[0];
+    face.innerHTML = logo(a.icon, 20) + `<span>${esc(a.name)}</span>`;
+  }
   function updateCategoryVisuals(animatePop = false) {
     let cat = category(draft.category);
     let top = $('.entryTop');
@@ -144,21 +167,47 @@ function entry(original = {}) {
     let catName = $('#entryCatName');
     if (catName) catName.textContent = cat[0];
   }
+  const acctOptions = (selectedId) =>
+    join(
+      book.methods,
+      (a) =>
+        `<option value="${esc(a.id)}" ${String(a.id) === String(selectedId) ? 'selected' : ''}>${esc(a.name + ' · ' + a.currency)}</option>`,
+    );
   function renderModeArea() {
     let type = draft.type,
       keys = cats(type);
     if (!keys.includes(draft.category)) draft.category = keys[0];
     let host = $('#entryModeArea');
+    let barAcct = $('#entryAcctSlot');
     if (!host) return;
     if (type === 'transfer') {
-      host.innerHTML =
-        accountSelect('acct', draft.accountId, '从') +
-        accountSelect('to', draft.to || book.methods.find((x) => x.id !== draft.accountId)?.id, '到');
+      let fromAcc = account(draft.accountId) || book.methods[0];
+      let toId = draft.to || book.methods.find((x) => x.id !== fromAcc.id)?.id || fromAcc.id;
+      let toAcc = account(toId) || fromAcc;
+      draft.to = toAcc.id;
+      host.innerHTML = `<div class="transferPair">
+        <div class="entryPill acctPill"><span class="pillFace" id="acctFace">${logo(fromAcc.icon, 22)}<span>${esc(fromAcc.name)}</span></span><select id="acct" class="pillOverlay" aria-label="转出账户">${acctOptions(fromAcc.id)}</select></div>
+        <span class="transferArrow" aria-hidden="true">${icon('arrow-right')}</span>
+        <div class="entryPill acctPill"><span class="pillFace" id="toFace">${logo(toAcc.icon, 22)}<span>${esc(toAcc.name)}</span></span><select id="to" class="pillOverlay" aria-label="转入账户">${acctOptions(toAcc.id)}</select></div>
+      </div>`;
+      if (barAcct) barAcct.innerHTML = '';
+      const toEl = $('#to');
+      if (toEl) {
+        toEl.onchange = () => {
+          draft.to = toEl.value;
+          syncAcctPill('to', 'toFace');
+        };
+      }
     } else {
-      host.innerHTML =
-        `<div class="categories">${join(keys, (k) =>
+      let curAcc = account(draft.accountId) || book.methods[0];
+      host.innerHTML = `<div class="categories">${join(
+        keys,
+        (k) =>
           `<button type="button" data-cat="${k}" class="${k === draft.category ? 'on' : ''}">${logo(k, 36)}${category(k)[0]}</button>`,
-        )}</div>` + accountSelect('acct', draft.accountId);
+      )}</div>`;
+      if (barAcct) {
+        barAcct.innerHTML = `<div class="entryPill acctPill"><span class="pillFace" id="acctFace">${logo(curAcc.icon, 20)}<span>${esc(curAcc.name)}</span></span><select id="acct" class="pillOverlay" aria-label="支付账户">${acctOptions(curAcc.id)}</select></div>`;
+      }
       const grid = host.querySelector('.categories');
       if (grid) {
         grid.onclick = (e) => {
@@ -175,7 +224,13 @@ function entry(original = {}) {
       }
     }
     const acctEl = $('#acct');
-    if (acctEl) acctEl.onchange = amount;
+    if (acctEl) {
+      acctEl.onchange = () => {
+        draft.accountId = acctEl.value;
+        syncAcctPill('acct', 'acctFace');
+        amount();
+      };
+    }
     updateCategoryVisuals(false);
     amount();
   }
@@ -204,13 +259,26 @@ function entry(original = {}) {
       )}
    <div id="entryLogo">${logo(draft.category, 46)}</div><b id="entryCatName">${cat[0]}</b><h1 id="amount"></h1></div>
    <div class="entryBody"><div id="entryModeArea"></div>
-    <div class="fields"><input id="title" value="${esc(draft.title)}" maxlength="60" placeholder="商户或名称"><input id="note" maxlength="160" value="${esc(draft.note)}" placeholder="备注"></div>
-    ${field('时间', 'time', draft.time.slice(0, 16), 'datetime-local')}
+    <div class="entryBar">
+      <div id="entryAcctSlot"></div>
+      <div class="entryPill timePill"><span class="pillFace">${icon('calendar-days')}<span id="entryTimeText">${esc(fmtTimePill(draft.time))}</span></span><input id="time" type="datetime-local" step="1" class="pillOverlay" value="${esc(draft.time.slice(0, 19))}" aria-label="交易时间"></div>
+      <input id="note" class="entryPill notePill" maxlength="160" value="${esc(draft.note)}" placeholder="备注" aria-label="备注">
+    </div>
     <div class="keyboard">${join(['1', '2', '3', '删除', '4', '5', '6', '+', '7', '8', '9', '-', '.', '0', original.id ? '删除' : '再记', '完成'], (k) => btn(k === '删除' ? icon('delete') : k, () => tap(k), '', k))}</div>
     </div>`;
     },
     () => {
       renderModeArea();
+      const timeEl = $('#time');
+      if (timeEl) {
+        const onTimeChange = () => {
+          draft.time = normTime(timeEl.value, draft.time);
+          const lbl = $('#entryTimeText');
+          if (lbl) lbl.textContent = fmtTimePill(draft.time);
+        };
+        timeEl.onchange = onTimeChange;
+        timeEl.oninput = onTimeChange;
+      }
       const pillWrap = $('.entryTop .pill');
       if (pillWrap) syncPillIndicator(pillWrap, false);
     },

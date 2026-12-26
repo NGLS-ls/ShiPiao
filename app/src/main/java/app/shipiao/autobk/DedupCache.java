@@ -52,7 +52,7 @@ public final class DedupCache {
         String tKey = record.tradeNo.isEmpty() ? null : (record.sourcePkg + "|no:" + record.tradeNo);
         if (tKey != null) {
             Long prev = tradeNos.get(tKey);
-            if (prev != null && now - prev <= TRADE_NO_TTL_MS) {
+            if (prev != null && Math.abs(now - prev) <= TRADE_NO_TTL_MS) {
                 return Decision.SKIP_TRADE_NO;
             }
         }
@@ -62,8 +62,8 @@ public final class DedupCache {
         Entry prevExact = keys.get(exactKey);
         Entry prevAmt = amountKeys.get(amtKey);
 
-        boolean inExactWindow = prevExact != null && now - prevExact.timestampMs <= windowMs;
-        boolean inFuzzyWindow = prevAmt != null && now - prevAmt.timestampMs <= FUZZY_AMOUNT_TTL_MS;
+        boolean inExactWindow = prevExact != null && Math.abs(now - prevExact.timestampMs) <= windowMs;
+        boolean inFuzzyWindow = prevAmt != null && Math.abs(now - prevAmt.timestampMs) <= FUZZY_AMOUNT_TTL_MS;
 
         if (inExactWindow || inFuzzyWindow) {
             if (!dupConfirmEnabled) {
@@ -78,7 +78,7 @@ public final class DedupCache {
             // Suppress unsettled same-frame/cross-channel echoes inside BURST_TTL_MS,
             // but once the user has confirmed/ignored the first card OR enough time has elapsed,
             // surface the candidate for explicit secondary confirmation.
-            if (latest != null && !latest.settled && (now - latest.timestampMs) <= BURST_TTL_MS) {
+            if (latest != null && !latest.settled && Math.abs(now - latest.timestampMs) <= BURST_TTL_MS) {
                 return Decision.SKIP_BURST;
             }
             if (tKey != null) {

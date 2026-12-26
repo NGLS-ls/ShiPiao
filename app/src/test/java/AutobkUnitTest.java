@@ -551,6 +551,81 @@ public final class AutobkUnitTest {
             assertEq("adjusted stays false when FX missing", Boolean.FALSE, savedTxn.get("adjusted"));
         }
 
+        // 24. OCR / Bill transaction timestamp extraction (Item #7)
+        {
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.set(2026, java.util.Calendar.DECEMBER, 20, 14, 32, 18);
+            cal.set(java.util.Calendar.MILLISECOND, 0);
+            long expectedFull = cal.getTimeInMillis();
+
+            // Capture happens 6 days later (t0 ~ 2026-12-24..26), bill shows 2026-12-20 14:32:18
+            long captureMs = expectedFull + 4L * 86400_000L;
+            ParsedRecord timedWx = engine.parse(new CaptureEvent(ParsedRecord.PKG_WECHAT, "UIPageFragmentActivity",
+                    Arrays.asList("账单详情", "瑞幸咖啡", "-18.50", "当前状态 支付成功",
+                            "支付时间 2026年12月20日 14:32:18", "交易单号 4200008811223344"),
+                    ParsedRecord.CH_OCR, captureMs), wl);
+            assertNotNull("timed wx bill parsed", timedWx);
+            assertEq("timed wx bill timestamp matches receipt", expectedFull, timedWx.timestampMs);
+
+            // Next-line labeled timestamp in Alipay
+            java.util.Calendar cal2 = java.util.Calendar.getInstance();
+            cal2.set(2026, java.util.Calendar.DECEMBER, 19, 8, 5, 0);
+            cal2.set(java.util.Calendar.MILLISECOND, 0);
+            long expectedNextLine = cal2.getTimeInMillis();
+            ParsedRecord timedAli = engine.parse(new CaptureEvent(ParsedRecord.PKG_ALIPAY, "BillDetailActivity",
+                    Arrays.asList("账单详情", "麦当劳", "-32.00", "交易成功", "创建时间", "2026-12-19 08:05"),
+                    ParsedRecord.CH_OCR, captureMs), wl);
+            assertNotNull("timed alipay next-line parsed", timedAli);
+            assertEq("timed alipay next-line timestamp", expectedNextLine, timedAli.timestampMs);
+
+            // Future / impossible date falls back safely to captureMs
+            long futureFallback = RuleEngine.extractTransactionTimeMs(
+                    Arrays.asList("支付时间 2029-05-01 12:00:00"), captureMs);
+            assertEq("future date falls back", captureMs, futureFallback);
+            long invalidDateFallback = RuleEngine.extractTransactionTimeMs(
+                    Arrays.asList("支付时间 2026-02-31 12:00:00"), captureMs);
+            assertEq("invalid date falls back", captureMs, invalidDateFallback);
+        }
+
+        // 25. OCR digit accuracy guards (status bar noise, comma-decimal, lookalikes)
+        {
+            ParsedRecord noisyOcr = engine.parse(new CaptureEvent(ParsedRecord.PKG_WECHAT, "WalletPayUI",
+                    Arrays.asList("19:04", "24.0 KB/s 5G 5GA", "支付成功", "瑞幸咖啡", "¥18,50", "完成"),
+                    ParsedRecord.CH_OCR, t0), wl);
+            assertNotNull("noisy ocr comma-decimal parsed", noisyOcr);
+            assertEq("noisy ocr ignores KB/s and fixes comma-decimal", 1850L, noisyOcr.amountFen);
+
+            ParsedRecord lookalikeOcr = engine.parse(new CaptureEvent(ParsedRecord.PKG_WECHAT, "WalletPayUI",
+                    Arrays.asList("支付成功", "星巴克", "¥l2.5O", "完成"),
+                    ParsedRecord.CH_OCR, t0), wl);
+            assertNotNull("ocr lookalike parsed", lookalikeOcr);
+            assertEq("ocr lookalike l->1 O->0", 1250L, lookalikeOcr.amountFen);
+
+            ParsedRecord thousandOcr = engine.parse(new CaptureEvent(ParsedRecord.PKG_WECHAT, "WalletPayUI",
+                    Arrays.asList("支付成功", "苹果商店", "¥1,234.56", "完成"),
+                    ParsedRecord.CH_OCR, t0), wl);
+            assertNotNull("ocr thousands intact", thousandOcr);
+            assertEq("ocr thousands preserved", 123456L, thousandOcr.amountFen);
+        }
+
+        // 26. DedupCache historical timestamp safety (viewing past receipt)
+        {
+            DedupCache histDedup = new DedupCache();
+            long pastMs = t0 - 3L * 86400_000L;
+            ParsedRecord hist1 = new ParsedRecord("h-1", ParsedRecord.PKG_WECHAT, "微信",
+                    ParsedRecord.TYPE_EXPENSE, 2500L, "CNY", "瑞幸咖啡", "瑞幸咖啡", "drink", "", "",
+                    ParsedRecord.CH_OCR, "ok", pastMs, 85, ParsedRecord.STATUS_PENDING);
+            ParsedRecord hist2 = new ParsedRecord("h-2", ParsedRecord.PKG_WECHAT, "微信",
+                    ParsedRecord.TYPE_EXPENSE, 2500L, "CNY", "瑞幸咖啡", "瑞幸咖啡", "drink", "", "",
+                    ParsedRecord.CH_OCR, "ok", pastMs + 2000L, 85, ParsedRecord.STATUS_PENDING);
+            assertEq("historical first accepted", DedupCache.Decision.ACCEPT,
+                    histDedup.evaluateAndRecord(hist1, 10_000L, false, false));
+            assertEq("historical repeat deduped (window)", DedupCache.Decision.SKIP_WINDOW,
+                    histDedup.evaluateAndRecord(hist2, 10_000L, false, false));
+            assertEq("historical repeat burst with dupConfirm", DedupCache.Decision.SKIP_BURST,
+                    histDedup.evaluateAndRecord(hist2, 10_000L, true, false));
+        }
+
         System.out.println("RESULT: passed=" + passed + " failed=" + failed);
         if (failed > 0) System.exit(1);
     }

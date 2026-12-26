@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -55,9 +56,15 @@ public final class RuleEngine {
     private static final Pattern CURRENCY_AMOUNT = Pattern.compile(
             "(?:[¥￥]|CNY|RMB|人民币)\\s*([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+-−－]?\\d+(?:\\.\\d{1,2})?)");
 
-    // OCR sometimes misreads ¥ as Y / 羊 / 夫 right before XX.XX
+    // OCR sometimes misreads ¥ as Y / 羊 / 夫 right before XX.XX (left-bounded against letters)
     private static final Pattern OCR_CURRENCY_AMOUNT = Pattern.compile(
-            "(?:[¥￥Y羊夫\\$€]|CNY|RMB)\\s*([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})|[+-−－]?\\d+(?:\\.\\d{2}))");
+            "(?<![A-Za-z])(?:[¥￥Y羊夫\\$€]|CNY|RMB)\\s*([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})|[+-−－]?\\d+(?:\\.\\d{2}))");
+
+    private static final Pattern OCR_COMMA_DECIMAL = Pattern.compile(
+            "(?<![\\d,])(\\d{1,6}),(\\d{2})(?!\\d)");
+
+    private static final Pattern OCR_LOOKALIKE_NUM = Pattern.compile(
+            "([¥￥])\\s*([+-−－]?[0-9OoIlS,.]{2,12})");
 
     private static final Pattern YUAN_UNIT_AMOUNT = Pattern.compile(
             "([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+-−－]?\\d+(?:\\.\\d{1,2})?)\\s*元");
@@ -82,7 +89,17 @@ public final class RuleEngine {
 
     // FlowLedger Payment.java & Receipt.java noise / context guards
     private static final Pattern AMOUNT_NOISE_LINE = Pattern.compile(
-            "(?:余额|可用额度|剩余可用|信用额度|累计收益|昨日收益|总资产|总金额|积分抵扣|积分|立减|优惠|已省|红包抵扣|手续费|原价|合计|总计|累计|本月|月支出|月收入|满\\d|减\\d|限\\d|已记账)");
+            "(?:余额|可用额度|剩余可用|信用额度|累计收益|昨日收益|总资产|总金额|积分抵扣|积分|立减|优惠|已省|红包抵扣|手续费|原价|合计|总计|累计|本月|月支出|月收入|满\\d|减\\d|限\\d|已记账|KB/s|MB/s|B/s|5GA|4G|5G|Wi-?Fi)",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern TIME_LABEL_PREFIX = Pattern.compile(
+            "(?:支付时间|交易时间|创建时间|转账时间|收款时间|付款时间|退款时间|扣款时间|完成时间|下单时间)\\s*[:：]?\\s*(.*)$");
+
+    private static final Pattern FULL_DATE_TIME = Pattern.compile(
+            "(20\\d{2})\\s*[-/年.]\\s*(\\d{1,2})\\s*[-/月.]\\s*(\\d{1,2})\\s*日?\\s+(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:\\s*[:：]\\s*(\\d{2}))?");
+
+    private static final Pattern SHORT_DATE_TIME = Pattern.compile(
+            "(?<!\\d)(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日\\s+(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:\\s*[:：]\\s*(\\d{2}))?");
 
     private static final Pattern DATE_LIKE = Pattern.compile(
             "\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2}|\\d{1,2}:\\d{2}");
@@ -344,6 +361,7 @@ public final class RuleEngine {
 
         String merchant = extractMerchant(lines, anchorLine, joined);
         String tradeNo = extractTradeNo(joined);
+        long recordTimeMs = extractTransactionTimeMs(lines, event.timestampMs);
         MerchantRule memRule = lookupMerchantRule(merchant);
         String category = resolveCategory(merchant, joined, type, forcedCategory, memRule);
         String title = (memRule != null && !memRule.titleAlias.isEmpty())
@@ -369,7 +387,7 @@ public final class RuleEngine {
                 tradeNo,
                 event.channel,
                 summary,
-                event.timestampMs,
+                recordTimeMs,
                 confidence,
                 ParsedRecord.STATUS_PENDING,
                 accountId,
@@ -429,6 +447,7 @@ public final class RuleEngine {
 
         String merchant = extractMerchant(lines, anchorLine, joined);
         String tradeNo = extractTradeNo(joined);
+        long recordTimeMs = extractTransactionTimeMs(lines, event.timestampMs);
         MerchantRule memRule = lookupMerchantRule(merchant);
         String category = resolveCategory(merchant, joined, type, forcedCategory, memRule);
         String title = (memRule != null && !memRule.titleAlias.isEmpty())
@@ -454,7 +473,7 @@ public final class RuleEngine {
                 tradeNo,
                 event.channel,
                 summary,
-                event.timestampMs,
+                recordTimeMs,
                 confidence,
                 ParsedRecord.STATUS_PENDING,
                 accountId,
@@ -476,13 +495,131 @@ public final class RuleEngine {
         for (String line : raw) {
             String s = normalizeOne(line);
             if (isOcr) {
-                s = OCR_DECIMAL_SPACES.matcher(s).replaceAll("$1$2$3");
+                s = fixOcrAmountArtifacts(s);
             }
             if (!s.isEmpty() && s.length() <= 240) {
                 out.add(s);
             }
         }
         return out;
+    }
+
+    private static String fixOcrAmountArtifacts(String s) {
+        if (s == null || s.isEmpty()) return "";
+        String fixed = OCR_DECIMAL_SPACES.matcher(s).replaceAll("$1$2$3");
+        // Fix OCR digit lookalikes (O/o->0, I/l->1, S->5) strictly inside ¥-prefixed amount tokens
+        Matcher lm = OCR_LOOKALIKE_NUM.matcher(fixed);
+        StringBuffer sb = new StringBuffer();
+        while (lm.find()) {
+            String sym = lm.group(1);
+            String num = lm.group(2)
+                    .replace('O', '0').replace('o', '0')
+                    .replace('I', '1').replace('l', '1')
+                    .replace('S', '5');
+            lm.appendReplacement(sb, Matcher.quoteReplacement(sym + num));
+        }
+        lm.appendTail(sb);
+        fixed = sb.toString();
+        // Fix OCR mistaking decimal '.' for ',' when exactly 2 trailing digits (e.g. ¥18,50 -> ¥18.50)
+        if (fixed.contains("¥") || fixed.contains("￥") || fixed.matches("^[+-−－]?\\d{1,6},\\d{2}$")) {
+            if (!fixed.matches(".*\\d,\\d{3}.*")) {
+                fixed = OCR_COMMA_DECIMAL.matcher(fixed).replaceAll("$1.$2");
+            }
+        }
+        return fixed;
+    }
+
+    /**
+     * Extracts explicit transaction timestamp from bill/receipt lines (e.g. "支付时间 2026年12月20日 14:32:18").
+     * Falls back to capture timestamp if no valid in-range timestamp is present.
+     */
+    public static long extractTransactionTimeMs(List<String> lines, long fallbackMs) {
+        if (lines == null || lines.isEmpty()) return fallbackMs;
+        long refMs = fallbackMs > 0 ? fallbackMs : System.currentTimeMillis();
+        long minValid = refMs - 5L * 366L * 24L * 60L * 60L * 1000L;
+        long maxValid = refMs + 15L * 60L * 1000L;
+
+        // Pass 1: explicit time labels (same line or next line)
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            Matcher lm = TIME_LABEL_PREFIX.matcher(line);
+            if (lm.find()) {
+                String tail = lm.group(1).trim();
+                long ts = parseDateTimeCandidate(tail, refMs, minValid, maxValid);
+                if (ts > 0) return ts;
+                if (i + 1 < lines.size()) {
+                    ts = parseDateTimeCandidate(lines.get(i + 1), refMs, minValid, maxValid);
+                    if (ts > 0) return ts;
+                }
+            }
+        }
+
+        // Pass 2: unlabeled full date-time (YYYY-MM-DD HH:mm[:ss] or YYYY年MM月DD日 HH:mm)
+        for (String line : lines) {
+            long ts = parseFullDateTimeOnly(line, minValid, maxValid);
+            if (ts > 0) return ts;
+        }
+        return fallbackMs;
+    }
+
+    private static long parseDateTimeCandidate(String text, long refMs, long minValid, long maxValid) {
+        if (text == null || text.isEmpty()) return -1L;
+        long full = parseFullDateTimeOnly(text, minValid, maxValid);
+        if (full > 0) return full;
+        Matcher sm = SHORT_DATE_TIME.matcher(text);
+        if (sm.find()) {
+            Calendar refCal = Calendar.getInstance();
+            refCal.setTimeInMillis(refMs);
+            int year = refCal.get(Calendar.YEAR);
+            int month = Integer.parseInt(sm.group(1));
+            int day = Integer.parseInt(sm.group(2));
+            int hour = Integer.parseInt(sm.group(3));
+            int minute = Integer.parseInt(sm.group(4));
+            int sec = sm.group(5) != null ? Integer.parseInt(sm.group(5)) : 0;
+            long ts = buildValidMillis(year, month, day, hour, minute, sec);
+            if (ts > maxValid) {
+                ts = buildValidMillis(year - 1, month, day, hour, minute, sec);
+            }
+            if (ts >= minValid && ts <= maxValid) return ts;
+        }
+        return -1L;
+    }
+
+    private static long parseFullDateTimeOnly(String text, long minValid, long maxValid) {
+        if (text == null || text.isEmpty()) return -1L;
+        Matcher fm = FULL_DATE_TIME.matcher(text);
+        if (fm.find()) {
+            int year = Integer.parseInt(fm.group(1));
+            int month = Integer.parseInt(fm.group(2));
+            int day = Integer.parseInt(fm.group(3));
+            int hour = Integer.parseInt(fm.group(4));
+            int minute = Integer.parseInt(fm.group(5));
+            int sec = fm.group(6) != null ? Integer.parseInt(fm.group(6)) : 0;
+            long ts = buildValidMillis(year, month, day, hour, minute, sec);
+            if (ts >= minValid && ts <= maxValid) return ts;
+        }
+        return -1L;
+    }
+
+    private static long buildValidMillis(int year, int month, int day, int hour, int minute, int sec) {
+        if (month < 1 || month > 12 || day < 1 || day > 31
+                || hour < 0 || hour > 23 || minute < 0 || minute > 59 || sec < 0 || sec > 59) {
+            return -1L;
+        }
+        try {
+            Calendar cal = Calendar.getInstance();
+            cal.setLenient(false);
+            cal.set(Calendar.YEAR, year);
+            cal.set(Calendar.MONTH, month - 1);
+            cal.set(Calendar.DAY_OF_MONTH, day);
+            cal.set(Calendar.HOUR_OF_DAY, hour);
+            cal.set(Calendar.MINUTE, minute);
+            cal.set(Calendar.SECOND, sec);
+            cal.set(Calendar.MILLISECOND, 0);
+            return cal.getTimeInMillis();
+        } catch (IllegalArgumentException e) {
+            return -1L;
+        }
     }
 
     private static String joinLines(List<String> lines) {

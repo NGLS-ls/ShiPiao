@@ -4,11 +4,22 @@ function ticket(t) {
 }
 function budget(spent) {
   let limit = book.budget,
-    used = limit ? Math.round((100 * spent) / limit) : 0;
+    ratio = limit > 0 ? Math.min(1, Math.max(0, spent / limit)) : 0,
+    used = limit > 0 ? Math.round((100 * spent) / limit) : 0,
+    state = !limit ? 'unset' : spent > limit || used >= 100 ? 'over' : used >= 70 ? 'warn' : 'safe',
+    tag = state === 'safe' ? '充足' : state === 'warn' ? '紧迫' : state === 'over' ? '超出' : '';
+  let leftSmall = limit
+    ? '已花 ' + (book.hide ? '' : used + '% · ') + tag
+    : '已花';
+  let rightSmall = limit ? (spent > limit ? '超出预算' : '预算还剩') : '每月预算';
+  let rightVal = limit ? money(Math.abs(limit - spent)) : '点击设置';
   return btn(
-    `<span style="width:${Math.max(34, Math.min(used, 60))}%"><small>${limit ? '已花 ' + (book.hide ? '' : used + '%') : '已花'}</small>${money(spent)}</span><span><small>${limit ? (spent > limit ? '超出预算' : '预算还剩') : '每月预算'}</small>${limit ? money(Math.abs(limit - spent)) : '点击设置'}</span>`,
+    `<span class="budgetTrack" aria-hidden="true"><i class="budgetFill" data-ratio="${ratio.toFixed(4)}" style="transform:scaleX(${ratio.toFixed(4)})"></i><i class="budgetSheen"></i></span>` +
+      `<span class="budgetCol budgetLeft"><small>${leftSmall}</small><b>${money(spent)}</b></span>` +
+      `<span class="budgetCol budgetRight"><small>${rightSmall}</small><b>${rightVal}</b></span>`,
     budgetForm,
-    'budget',
+    `budget budget-${state}`,
+    '每月预算',
   );
 }
 function renderHomeUpdateBtn() {
@@ -47,7 +58,7 @@ function home() {
   let curBookName =
     typeof currentBookMeta === 'function' ? currentBookMeta().name : demo ? '示例账本' : '个人账本';
   page.style.setProperty('--h', Number(hue) || 0);
-  return `<header class="homeHead">${row(`<div><h1 id="distance">${when(focusDate)}</h1><div class="dayRow"><span id="dayLabel">${weekday(focusDate)} · ${md(focusDate)}</span>${btn(esc(curBookName) + ' ▾', booksPage, 'bookPill' + (demo ? ' isDemo' : ''), '切换或管理账本')}</div></div>`, `<div class="tools"><span id="updateSlot">${renderHomeUpdateBtn()}</span>${circ('bot', assistant, '助手')}${circ('plus', () => entry(), '记一笔')}</div>`)}
+  return `<header class="homeHead">${row(`<div><h1 id="distance">${when(focusDate)}</h1><div class="dayRow"><span id="dayLabel">${weekday(focusDate)} · ${md(focusDate)}</span>${btn(esc(curBookName) + ' ▾', booksPage, 'bookPill' + (demo ? ' isDemo' : ''), '切换或管理账本')}</div></div>`, `<div class="tools"><span id="updateSlot">${renderHomeUpdateBtn()}</span>${circ('bot', assistant, '助手')}${circ('search', search, '搜索')}</div>`)}
  </header><div id="stage"><div class="deck" ${act(openTicket)}></div><div class="scale"><div class="ruler"></div><i class="pointer"></i></div></div>
  <div class="drawer" id="homeDrawer" data-state="collapsed"><button type="button" class="handle" id="drawerHandle" aria-label="展开或收起账单抽屉" aria-expanded="false"></button>
  <div class="drawerBody" id="drawerBody">
@@ -62,7 +73,7 @@ function home() {
  ${label(
    '最近记账',
    link('去日历看全部', () => go(1)),
- )}${join(records('').slice(0, 5), (x) => receipt(x)) || empty('点右上角 ＋ 记第一笔')}
+ )}${join(records('').slice(0, 5), (x) => receipt(x)) || empty('点右下角 ＋ 记第一笔')}
  ${label('待扣账单', link(book.subs.length + ' 个周期账单', subscriptions))}${join(all, (x) => receipt(x, true)) || btn('添加周期账单', catalogPage, 'submit')}
  ${line('账本与设置', esc(curBookName), settings)}</div></div>`;
 }
@@ -160,6 +171,303 @@ function step(n) {
   }
   render();
 }
+function axisMoney(v) {
+  if (book.hide) return '••';
+  if (v <= 0) return '0';
+  if (v >= 10000) return (v / 10000).toFixed(1).replace(/\.0$/, '') + 'w';
+  if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(Math.round(v));
+}
+function fmtPct(v) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const r = Math.round(v * 10) / 10;
+  return (r > 0 ? '+' : '') + r.toFixed(Math.abs(r) >= 100 ? 0 : 1) + '%';
+}
+function renderMoreDataBody(d, isAnnual, mode) {
+  const W = 320,
+    H = 158,
+    L = 38,
+    R = 308,
+    T = 18,
+    B = 128,
+    PW = R - L,
+    PH = B - T;
+  const toX = (i, n) => (n <= 1 ? L + PW / 2 : L + (i / (n - 1)) * PW);
+  const toY = (v, maxV) => B - (maxV > 0 ? (v / maxV) * PH : 0);
+  const linePath = (pts) =>
+    pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt[0].toFixed(1)},${pt[1].toFixed(1)}`).join(' ');
+  const areaPath = (pts) =>
+    pts.length
+      ? `${linePath(pts)} L${pts[pts.length - 1][0].toFixed(1)},${B} L${pts[0][0].toFixed(1)},${B} Z`
+      : '';
+
+  if (!isAnnual) {
+    const p = month(d);
+    const totalDays = day(end(d));
+    const curDaily = Array.from({ length: totalDays }, (_, i) =>
+      total(records(p + '-' + pad(i + 1))),
+    );
+    const curSp = sum(curDaily, (x) => x);
+    const prevM = month(move(d, -1));
+    const prevTotalDays = day(end(prevM + '-01'));
+    const prevDaily = Array.from({ length: prevTotalDays }, (_, i) =>
+      total(records(prevM + '-' + pad(i + 1))),
+    );
+    const prevSp = sum(prevDaily, (x) => x);
+    const yoyM = +d.slice(0, 4) - 1 + d.slice(4, 7);
+    const yoySp = total(records(yoyM));
+    const todayM = month(now());
+    const cutoff = p === todayM ? Math.min(totalDays, day(now())) : p > todayM ? 0 : totalDays;
+    const momPct = prevSp > 0 ? ((curSp - prevSp) / prevSp) * 100 : null;
+    const yoyPct = yoySp > 0 ? ((curSp - yoySp) / yoySp) * 100 : null;
+    let peakDay = 0,
+      peakVal = 0,
+      activeDays = 0;
+    curDaily.forEach((v, idx) => {
+      if (v > 0) activeDays++;
+      if (v > peakVal) {
+        peakVal = v;
+        peakDay = idx + 1;
+      }
+    });
+    const avgDay = cutoff > 0 ? curSp / cutoff : 0;
+
+    const kpis = `<div class="moreKpis">
+      <div class="moreKpi"><small>环比上月</small><b class="${momPct == null ? '' : momPct > 0 ? 'up' : 'down'}">${momPct == null ? '上月无支出' : fmtPct(momPct)}</b></div>
+      <div class="moreKpi"><small>同比去年</small><b class="${yoyPct == null ? '' : yoyPct > 0 ? 'up' : 'down'}">${yoyPct == null ? '暂无去年' : fmtPct(yoyPct)}</b></div>
+      <div class="moreKpi"><small>${peakVal > 0 ? '峰值 ' + peakDay + '日' : '日均支出'}</small><b>${money(peakVal > 0 ? peakVal : avgDay)}</b></div>
+    </div>`;
+
+    const tickDays = [1, 8, 15, 22, totalDays];
+    const xTicks = tickDays
+      .map(
+        (dd) =>
+          `<text x="${toX(dd - 1, totalDays).toFixed(1)}" y="${H - 10}" text-anchor="middle" class="svgTick">${dd}日</text>`,
+      )
+      .join('');
+
+    if (mode === 0) {
+      const maxV = Math.max(10, peakVal, avgDay * 1.25);
+      const pts = curDaily.map((v, i) => [toX(i, totalDays), toY(v, maxV)]);
+      const avgY = toY(avgDay, maxV);
+      const yTicks = [0, maxV / 2, maxV]
+        .map(
+          (val) =>
+            `<line x1="${L}" y1="${toY(val, maxV).toFixed(1)}" x2="${R}" y2="${toY(val, maxV).toFixed(1)}" class="svgGrid"/>` +
+            `<text x="${L - 6}" y="${(toY(val, maxV) + 3.5).toFixed(1)}" text-anchor="end" class="svgTick">${esc(axisMoney(val))}</text>`,
+        )
+        .join('');
+      const peakMarker =
+        peakVal > 0
+          ? `<circle cx="${toX(peakDay - 1, totalDays).toFixed(1)}" cy="${toY(peakVal, maxV).toFixed(1)}" r="4" class="svgPeakDot"/>`
+          : '';
+      const avgLine =
+        avgDay > 0
+          ? `<line x1="${L}" y1="${avgY.toFixed(1)}" x2="${R}" y2="${avgY.toFixed(1)}" class="svgAvgLine"/>`
+          : '';
+      const svg = `<svg viewBox="0 0 ${W} ${H}" class="moreSvg" aria-label="每日支出趋势图">
+        <defs><linearGradient id="mAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6162dc" stop-opacity="0.28"/><stop offset="100%" stop-color="#6162dc" stop-opacity="0.01"/></linearGradient></defs>
+        ${yTicks}${avgLine}
+        <path d="${areaPath(pts)}" fill="url(#mAreaGrad)" class="moreArea"/>
+        <path d="${linePath(pts)}" fill="none" stroke="#6162dc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="moreLine"/>
+        ${peakMarker}${xTicks}
+      </svg>`;
+      return (
+        kpis +
+        `<div class="moreLegend"><span><i class="dot exp"></i>每日支出</span><span><i class="dot avg"></i>日均 ${money(avgDay)}</span></div>` +
+        `<div class="moreChartWrap">${svg}</div>` +
+        `<div class="moreFoot"><span>消费活跃 ${activeDays} 天</span><span>${peakVal > 0 ? '最高 ' + +p.slice(5) + '月' + peakDay + '日 ' + money(peakVal) : '本月暂无消费'}</span></div>`
+      );
+    }
+
+    // Mode 1: This month vs last month cumulative comparison
+    const curCum = [];
+    let acc = 0;
+    for (let i = 0; i < totalDays; i++) {
+      acc += curDaily[i];
+      curCum.push(acc);
+    }
+    const prevCum = [];
+    let pAcc = 0;
+    for (let i = 0; i < totalDays; i++) {
+      pAcc += i < prevTotalDays ? prevDaily[i] : 0;
+      prevCum.push(pAcc);
+    }
+    const curSlice = curCum.slice(0, Math.max(1, cutoff));
+    const maxC = Math.max(10, ...curSlice, ...prevCum);
+    const curPts = curSlice.map((v, i) => [toX(i, totalDays), toY(v, maxC)]);
+    const prevPts = prevCum.map((v, i) => [toX(i, totalDays), toY(v, maxC)]);
+    const yTicks = [0, maxC / 2, maxC]
+      .map(
+        (val) =>
+          `<line x1="${L}" y1="${toY(val, maxC).toFixed(1)}" x2="${R}" y2="${toY(val, maxC).toFixed(1)}" class="svgGrid"/>` +
+          `<text x="${L - 6}" y="${(toY(val, maxC) + 3.5).toFixed(1)}" text-anchor="end" class="svgTick">${esc(axisMoney(val))}</text>`,
+      )
+      .join('');
+    const sameDayPrev = cutoff > 0 ? prevCum[cutoff - 1] : 0;
+    const diffSameDay = curSp - sameDayPrev;
+    const svg = `<svg viewBox="0 0 ${W} ${H}" class="moreSvg" aria-label="本月与上月累计支出对比">
+      <defs><linearGradient id="cAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6162dc" stop-opacity="0.22"/><stop offset="100%" stop-color="#6162dc" stop-opacity="0.01"/></linearGradient></defs>
+      ${yTicks}
+      <path d="${linePath(prevPts)}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.65" class="moreLine"/>
+      <path d="${areaPath(curPts)}" fill="url(#cAreaGrad)" class="moreArea"/>
+      <path d="${linePath(curPts)}" fill="none" stroke="#6162dc" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" class="moreLine"/>
+      ${xTicks}
+    </svg>`;
+    return (
+      kpis +
+      `<div class="moreLegend"><span><i class="dot exp"></i>本月累计 ${money(curSp)}</span><span><i class="dot prev"></i>上月同期 ${money(sameDayPrev)}</span></div>` +
+      `<div class="moreChartWrap">${svg}</div>` +
+      `<div class="moreFoot"><span>截至 ${cutoff || 1} 日累计</span><span>较上月同期 ${diffSameDay >= 0 ? '+' : '-'}${money(Math.abs(diffSameDay))}</span></div>`
+    );
+  }
+
+  // Annual View
+  const y = d.slice(0, 4);
+  const prevY = String(+y - 1);
+  const expM = Array.from({ length: 12 }, (_, i) => total(records(y + '-' + pad(i + 1))));
+  const incM = Array.from({ length: 12 }, (_, i) => total(records(y + '-' + pad(i + 1)), 'income'));
+  const prevExpM = Array.from({ length: 12 }, (_, i) => total(records(prevY + '-' + pad(i + 1))));
+  const curSp = sum(expM, (x) => x);
+  const curInc = sum(incM, (x) => x);
+  const prevSp = sum(prevExpM, (x) => x);
+  const elapsedM = y === now().slice(0, 4) ? Math.max(1, +now().slice(5, 7)) : 12;
+  const yoyPct = prevSp > 0 ? ((curSp - prevSp) / prevSp) * 100 : null;
+  const avgMonth = curSp / elapsedM;
+  const saveRate = curInc > 0 ? Math.round(((curInc - curSp) / curInc) * 100) : null;
+  let peakM = 0,
+    peakMVal = 0;
+  expM.forEach((v, idx) => {
+    if (v > peakMVal) {
+      peakMVal = v;
+      peakM = idx + 1;
+    }
+  });
+
+  const kpis = `<div class="moreKpis">
+    <div class="moreKpi"><small>同比去年</small><b class="${yoyPct == null ? '' : yoyPct > 0 ? 'up' : 'down'}">${yoyPct == null ? '暂无去年' : fmtPct(yoyPct)}</b></div>
+    <div class="moreKpi"><small>月均支出</small><b>${money(avgMonth)}</b></div>
+    <div class="moreKpi"><small>全年结余率</small><b class="${saveRate != null && saveRate >= 0 ? 'down' : saveRate != null ? 'up' : ''}">${saveRate == null ? '—' : saveRate + '%'}</b></div>
+  </div>`;
+
+  if (mode === 0) {
+    const maxV = Math.max(10, ...expM, ...incM);
+    const expPts = expM.map((v, i) => [toX(i, 12), toY(v, maxV)]);
+    const incPts = incM.map((v, i) => [toX(i, 12), toY(v, maxV)]);
+    const yTicks = [0, maxV / 2, maxV]
+      .map(
+        (val) =>
+          `<line x1="${L}" y1="${toY(val, maxV).toFixed(1)}" x2="${R}" y2="${toY(val, maxV).toFixed(1)}" class="svgGrid"/>` +
+          `<text x="${L - 6}" y="${(toY(val, maxV) + 3.5).toFixed(1)}" text-anchor="end" class="svgTick">${esc(axisMoney(val))}</text>`,
+      )
+      .join('');
+    const xTicks = [1, 4, 7, 10, 12]
+      .map(
+        (mm) =>
+          `<text x="${toX(mm - 1, 12).toFixed(1)}" y="${H - 10}" text-anchor="middle" class="svgTick">${mm}月</text>`,
+      )
+      .join('');
+    const peakDot =
+      peakMVal > 0
+        ? `<circle cx="${toX(peakM - 1, 12).toFixed(1)}" cy="${toY(peakMVal, maxV).toFixed(1)}" r="4" class="svgPeakDot"/>`
+        : '';
+    const svg = `<svg viewBox="0 0 ${W} ${H}" class="moreSvg" aria-label="年度月度收支趋势">
+      <defs><linearGradient id="yAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6162dc" stop-opacity="0.22"/><stop offset="100%" stop-color="#6162dc" stop-opacity="0.01"/></linearGradient></defs>
+      ${yTicks}
+      <path d="${areaPath(expPts)}" fill="url(#yAreaGrad)" class="moreArea"/>
+      <path d="${linePath(incPts)}" fill="none" stroke="#3ab67c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="moreLine"/>
+      <path d="${linePath(expPts)}" fill="none" stroke="#6162dc" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" class="moreLine"/>
+      ${peakDot}${xTicks}
+    </svg>`;
+    return (
+      kpis +
+      `<div class="moreLegend"><span><i class="dot exp"></i>月度支出</span><span><i class="dot inc"></i>月度收入</span></div>` +
+      `<div class="moreChartWrap">${svg}</div>` +
+      `<div class="moreFoot"><span>${peakMVal > 0 ? '最高支出 ' + peakM + '月 ' + money(peakMVal) : '本年暂无支出'}</span><span>全年净结余 ${money(curInc - curSp)}</span></div>`
+    );
+  }
+
+  // Annual Mode 1: Month-over-Month (MoM) diverging bar chart + YoY reference dots
+  const momArr = expM.map((v, i) => {
+    const base = i === 0 ? prevExpM[11] : expM[i - 1];
+    if (base <= 0) return null;
+    return ((v - base) / base) * 100;
+  });
+  const yoyArr = expM.map((v, i) => {
+    const base = prevExpM[i];
+    if (base <= 0) return null;
+    return ((v - base) / base) * 100;
+  });
+  const zeroY = (T + B) / 2;
+  const halfH = (B - T) / 2 - 4;
+  const clampP = (p) => Math.max(-100, Math.min(100, p));
+  const stepW = PW / 12;
+  const barsSvg = momArr
+    .map((pct, i) => {
+      const cx = L + stepW * (i + 0.5);
+      const bw = Math.min(13, stepW * 0.54);
+      let barHtml = '';
+      if (pct != null && Math.abs(pct) >= 0.5) {
+        const h = Math.max(3, (Math.abs(clampP(pct)) / 100) * halfH);
+        const yPos = pct >= 0 ? zeroY - h : zeroY;
+        const cls = pct >= 0 ? 'moreDeltaBar up' : 'moreDeltaBar down';
+        barHtml = `<rect x="${(cx - bw / 2).toFixed(1)}" y="${yPos.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" class="${cls}" data-col="${i}" style="transform-origin:${cx.toFixed(1)}px ${zeroY.toFixed(1)}px"/>`;
+      }
+      let yoyDot = '';
+      if (yoyArr[i] != null) {
+        const dy = zeroY - (clampP(yoyArr[i]) / 100) * halfH;
+        yoyDot = `<circle cx="${cx.toFixed(1)}" cy="${dy.toFixed(1)}" r="2.8" class="svgYoyDot"/>`;
+      }
+      const lbl = `<text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" class="svgTick">${i + 1}</text>`;
+      return barHtml + yoyDot + lbl;
+    })
+    .join('');
+  const validMoms = momArr
+    .map((v, i) => (v == null ? null : { m: i + 1, v }))
+    .filter(Boolean);
+  const maxRise = validMoms.length ? validMoms.reduce((a, b) => (b.v > a.v ? b : a)) : null;
+  const maxDrop = validMoms.length ? validMoms.reduce((a, b) => (b.v < a.v ? b : a)) : null;
+  const svg = `<svg viewBox="0 0 ${W} ${H}" class="moreSvg" aria-label="月度环比与同比变化率">
+    <line x1="${L}" y1="${T + 4}" x2="${R}" y2="${T + 4}" class="svgGrid"/>
+    <line x1="${L}" y1="${zeroY.toFixed(1)}" x2="${R}" y2="${zeroY.toFixed(1)}" class="svgZero"/>
+    <line x1="${L}" y1="${B - 4}" x2="${R}" y2="${B - 4}" class="svgGrid"/>
+    <text x="${L - 5}" y="${T + 7}" text-anchor="end" class="svgTick">+100%</text>
+    <text x="${L - 5}" y="${(zeroY + 3).toFixed(1)}" text-anchor="end" class="svgTick">0%</text>
+    <text x="${L - 5}" y="${B - 1}" text-anchor="end" class="svgTick">-100%</text>
+    ${barsSvg}
+  </svg>`;
+  return (
+    kpis +
+    `<div class="moreLegend"><span><i class="dot up"></i>环比上升</span><span><i class="dot down"></i>环比下降</span><span><i class="dot yoy"></i>同比点位</span></div>` +
+    `<div class="moreChartWrap">${svg}</div>` +
+    `<div class="moreFoot"><span>${maxRise && maxRise.v > 0 ? '最大增幅 ' + maxRise.m + '月 ' + fmtPct(maxRise.v) : validMoms.length ? '环比均持平或下降' : '环比数据积累中'}</span><span>${maxDrop && maxDrop.v < 0 ? '最大降幅 ' + maxDrop.m + '月 ' + fmtPct(maxDrop.v) : '对比去年 ' + (yoyPct == null ? '暂无' : fmtPct(yoyPct))}</span></div>`
+  );
+}
+function renderMoreDataCard(d, isAnnual) {
+  const mode = typeof reportMoreMode === 'number' ? reportMoreMode : 0;
+  const labels = isAnnual ? ['收支趋势', '环比·同比'] : ['每日趋势', '累计对比'];
+  return `<section class="moreCard" id="moreDataCard">${row(
+    '<b>更多数据</b>',
+    pill(labels, mode, (i) => {
+      if (reportMoreMode === i) return;
+      reportMoreMode = i;
+      const cardEl = $('#moreDataCard');
+      if (cardEl) {
+        const pillWrap = cardEl.querySelector('.pill');
+        if (pillWrap) {
+          pillWrap.querySelectorAll('button').forEach((b, idx) => b.classList.toggle('current', idx === i));
+          if (typeof syncPillIndicator === 'function') syncPillIndicator(pillWrap, true);
+        }
+        const host = $('#moreDataContent');
+        if (host) {
+          host.innerHTML = renderMoreDataBody(reportDate, annual, reportMoreMode);
+          if (typeof animateMoreData === 'function') animateMoreData(host);
+        }
+      }
+    }),
+    'moreHead',
+  )}<div id="moreDataContent">${renderMoreDataBody(d, isAnnual, mode)}</div></section>`;
+}
 function donutSvg(cats, sp, count) {
   const r = 54,
     C = 2 * Math.PI * r;
@@ -249,7 +557,7 @@ function report() {
         annual ? '每月收支' : '近 6 个月',
         '<i class="legend"></i>支出　<i class="legend est"></i>预计　<i class="legend in"></i>收入',
       ) +
-        `<div class="bars">${join(bars, ([v, i, b], j) => btn(`<div><i class="barCol" data-col="${j}" style="height:${(v / max) * 100}px"></i><i class="barCol" data-col="${j}" style="bottom:${(v / max) * 100}px;height:${(b / max) * 100}px"></i><i class="barCol" data-col="${j}" style="height:${(i / max) * 100}px"></i></div>${+months[j].slice(5)}月`, () => showList(months[j], records(months[j]))))}</div>`,
+        `<div class="bars ${annual ? 'isAnnual' : ''}">${join(bars, ([v, i, b], j) => btn(`<div><i class="barCol" data-col="${j}" style="height:${(v / max) * 100}px"></i><i class="barCol" data-col="${j}" style="bottom:${(v / max) * 100}px;height:${(b / max) * 100}px"></i><i class="barCol" data-col="${j}" style="height:${(i / max) * 100}px"></i></div><span class="barLbl">${+months[j].slice(5)}月</span>`, () => showList(months[j], records(months[j]))))}</div>`,
     ) +
     card(
       label('花在哪儿', '点分类看明细') +
@@ -261,6 +569,7 @@ function report() {
             groupRows(groups((t) => t.title || category(t.category)[0]).slice(0, 10)),
         ) + card(label('币种') + groupRows(groups((t) => t.currency)))
       : '') +
+    renderMoreDataCard(d, annual) +
     card(line('周期账单', book.subs.length + ' 个', subscriptions)) +
     `</div>`
   );
@@ -268,14 +577,23 @@ function report() {
 function walletCard(a, mini = false) {
   let due = upcoming().find((s) => s.accountId === a.id && shortage(s) > 0),
     c = cardColors[a.color] || '#347cc6';
+  let topRow = mini
+    ? row(logo(a.icon, 22) + '<b>' + esc(a.name) + '</b>', '')
+    : row(
+        logo(a.icon, 30) +
+          `<span class="cardMeta"><b>${esc(a.name)}</b><small class="cardTag">${esc(a.currency)}${due ? ' · 差 ' + money(shortage(due)) : a.track === false ? ' · 不计净资产' : ''}</small></span>`,
+        `<span class="cardPeekBal">${money(a.balance, a.currency, true)}</span>`,
+        'cardTopRow',
+      );
   return btn(
-    `<div class="plastic ${a.color === 7 ? 'pale' : ''}" style="--c:${esc(c)}">${row(logo(a.icon, mini ? 22 : 30) + '<b>' + esc(a.name) + '</b>', mini ? '' : '<small>' + esc(a.currency) + '</small>')}
+    `<div class="plastic ${a.color === 7 ? 'pale' : ''}" style="--c:${esc(c)}">${topRow}
  <div><small>${mini ? '' : a.track === false ? '不跟踪余额' : '余额'}</small>${row('<strong>' + money(a.balance, a.currency, true) + '</strong>', mini ? '' : '<small>≈ ' + money(a.balance * fx(a.currency)) + '</small>')}
  <small>${due ? md(due.date) + ' 不足 · 差 ' + money(shortage(due)) : mini ? esc(a.currency) + ' · ' + money(a.balance * fx(a.currency)) : book.methods.length > 1 ? '点主卡展开 · 左右滑动换卡' : '查看账户流水　›'}</small></div></div>`,
     () => {
       if (mini) {
         active = a.id;
         walletOpen = false;
+        if (typeof walletHidden !== 'undefined') walletHidden = false;
         go(3);
       } else toggleWallet(a.id);
     },
@@ -290,10 +608,11 @@ function wallet() {
     gap = sum(upcoming(), shortage);
   let curBookName =
     typeof currentBookMeta === 'function' ? currentBookMeta().name : demo ? '示例账本' : '个人账本';
+  let hidden = typeof walletHidden !== 'undefined' && walletHidden;
   return (
     row(
       '<h1>钱包</h1>',
-      `<div class="tools">${circ('settings', settings, '设置')}${circ('plus', () => editAccount(), '新建账户')}</div>`,
+      `<div class="tools">${circ('search', search, '搜索')}${circ('settings', settings, '设置')}</div>`,
       'title',
     ) +
     `<small>净资产 ${eye()}</small><h1>${money(
@@ -304,7 +623,20 @@ function wallet() {
       'CNY',
       true,
     )}</h1><small>${book.methods.length} 个账户 · 已折算人民币　缺口 ${money(gap)}</small>
- <div class="walletDeck">${join(book.methods, (x) => walletCard(x))}</div>
+ <div class="walletBar">${btn(hidden ? '展开卡包 ▾' : '隐藏卡包 ▴', () => toggleWalletHidden(), 'walletToggle', '切换卡包隐藏或适度展开')}${btn('＋ 添加账户', () => editAccount(), 'link walletAdd')}</div>
+ <div class="walletMiniBar ${hidden ? 'show' : ''}" id="walletMiniBar">${join(book.methods, (x) =>
+   btn(
+     logo(x.icon, 20) +
+       `<span class="miniPillText"><b>${esc(x.name)}</b><small>${money(x.balance, x.currency)}</small></span>`,
+     () => {
+       active = x.id;
+       layoutWallet(true);
+     },
+     'walletMiniPill' + (x.id === active ? ' current' : ''),
+     x.name,
+   ),
+ )}</div>
+ <div class="walletDeck ${hidden ? 'isHidden' : ''}">${join(book.methods, (x) => walletCard(x))}</div>
  <div class="selectedDetails">
  <div class="operations">${join(['记一笔', '转账', '调余额', '编辑'], (s, i) => btn(icon(['plus', 'arrow-left-right', 'circle-dollar-sign', 'pencil'][i]) + s, [() => entry({ accountId: active }), () => entry({ type: 'transfer', accountId: active }), () => adjust(account(active)), () => editAccount(account(active))][i]))}</div>
  <div id="accountSummary"></div></div>

@@ -36,6 +36,7 @@ let actions = [],
   sheetCloseTimer,
   reportAnimDir = 0,
   calAnimDir = 0,
+  reportMoreMode = 0,
   navMounted = false;
 const act = (fn) => `data-a="${actions.push(fn) - 1}"`,
   btn = (html, fn, cl = '', name = '') =>
@@ -75,12 +76,12 @@ function syncNav(animate = true) {
         names,
         (s, i) => `<button type="button" data-tab="${i}" class="${i === tab ? 'selected' : ''}">${icon(ico[i])}<span>${s}</span></button>`,
       )}</div>` +
-      `<button type="button" data-nav="search" class="search" aria-label="搜索">${icon('search')}</button>`;
+      `<button type="button" data-nav="entry" class="search quickAdd" aria-label="记一笔">${icon('plus')}</button>`;
     nav.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
       if (book?.haptic) Phone.haptic();
-      if (b.dataset.nav === 'search') return search();
+      if (b.dataset.nav === 'entry') return entry(tab === 3 && active ? { accountId: active } : {});
       if (b.dataset.tab != null) go(+b.dataset.tab);
     });
   }
@@ -153,7 +154,7 @@ function receipt(t, pending = false) {
     time = pending ? t.date : t.time.slice(0, 10),
     info = pending
       ? md(time) + ' · 待扣'
-      : (time === now() ? '今天' : md(time)) + ' ' + t.time.slice(11, 16),
+      : (time === now() ? '今天' : md(time)) + ' ' + t.time.slice(11, 19),
     amt = (t.type === 'income' ? '+' : t.type === 'expense' && !isSub ? '-' : '') + money(value(t)),
     tail = t.currency !== 'CNY' ? money(t.amount, t.currency) : category(t.category)[0];
   return btn(
@@ -238,7 +239,13 @@ function closeAll(instant = false) {
   paintSheet(instant);
 }
 function back() {
-  if (!stack.length && tab === 3 && walletOpen && walletSelected) {
+  if (
+    !stack.length &&
+    tab === 3 &&
+    (typeof walletHidden === 'undefined' || !walletHidden) &&
+    walletOpen &&
+    walletSelected
+  ) {
     toggleWallet(walletSelected);
     return true;
   }
@@ -274,7 +281,13 @@ function go(i) {
     calDate = now();
     yearView = false;
   }
-  if (i === 3 && tab !== 3) walletOpen = !active;
+  if (i === tab && tab === 3 && !stack.length && typeof toggleWalletHidden === 'function') {
+    toggleWalletHidden();
+    return;
+  }
+  if (i === 3 && tab !== 3) {
+    walletOpen = !active;
+  }
   const switched = i !== tab;
   prevTab = tab;
   tab = i;
@@ -299,9 +312,13 @@ function render(keep = false, switchedTab = false) {
   if (tab === 0) {
     mountDeck();
     if (typeof mountHomeDrawer === 'function') mountHomeDrawer(keep, bodyScroll);
+    if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, switchedTab || !keep);
   }
   if (tab === 1 && typeof animateCalendar === 'function') animateCalendar(calAnimDir);
-  if (tab === 2 && typeof animateReport === 'function') animateReport(reportAnimDir);
+  if (tab === 2 && typeof animateReport === 'function') {
+    animateReport(reportAnimDir);
+    if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, true);
+  }
   if (tab === 3) layoutWallet();
   if (typeof syncAllPills === 'function') syncAllPills(page);
   if (switchedTab && !keep && typeof animateTabEntry === 'function') animateTabEntry(page);

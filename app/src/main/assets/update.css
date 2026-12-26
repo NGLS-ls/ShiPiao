@@ -829,6 +829,614 @@ aside.closing article {
   transition: transform 0.2s ease-out;
 }
 
+/* ==================== v1.0.1 Quick-Add FAB & Full-Screen 3-Pill Entry ==================== */
+nav > .search.quickAdd {
+  color: var(--ink);
+}
+nav > .search.quickAdd svg {
+  font-size: 26px;
+  stroke-width: 2.4;
+}
+article.entry {
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+article.entry .entryTop {
+  flex: none;
+  padding: calc(var(--top) + 10px) 15px 22px;
+}
+article.entry .entryTop .logo {
+  margin: 8px 0 4px;
+}
+article.entry .entryTop h1 {
+  margin-top: 4px;
+  font-size: 32px;
+}
+article.entry .entryBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: -10px;
+  padding: 14px 16px calc(var(--bottom) + 10px);
+  overflow: hidden;
+}
+#entryModeArea {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+article.entry .categories {
+  flex: 1;
+  min-height: 88px;
+  max-height: none;
+  overflow-y: auto;
+  align-content: start;
+  gap: 12px 4px;
+  padding: 4px 2px 8px;
+}
+.transferPair {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px 4px;
+}
+.transferArrow {
+  color: var(--muted);
+  font-size: 18px;
+  flex: none;
+}
+.entryBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 0 2px;
+}
+#entryAcctSlot {
+  flex: none;
+  display: flex;
+}
+#entryAcctSlot:empty {
+  display: none;
+}
+.entryPill {
+  position: relative;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 0.8px var(--line);
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+}
+.pillFace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px 0 8px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--ink);
+  pointer-events: none;
+  max-width: 148px;
+}
+.pillFace > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acctPill .logo {
+  box-shadow: none;
+}
+.timePill {
+  flex: none;
+}
+.timePill .pillFace {
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  max-width: none;
+}
+.timePill svg {
+  font-size: 14px;
+  color: var(--muted);
+}
+.pillOverlay {
+  position: absolute;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+  padding: 0;
+}
+.notePill {
+  flex: 1;
+  min-width: 64px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--card);
+}
+article.entry .keyboard {
+  flex: none;
+  margin-top: 8px;
+  gap: 7px;
+}
+article.entry .keyboard button {
+  height: clamp(44px, 5.9vh, 56px);
+}
+@media (max-height: 740px) {
+  article.entry .entryTop {
+    padding: calc(var(--top) + 6px) 15px 16px;
+  }
+  article.entry .entryTop .logo {
+    margin: 4px 0 2px;
+  }
+  article.entry .entryTop h1 {
+    font-size: 28px;
+  }
+  article.entry .entryBody {
+    padding: 10px 14px calc(var(--bottom) + 8px);
+  }
+  article.entry .keyboard button {
+    height: 42px;
+  }
+}
+
+/* ==================== v1.0.1 Wallet Disclosure & Hide/Expand Toggle ==================== */
+.walletBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 2px 8px;
+}
+.walletToggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--glass);
+  box-shadow: var(--shadow), inset 0 0 0 0.8px var(--line);
+}
+.walletAdd {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--blue);
+}
+.walletMiniBar {
+  display: none;
+}
+.walletMiniBar.show {
+  display: flex;
+  overflow-x: auto;
+  gap: 8px;
+  padding: 2px 16px 8px 0;
+  margin: 0 -16px 4px 0;
+}
+.walletMiniPill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px 7px 8px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  border: 1.5px solid transparent;
+  text-align: left;
+}
+.walletMiniPill.current {
+  border-color: var(--blue);
+}
+.walletMiniPill .logo {
+  box-shadow: none;
+}
+.miniPillText b {
+  display: block;
+  font-size: 13px;
+  line-height: 1.2;
+}
+.miniPillText small {
+  font-size: 11px;
+  margin-top: 1px;
+}
+.walletDeck {
+  margin: 6px 0 16px;
+  transition: opacity 0.24s ease;
+}
+.walletDeck.isHidden {
+  margin: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.walletDeck .plastic {
+  height: 186px;
+  padding: 15px 18px 16px;
+}
+.walletDeck .buried .plastic {
+  padding: 11px 16px;
+}
+.cardTopRow {
+  align-items: center;
+  gap: 6px;
+}
+.cardMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  margin-left: 9px;
+}
+.plastic .cardMeta b {
+  margin-left: 0;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.plastic .cardMeta .cardTag {
+  margin-left: 0;
+  font-size: 11px;
+  opacity: 0.86;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cardPeekBal {
+  margin-left: auto;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  white-space: nowrap;
+  transition: opacity 0.22s ease;
+}
+.walletDeck:not(.unfolded) .full:not(.buried) .cardPeekBal,
+.walletDeck.unfolded .full:last-child .cardPeekBal {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ==================== v1.0.1 Report Annual X-Axis Fix & More Data ==================== */
+.bars {
+  align-items: flex-end;
+}
+.bars button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  padding: 0 1px;
+}
+.bars button div {
+  width: 100%;
+  height: 108px;
+  margin-bottom: 5px;
+}
+.bars .barLbl {
+  display: block;
+  white-space: nowrap;
+  height: 16px;
+  line-height: 16px;
+  font-size: 11px;
+  text-align: center;
+}
+.bars.isAnnual .barLbl {
+  font-size: 9.5px;
+  letter-spacing: -0.5px;
+}
+.bars.isAnnual i {
+  width: 36%;
+  max-width: 8px;
+  border-radius: 3.5px;
+  margin: 0 0.5px;
+}
+.moreHead {
+  margin-bottom: 8px;
+}
+.moreHead b {
+  font-size: 17px;
+}
+.moreHead .pill button {
+  min-width: 64px;
+  height: 30px;
+  font-size: 12px;
+  padding: 0 8px;
+}
+.moreKpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.moreKpi {
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 9px 10px;
+  min-width: 0;
+}
+.moreKpi small {
+  font-size: 11px;
+  margin-bottom: 3px;
+}
+.moreKpi b {
+  font-size: 13.5px;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.moreKpi b.up {
+  color: #dc4c3e;
+}
+.dark .moreKpi b.up {
+  color: #ff7b72;
+}
+.moreKpi b.down {
+  color: var(--paid);
+}
+.moreLegend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin: 2px 2px 6px;
+}
+.moreLegend > span {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 14px;
+}
+.moreLegend .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.moreLegend .dot.exp {
+  background: #6162dc;
+}
+.moreLegend .dot.inc {
+  background: #3ab67c;
+}
+.moreLegend .dot.avg {
+  background: #f59e0b;
+}
+.moreLegend .dot.prev {
+  background: var(--muted);
+  opacity: 0.65;
+}
+.moreLegend .dot.up {
+  background: #e35d4b;
+}
+.moreLegend .dot.down {
+  background: #24a66b;
+}
+.moreLegend .dot.yoy {
+  background: #f59e0b;
+}
+.moreChartWrap {
+  width: 100%;
+  overflow: hidden;
+}
+.moreSvg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.svgGrid {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.svgZero {
+  stroke: var(--muted);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+.svgAvgLine {
+  stroke: #f59e0b;
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+  opacity: 0.85;
+}
+.svgTick {
+  fill: var(--muted);
+  font-size: 9.5px;
+}
+.svgPeakDot {
+  fill: #6162dc;
+  stroke: var(--card);
+  stroke-width: 2;
+}
+.svgYoyDot {
+  fill: #f59e0b;
+  stroke: var(--card);
+  stroke-width: 1.4;
+}
+.moreDeltaBar {
+  will-change: transform, opacity;
+}
+.moreDeltaBar.up {
+  fill: #e35d4b;
+}
+.moreDeltaBar.down {
+  fill: #24a66b;
+}
+.moreFoot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+/* ==================== v1.0.1 Multi-Color Proportional Budget Bar + Charge Motion ==================== */
+.budget {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 15px 0 2px;
+  border-radius: 15px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--b-border, var(--line));
+  background: var(--b-bg, var(--glass));
+  -webkit-mask: radial-gradient(circle at left, transparent 5.5px, #000 6.2px);
+}
+.budgetTrack {
+  position: absolute;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.budgetFill {
+  display: block;
+  position: absolute;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--b-fill, transparent);
+  box-shadow: inset -2px 0 0 var(--b-edge, transparent);
+  will-change: transform;
+}
+.budgetSheen {
+  display: block;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.48), transparent);
+  transform: translate3d(-120%, 0, 0);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.budget .budgetCol {
+  position: relative;
+  z-index: 2;
+  flex: none !important;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 11px 14px !important;
+  color: var(--b-ink, var(--ink)) !important;
+}
+.budget .budgetLeft {
+  text-align: left !important;
+}
+.budget .budgetRight {
+  text-align: right !important;
+}
+.budget .budgetCol small {
+  font-size: 11.5px;
+  color: var(--b-sub, var(--muted)) !important;
+  margin-bottom: 2px;
+  font-weight: 500;
+}
+.budget .budgetCol b {
+  font-size: clamp(14px, 4.1vw, 17px);
+  display: block;
+  white-space: nowrap;
+}
+.budget-unset {
+  --b-bg: var(--glass);
+  --b-fill: transparent;
+  --b-ink: var(--ink);
+  --b-sub: var(--muted);
+  --b-border: var(--line);
+}
+.budget-safe {
+  --b-bg: #eefaf3;
+  --b-fill: linear-gradient(90deg, #a7ecc8, #6fdba5);
+  --b-edge: rgba(16, 158, 96, 0.35);
+  --b-ink: #0b4a2d;
+  --b-sub: #1c6442;
+  --b-border: rgba(22, 163, 74, 0.28);
+}
+.budget-warn {
+  --b-bg: #fff8e6;
+  --b-fill: linear-gradient(90deg, #fde07a, #f9b934);
+  --b-edge: rgba(217, 119, 6, 0.38);
+  --b-ink: #6e300b;
+  --b-sub: #8f420f;
+  --b-border: rgba(245, 158, 11, 0.34);
+}
+.budget-over {
+  --b-bg: #fef0ee;
+  --b-fill: linear-gradient(90deg, #fca5a5, #f56c6c);
+  --b-edge: rgba(220, 38, 38, 0.4);
+  --b-ink: #721717;
+  --b-sub: #941b1b;
+  --b-border: rgba(239, 68, 68, 0.36);
+}
+.dark .budget-safe {
+  --b-bg: rgba(16, 185, 129, 0.14);
+  --b-fill: linear-gradient(90deg, rgba(16, 185, 129, 0.38), rgba(52, 211, 153, 0.52));
+  --b-edge: rgba(110, 231, 183, 0.45);
+  --b-ink: #d1fae5;
+  --b-sub: #86efac;
+  --b-border: rgba(52, 211, 153, 0.3);
+}
+.dark .budget-warn {
+  --b-bg: rgba(245, 158, 11, 0.15);
+  --b-fill: linear-gradient(90deg, rgba(245, 158, 11, 0.4), rgba(251, 191, 36, 0.54));
+  --b-edge: rgba(253, 224, 71, 0.45);
+  --b-ink: #fef3c7;
+  --b-sub: #fcd34d;
+  --b-border: rgba(251, 191, 36, 0.34);
+}
+.dark .budget-over {
+  --b-bg: rgba(239, 68, 68, 0.17);
+  --b-fill: linear-gradient(90deg, rgba(239, 68, 68, 0.46), rgba(248, 113, 113, 0.6));
+  --b-edge: rgba(252, 165, 165, 0.5);
+  --b-ink: #fee2e2;
+  --b-sub: #fca5a5;
+  --b-border: rgba(248, 113, 113, 0.38);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

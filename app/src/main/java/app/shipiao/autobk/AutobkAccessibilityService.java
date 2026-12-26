@@ -32,10 +32,10 @@ import java.util.concurrent.Executors;
 public final class AutobkAccessibilityService extends AccessibilityService {
     private static final int MAX_NODES = 260;
     private static final int MAX_DEPTH = 22;
-    private static final long OCR_COOLDOWN_SAME_CLASS_MS = 2200L;
-    private static final long OCR_COOLDOWN_NEW_CLASS_MS = 900L;
+    private static final long OCR_COOLDOWN_SAME_CLASS_MS = 1100L;
+    private static final long OCR_COOLDOWN_NEW_CLASS_MS = 700L;
     private static final long OCR_SETTLE_DELAY_MS = 350L;
-    private static final long OCR_RETRY_DELAY_MS = 800L;
+    private static final long[] OCR_PROBE_DELAYS_MS = new long[]{350L, 1100L, 2200L, 3600L};
     private static final long SELF_UI_GUARD_MS = 1800L;
     private static final long NODE_PARSE_COOLDOWN_MS = 250L;
 
@@ -232,12 +232,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             boolean isNewClass = !lastClassName.equals(lastOcrClassName);
             long cooldown = isNewClass ? OCR_COOLDOWN_NEW_CLASS_MS : OCR_COOLDOWN_SAME_CLASS_MS;
             if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || now - lastOcrTriggerMs >= cooldown) {
-                scheduleOcr(pkg, lastClassName, OCR_SETTLE_DELAY_MS, true);
+                scheduleOcr(pkg, lastClassName, OCR_SETTLE_DELAY_MS, 0);
             }
         }
     }
 
-    private void scheduleOcr(final String pkg, final String cls, long delayMs, final boolean allowRetry) {
+    private void scheduleOcr(final String pkg, final String cls, long delayMs, final int probeIndex) {
         if (!serviceActive) return;
         // Never cancel-starve an already scheduled OCR for the SAME activity class
         // (WeChat emits duplicate TYPE_WINDOW_STATE_CHANGED events for UIPageFragmentActivity!).
@@ -283,7 +283,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 lastOcrClassName = cls;
                 AutobkStore store = new AutobkStore(AutobkAccessibilityService.this);
                 RuleEngine engine = new RuleEngine(cfg.getMerchantMemory());
-                triggerScreenshotOcr(pkg, cls, whitelist, cfg, store, engine, allowRetry);
+                triggerScreenshotOcr(pkg, cls, whitelist, cfg, store, engine, probeIndex);
             }
         };
         mainHandler.postDelayed(pendingOcrRunnable, delayMs);
@@ -323,7 +323,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     || shortLower.contains("appbrand")) {
                 return false;
             }
-            // Known WeChat Pay / Bill / RedPacket Detail / Remittance / UIPageFragmentActivity windows
+            // Known WeChat Pay / Bill / RedPacket Detail / Remittance / UIPageFragmentActivity / LiteApp / Flutter windows
             boolean isWeChatPayWindow = shortLower.contains("uipagefragment")
                     || shortLower.contains("walletpay")
                     || shortLower.contains("walletorder")
@@ -337,6 +337,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     || shortLower.contains("bill")
                     || shortLower.contains("pay")
                     || shortLower.contains("canvas")
+                    || shortLower.contains("liteapp")
+                    || shortLower.contains("flutter")
+                    || shortLower.contains("webview")
                     || shortLower.contains("mock");
             if (isWeChatPayWindow) return true;
         }
@@ -367,7 +370,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     private void triggerScreenshotOcr(final String pkg, final String cls, final Set<String> whitelist,
                                       final AutobkConfig cfg, final AutobkStore store, final RuleEngine engine,
-                                      final boolean allowRetry) {
+                                      final int probeIndex) {
         try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
             takeScreenshot(Display.DEFAULT_DISPLAY, ocrExecutor, new TakeScreenshotCallback() {
@@ -417,13 +420,17 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                         if (cfg.isDebugLogEnabled()) {
                                             store.log("OCR_MISS", pkg + " [" + shortClass(cls) + "] 未命中规则");
                                         }
-                                        // Retry once on sparse/loading payment page frames
-                                        if (allowRetry && serviceActive && lines.size() <= 4) {
+                                        // Adaptive multi-probe follow-up on payment windows:
+                                        // catches in-place password/loading -> "支付成功" transitions without manual screenshot!
+                                        final int nextProbe = probeIndex + 1;
+                                        if (serviceActive && nextProbe < OCR_PROBE_DELAYS_MS.length) {
+                                            final long nextDelay = Math.max(450L,
+                                                    OCR_PROBE_DELAYS_MS[nextProbe] - OCR_PROBE_DELAYS_MS[probeIndex]);
                                             mainHandler.post(new Runnable() {
                                                 @Override
                                                 public void run() {
                                                     if (serviceActive && cls.equals(lastClassName) && !ConfirmOverlayManager.isShowing()) {
-                                                        scheduleOcr(pkg, cls, OCR_RETRY_DELAY_MS, false);
+                                                        scheduleOcr(pkg, cls, nextDelay, nextProbe);
                                                     }
                                                 }
                                             });
