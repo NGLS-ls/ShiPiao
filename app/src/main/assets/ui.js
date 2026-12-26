@@ -102,10 +102,11 @@ function syncNav(animate = true) {
 function logo(key, size = 38) {
   let spec = catalog.find((x) => x[0] === key),
     brand = Object.prototype.hasOwnProperty.call(icons, 'i-' + key),
+    catSpec = typeof hasCategory === 'function' && hasCategory(key) ? category(key) : null,
     color =
       spec?.[3] ||
       { alipay: '#1685ff', wechat: '#13b965', appstore: '#1d92fe' }[key] ||
-      category(key)[2],
+      (catSpec ? catSpec[2] : category(key)[2]),
     bare = [
       'googlegemini',
       'icloud',
@@ -117,7 +118,7 @@ function logo(key, size = 38) {
       'appstore',
       'apple',
     ].includes(key),
-    svg = brand ? icon('i-' + key) : icon(categories[key]?.[1] || key);
+    svg = brand ? icon('i-' + key) : icon(catSpec ? catSpec[1] : key);
   return `<span class="logo ${brand ? 'brand' : ''} ${key === 'googlegemini' ? 'gem' : ''}" style="--s:${size}px;--clr:${esc(color)}"><i style="${bare ? 'background:transparent;color:' + (key === 'openai' ? '#17181c' : color) : ''}">${svg}</i></span>`;
 }
 function tint(k) {
@@ -235,10 +236,14 @@ function paintSheet(instant = false) {
   if (view.scroll) $('article').scrollTop = view.scroll;
 }
 function closeAll(instant = false) {
+  if (typeof closeEntryModal === 'function') closeEntryModal();
   stack = [];
   paintSheet(instant);
 }
 function back() {
+  if (typeof closeEntryModal === 'function' && closeEntryModal()) {
+    return true;
+  }
   if (
     !stack.length &&
     tab === 3 &&

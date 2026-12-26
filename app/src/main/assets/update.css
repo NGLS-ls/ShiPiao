@@ -1437,6 +1437,698 @@ article.entry .keyboard button {
   --b-border: rgba(248, 113, 113, 0.38);
 }
 
+/* ==================== v1.0.1 Cungen 1:1 Entry, Pickers & Category Manager ==================== */
+article.entry .entryTop .pill {
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.92);
+}
+article.entry .entryTop .pill .pillThumb {
+  background: #ffffff;
+}
+article.entry .entryTop .pill button {
+  color: rgba(255, 255, 255, 0.92);
+  transition: none;
+}
+article.entry .entryTop .pill button.current {
+  color: #1a1b20;
+}
+article.entry .entryTop h1 {
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -1px;
+}
+article.entry .entryTop h1 em {
+  font-size: 0.56em;
+  font-weight: 600;
+  opacity: 0.92;
+}
+.catManageTile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.manageIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  color: var(--muted);
+  margin: 0 auto 6px;
+}
+.cgFreqWrap {
+  flex: none;
+  padding: 6px 2px 4px;
+}
+.cgFreqTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.cgFreqRow {
+  display: flex;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.cgFreqItem {
+  flex: none;
+  width: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-right: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.cgFreqItem span {
+  max-width: 56px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 4px;
+}
+.cgFreqItem.on .logo {
+  box-shadow: 0 0 0 2px #468cff;
+}
+.cgFreqItem.on span {
+  color: var(--blue);
+  font-weight: 600;
+}
+.transferCards {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 2px 8px;
+}
+.transferCard {
+  flex: 1;
+  min-width: 0;
+  background: var(--card);
+  border-radius: 20px;
+  padding: 14px 14px 16px;
+  text-align: left;
+  box-shadow: var(--shadow);
+}
+.transferCard > small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tfAcct {
+  display: flex;
+  align-items: center;
+  margin: 8px 0 6px;
+}
+.tfAcct .logo {
+  box-shadow: none;
+  margin-right: 7px;
+}
+.tfAcct b {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tfBal {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.transferCards .transferArrow {
+  margin: 0 8px;
+  font-size: 18px;
+  color: var(--muted);
+  flex: none;
+}
+
+/* ---------- Cungen Modal Overlay (Account Sheet & Date/Time Dialog) ---------- */
+.cgModal {
+  position: fixed;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.cgModal.isCenter {
+  align-items: center;
+  padding: 20px;
+}
+.cgBackdrop {
+  position: absolute;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(18, 16, 26, 0.48);
+  animation: shadeIn 0.2s ease-out both;
+}
+.cgBox {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 18px 46px rgba(10, 12, 24, 0.28);
+  animation: sheetIn 0.24s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+.cgSheetBox {
+  border-radius: 28px 28px 0 0;
+  padding: 10px 18px calc(var(--bottom) + 16px);
+  max-height: 82vh;
+  overflow-y: auto;
+}
+.cgGrab {
+  width: 38px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--muted);
+  opacity: 0.35;
+  margin: 0 auto 12px;
+}
+.cgModalTitle {
+  margin: 0 0 14px;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 700;
+}
+.cgAcctList {
+  display: flex;
+  flex-direction: column;
+}
+.cgAcctRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 18px;
+  text-align: left;
+  margin-bottom: 4px;
+}
+.cgAcctRow.selected {
+  background: var(--bg);
+}
+.cgAcctRow .logo {
+  box-shadow: none;
+  margin-right: 12px;
+}
+.cgAcctName {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cgAcctBal {
+  font-size: 15px;
+  color: var(--muted);
+  margin-left: 10px;
+  white-space: nowrap;
+}
+.cgAcctCheck {
+  color: var(--blue);
+  font-size: 19px;
+  margin-left: 8px;
+  display: inline-flex;
+}
+
+/* ---------- Material 3 Date & 24h Clock Picker ---------- */
+.cgDtBox {
+  max-width: 344px;
+  border-radius: 28px;
+  padding: 18px 18px 14px;
+  background: var(--bg);
+}
+.dark .cgDtBox {
+  background: #23242b;
+}
+.cgDtHead {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.cgDtHead small {
+  font-size: 12.5px;
+  margin-bottom: 8px;
+}
+.cgDtHeadline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cgDtHeadline b {
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+.cgIconBtn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 18px;
+}
+.cgDtSubBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 8px;
+}
+.cgMonthBtn {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 4px 6px;
+  border-radius: 10px;
+}
+.cgDtArrows {
+  display: inline-flex;
+  align-items: center;
+}
+.cgDtArrows button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  color: var(--muted);
+}
+.cgCalGrid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  row-gap: 4px;
+  text-align: center;
+  margin-bottom: 8px;
+}
+.cgCalGrid > span {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 32px;
+}
+.cgCalGrid button {
+  width: 38px;
+  height: 38px;
+  margin: 0 auto;
+  border-radius: 50%;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cgCalGrid button.isToday {
+  box-shadow: inset 0 0 0 1.4px #1668e3;
+  color: #1668e3;
+}
+.cgCalGrid button.sel {
+  background: #1668e3;
+  color: #fff;
+  font-weight: 600;
+}
+.cgYearBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+}
+.cgYearBar button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cgMonthGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 8px 2px 14px;
+}
+.cgMonthGrid button {
+  height: 40px;
+  border-radius: 14px;
+  background: var(--card);
+  font-size: 14px;
+}
+.cgMonthGrid button.on {
+  background: #1668e3;
+  color: #fff;
+  font-weight: 600;
+}
+.cgDateManual {
+  padding: 16px 2px;
+}
+.cgDateManual input {
+  background: var(--card);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  text-align-last: left;
+}
+.cgTimeBoxes {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+}
+.cgTimeBox {
+  width: 96px;
+  height: 68px;
+  border-radius: 12px;
+  background: var(--dim);
+  color: var(--ink);
+  font-size: 40px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.cgTimeBox.on {
+  background: #dce5ff;
+  color: #1a3b96;
+}
+.dark .cgTimeBox.on {
+  background: rgba(59, 130, 246, 0.28);
+  color: #bfdbfe;
+}
+.cgTimeSep {
+  font-size: 36px;
+  font-weight: 600;
+  margin: 0 8px;
+  color: var(--ink);
+}
+.cgDialWrap {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0 8px;
+}
+.cgDial {
+  position: relative;
+  width: 244px;
+  height: 244px;
+  border-radius: 50%;
+  background: var(--dim);
+  touch-action: none;
+  user-select: none;
+}
+.cgDialSvg {
+  position: absolute;
+  inset: 0;
+  top: 0;
+  left: 0;
+  width: 244px;
+  height: 244px;
+  pointer-events: none;
+}
+.cgDialNum {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  pointer-events: none;
+}
+.cgDialNum.inner {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.cgDialNum.on {
+  color: #fff;
+  font-weight: 650;
+}
+.cgTimeInputs {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 22px 0 16px;
+}
+.cgTimeInputs > div {
+  width: 72px;
+  text-align: center;
+}
+.cgTimeInputs input {
+  height: 56px;
+  font-size: 26px;
+  font-weight: 600;
+  text-align: center;
+  text-align-last: center;
+  background: var(--card);
+  border-radius: 14px;
+  padding: 0;
+}
+.cgTimeInputs small {
+  margin-top: 5px;
+  font-size: 11.5px;
+}
+.cgColon {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 54px;
+  margin: 0 6px;
+}
+.cgDtActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.cgDtRight {
+  display: inline-flex;
+  align-items: center;
+}
+.cgTxtBtn {
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1668e3;
+}
+.dark .cgTxtBtn {
+  color: #65adff;
+}
+.cgTxtBtn.muted {
+  color: var(--muted);
+}
+
+/* ---------- Cungen Category Manager & Editor ---------- */
+.catMgr {
+  background: var(--bg);
+}
+.cgMgrTop {
+  flex: none;
+  margin-bottom: 6px;
+}
+.cgMgrScroll {
+  padding-bottom: 24px;
+}
+.cgMgrTitle {
+  font-size: 32px;
+  margin: 8px 2px 8px;
+}
+.cgMgrDesc {
+  margin: 0 2px 16px !important;
+  font-size: 13.5px !important;
+  line-height: 1.55 !important;
+  color: var(--muted);
+}
+.cgMgrTabs {
+  margin-bottom: 14px;
+}
+.cgMgrTabs .pill {
+  display: inline-flex;
+}
+.cgMgrTabs .pill button {
+  min-width: 72px;
+}
+.cgCatList {
+  display: flex;
+  flex-direction: column;
+}
+.cgCatRow {
+  display: flex;
+  align-items: center;
+  background: var(--card);
+  border-radius: 20px;
+  padding: 10px 12px 10px 14px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.cgCatRow.dragging {
+  transform: scale(1.02);
+  box-shadow: 0 12px 28px rgba(18, 22, 42, 0.18);
+  z-index: 3;
+}
+.cgCatRow.isHiddenRow {
+  opacity: 0.72;
+}
+.cgCatRowMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+.cgCatRowMain .logo {
+  margin-right: 12px;
+  box-shadow: none;
+}
+.cgCatRowMain b {
+  font-size: 16px;
+  display: block;
+}
+.cgCatRowMain small {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.cgDragHandle {
+  width: 40px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  opacity: 0.6;
+  font-size: 20px;
+  touch-action: none;
+  flex: none;
+}
+.cgHidLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 14px 4px 10px;
+}
+.cgRestoreBtn {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--bg);
+  color: var(--blue);
+  flex: none;
+}
+.cgCatEdBox {
+  max-height: 88vh;
+}
+.cgCatPreview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 4px 0 14px;
+}
+.cgCatPreview b {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.cgEdSec {
+  margin-bottom: 14px;
+}
+.cgEdSec > small {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 2px 8px;
+}
+.cgNameInput {
+  background: var(--bg);
+  border-radius: 16px;
+  padding: 13px 15px;
+  font-size: 15px;
+}
+.cgSwatches {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  row-gap: 10px;
+  justify-items: center;
+}
+.cgSwatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--sw);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+}
+.cgSwatch.on {
+  box-shadow: 0 0 0 2.5px var(--card), 0 0 0 4.5px var(--ink);
+}
+.cgIconGrid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, 46px);
+  grid-auto-columns: 46px;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+}
+.cgIconCell {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cgCatHint {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 4px 2px 12px;
+}
+.cgCatFoot {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
+}
+.cgCatDanger {
+  color: #e04638;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 14px 16px 14px 6px;
+  margin-right: 10px;
+  flex: none;
+}
+.cgCatSave {
+  margin-top: 0 !important;
+  flex: 1;
+  border-radius: 999px !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
