@@ -251,17 +251,21 @@ public final class RelayHubUpdateCore {
         }
         if (doc.get("assets") instanceof List) {
             List<?> list = (List<?>) doc.get("assets");
-            Map<String, Object> first = null;
+            Map<String, Object> legacyApk = null;
             for (Object item : list) {
                 if (!(item instanceof Map)) continue;
                 Map<String, Object> m = (Map<String, Object>) item;
-                if (first == null) first = m;
-                if (PLATFORM.equalsIgnoreCase(asStr(m.get("platform")))
-                        && INSTALL_MODE.equalsIgnoreCase(asStr(m.get("install_mode")))) {
+                String plat = asStr(m.get("platform"));
+                String mode = asStr(m.get("install_mode"));
+                if (PLATFORM.equalsIgnoreCase(plat) && INSTALL_MODE.equalsIgnoreCase(mode)) {
                     return m;
                 }
+                if (legacyApk == null && plat.isEmpty() && mode.isEmpty()
+                        && asStr(m.get("filename")).toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                    legacyApk = m;
+                }
             }
-            return first;
+            return legacyApk;
         }
         return null;
     }
@@ -270,7 +274,10 @@ public final class RelayHubUpdateCore {
         if (map == null || keys == null) return 0L;
         for (String k : keys) {
             Object v = map.get(k);
-            if (v instanceof Number) return ((Number) v).longValue();
+            if (v instanceof Number) {
+                long n = ((Number) v).longValue();
+                if (n > 0L) return n;
+            }
         }
         return 0L;
     }

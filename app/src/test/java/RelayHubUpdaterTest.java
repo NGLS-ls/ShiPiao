@@ -87,6 +87,14 @@ public final class RelayHubUpdaterTest {
         Map<String, Object> assetsRes = RelayHubUpdateCore.evaluateCheckResponse(200, assetsOnlyJson, "1.0.0");
         assertEq("assets[] fallback selects android apk", "ShiPiao-1.0.1-release.apk", assetsRes.get("fileName"));
 
+        // Non-Android assets[] MUST Fail-Closed (never pick Windows .exe on Android!)
+        String winOnlyJson = "{\"status\":\"update_available\",\"latest_version\":\"1.0.1\",\"title\":\"v1.0.1\","
+                + "\"sha256sums_url\":\"https://sz.nglsls.site/ae/dashbord/api/v1/updates/shipiao/1.0.1/SHA256SUMS.txt\","
+                + "\"assets\":[{\"filename\":\"Other-1.0.1.exe\",\"platform\":\"windows\",\"install_mode\":\"portable\","
+                + "\"download_url\":\"https://sz.nglsls.site/ae/dashbord/dl/apps/shipiao/1.0.1/Other-1.0.1.exe\",\"size_bytes\":100}]}";
+        assertEq("non-android assets fail closed", "error",
+                RelayHubUpdateCore.evaluateCheckResponse(200, winOnlyJson, "1.0.0").get("status"));
+
         // Legacy asset field compatibility
         String validJson = "{\"status\":\"update_available\",\"latest_version\":\"1.0.1\",\"title\":\"v1.0.1\","
                 + "\"notes_md\":\"fix bugs\",\"sha256sums_url\":\"https://sz.nglsls.site/ae/dashbord/api/v1/updates/shipiao/1.0.1/SHA256SUMS.txt\","
