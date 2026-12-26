@@ -149,8 +149,9 @@ function animateMoreData(root = page) {
     try {
       if (typeof path.getTotalLength === 'function') len = Math.max(1, path.getTotalLength());
     } catch {}
+    const prevDash = path.style.strokeDasharray;
     path.style.strokeDasharray = `${len.toFixed(1)} ${len.toFixed(1)}`;
-    path.animate(
+    const anim = path.animate(
       [
         { strokeDashoffset: len, opacity: 0.35 },
         { strokeDashoffset: 0, opacity: 1 },
@@ -161,9 +162,12 @@ function animateMoreData(root = page) {
         easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
         fill: 'backwards',
       },
-    ).onfinish = () => {
-      if (path.style) path.style.strokeDasharray = '';
+    );
+    const restoreDash = () => {
+      if (path.style) path.style.strokeDasharray = prevDash;
     };
+    anim.onfinish = restoreDash;
+    anim.oncancel = restoreDash;
   });
   root.querySelectorAll('.moreArea').forEach((area) => {
     area.animate(

@@ -167,6 +167,7 @@ public final class AutobkOcrEngine {
                             if (!completed.compareAndSet(false, true)) return;
                             List<String> linesToReturn = null;
                             String errorToReturn = null;
+                            boolean roiHandedOff = false;
                             try {
                                 List<String> lines = groupByBaseline(result);
                                 final AmountCandidate candidate = findSuspiciousAmountBox(result);
@@ -174,6 +175,7 @@ public final class AutobkOcrEngine {
                                     // Second-pass zoomed high-contrast ROI re-read for large/glitched WeChat/Alipay amount digits
                                     final Bitmap roiBmp = buildEnhancedRoi(safeBmp, candidate.box);
                                     if (roiBmp != null) {
+                                        roiHandedOff = true;
                                         final List<String> baseLines = lines;
                                         final AtomicBoolean roiDone = new AtomicBoolean(false);
                                         final AtomicBoolean roiResourcesReleased = new AtomicBoolean(false);
@@ -198,8 +200,8 @@ public final class AutobkOcrEngine {
                                                 callback.onResult(baseLines, elapsed, null);
                                             }
                                         };
-                                        MAIN_HANDLER.postDelayed(timeoutRef[0], ROI_TIMEOUT_MS);
                                         try {
+                                            MAIN_HANDLER.postDelayed(timeoutRef[0], ROI_TIMEOUT_MS);
                                             recognizer.process(InputImage.fromBitmap(roiBmp, 0))
                                                     .addOnSuccessListener(new OnSuccessListener<Text>() {
                                                         @Override
@@ -253,8 +255,10 @@ public final class AutobkOcrEngine {
                                 linesToReturn = Collections.emptyList();
                                 errorToReturn = t.getClass().getSimpleName() + ": " + t.getMessage();
                             } finally {
-                                if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
-                                BUSY.set(false);
+                                if (!roiHandedOff) {
+                                    if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
+                                    BUSY.set(false);
+                                }
                             }
                             long elapsed = SystemClock.elapsedRealtime() - startMs;
                             callback.onResult(linesToReturn, elapsed, errorToReturn);
@@ -390,7 +394,7 @@ public final class AutobkOcrEngine {
                 }
                 if (!STRICT_CURRENCY_LINE.matcher(t).find()) continue;
                 boolean largeFont = r.height() >= 52;
-                boolean hasGlitch = t.matches(".*(?:(?<![A-Za-z])Y|[羊夫OlI]|,\\d{2}$).*");
+                boolean hasGlitch = t.matches(".*(?:(?<![A-Za-z])Y|[羊夫OlIS]|,\\d{2}$).*");
                 if ((largeFont || hasGlitch) && r.height() > bestHeight) {
                     bestHeight = r.height();
                     best = new AmountCandidate(new Rect(r), t);
