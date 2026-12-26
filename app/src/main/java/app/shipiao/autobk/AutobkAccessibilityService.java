@@ -373,10 +373,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             takeScreenshot(Display.DEFAULT_DISPLAY, ocrExecutor, new TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(ScreenshotResult result) {
-                    if (!serviceActive) return;
                     Bitmap bmp = null;
                     try (HardwareBuffer hb = result.getHardwareBuffer()) {
-                        if (hb == null) return;
+                        if (!serviceActive || hb == null) return;
                         ColorSpace cs = result.getColorSpace();
                         bmp = Bitmap.wrapHardwareBuffer(hb, cs);
                         if (bmp != null) {

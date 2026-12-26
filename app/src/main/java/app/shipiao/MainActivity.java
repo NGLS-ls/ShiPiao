@@ -190,7 +190,10 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null){
+            if(code==10)pendingBackup=null;
+            return;
+        }
         final android.net.Uri uri=data.getData();
         if(code==10){
             final String payload=pendingBackup;
