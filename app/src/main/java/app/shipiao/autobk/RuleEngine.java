@@ -54,26 +54,26 @@ public final class RuleEngine {
     }
 
     private static final Pattern CURRENCY_AMOUNT = Pattern.compile(
-            "(?:[¥￥]|CNY|RMB|人民币)\\s*([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+-−－]?\\d+(?:\\.\\d{1,2})?)");
+            "(?:[¥￥]|CNY|RMB|人民币)\\s*([+−－\\-]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+−－\\-]?\\d+(?:\\.\\d{1,2})?)");
 
     // OCR sometimes misreads ¥ as Y / 羊 / 夫 right before XX.XX (left-bounded against letters)
     private static final Pattern OCR_CURRENCY_AMOUNT = Pattern.compile(
-            "(?<![A-Za-z])(?:[¥￥Y羊夫\\$€]|CNY|RMB)\\s*([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})|[+-−－]?\\d+(?:\\.\\d{2}))");
+            "(?<![A-Za-z])(?:[¥￥Y羊夫\\$€]|CNY|RMB)\\s*([+−－\\-]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})|[+−－\\-]?\\d+(?:\\.\\d{2}))");
 
     private static final Pattern OCR_COMMA_DECIMAL = Pattern.compile(
             "(?<![\\d,])(\\d{1,6}),(\\d{2})(?!\\d)");
 
     private static final Pattern OCR_LOOKALIKE_NUM = Pattern.compile(
-            "([¥￥])\\s*([+-−－]?[0-9OoIlS,.]{2,12})");
+            "([¥￥])\\s*([+−－\\-]?[0-9OoIlS,.]{2,12})");
 
     private static final Pattern YUAN_UNIT_AMOUNT = Pattern.compile(
-            "([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+-−－]?\\d+(?:\\.\\d{1,2})?)\\s*元");
+            "([+−－\\-]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+−－\\-]?\\d+(?:\\.\\d{1,2})?)\\s*元");
 
     private static final Pattern STANDALONE_AMOUNT = Pattern.compile(
-            "^([+-−－]?\\d{1,3}(?:,\\d{3})*\\.\\d{2}|[+-−－]?\\d+\\.\\d{2})$");
+            "^([+−－\\-]?\\d{1,3}(?:,\\d{3})*\\.\\d{2}|[+−－\\-]?\\d+\\.\\d{2})$");
 
     private static final Pattern INLINE_SIGNED_AMOUNT = Pattern.compile(
-            "(?<![\\d.,])([+-−－])\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)(?![\\d.])");
+            "(?<![\\d.,])([+−－\\-])\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)(?![\\d.])");
 
     private static final Pattern TRADE_NO_PATTERN = Pattern.compile(
             "(?:交易单号|商户单号|订单号|流水号|单号)\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})");
@@ -521,7 +521,7 @@ public final class RuleEngine {
         lm.appendTail(sb);
         fixed = sb.toString();
         // Fix OCR mistaking decimal '.' for ',' when exactly 2 trailing digits (e.g. ¥18,50 -> ¥18.50)
-        if (fixed.contains("¥") || fixed.contains("￥") || fixed.matches("^[+-−－]?\\d{1,6},\\d{2}$")) {
+        if (fixed.contains("¥") || fixed.contains("￥") || fixed.matches("^[+−－\\-]?\\d{1,6},\\d{2}$")) {
             if (!fixed.matches(".*\\d,\\d{3}.*")) {
                 fixed = OCR_COMMA_DECIMAL.matcher(fixed).replaceAll("$1.$2");
             }

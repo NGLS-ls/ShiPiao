@@ -626,6 +626,32 @@ public final class AutobkUnitTest {
                     histDedup.evaluateAndRecord(hist2, 10_000L, true, false));
         }
 
+        // 27. Escaped sign character class regression ("123.45", "¥123.45", "-45.67", "A12.34")
+        {
+            ParsedRecord plainMulti = engine.parse(new CaptureEvent(ParsedRecord.PKG_WECHAT, "WalletPayUI",
+                    Arrays.asList("支付成功", "瑞幸咖啡", "123.45", "完成"),
+                    ParsedRecord.CH_OCR, t0), wl);
+            assertNotNull("unsigned 123.45 parsed", plainMulti);
+            assertEq("unsigned 123.45 not truncated to 23.45", 12345L, plainMulti.amountFen);
+
+            ParsedRecord curMulti = engine.parse(new CaptureEvent(ParsedRecord.PKG_WECHAT, "WalletPayUI",
+                    Arrays.asList("支付成功", "瑞幸咖啡", "¥123.45", "完成"),
+                    ParsedRecord.CH_OCR, t0), wl);
+            assertNotNull("currency 123.45 parsed", curMulti);
+            assertEq("currency 123.45 exact", 12345L, curMulti.amountFen);
+
+            ParsedRecord negAmt = engine.parse(new CaptureEvent(ParsedRecord.PKG_WECHAT, "UIPageFragmentActivity",
+                    Arrays.asList("账单详情", "麦当劳", "-45.67", "当前状态 支付成功"),
+                    ParsedRecord.CH_OCR, t0), wl);
+            assertNotNull("signed -45.67 parsed", negAmt);
+            assertEq("signed -45.67 exact", 4567L, negAmt.amountFen);
+
+            assertNull("prefixed letter A12.34 rejected as bare amount", engine.parse(
+                    new CaptureEvent(ParsedRecord.PKG_WECHAT, "WalletPayUI",
+                            Arrays.asList("支付成功", "瑞幸咖啡", "A12.34", "完成"),
+                            ParsedRecord.CH_OCR, t0), wl));
+        }
+
         System.out.println("RESULT: passed=" + passed + " failed=" + failed);
         if (failed > 0) System.exit(1);
     }

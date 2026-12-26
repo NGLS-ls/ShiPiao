@@ -105,10 +105,11 @@ function entry(original = {}) {
       if (draft.type === 'transfer' && (!draft.to || draft.to === draft.accountId))
         return toast('请选择不同的转入账户');
       if (draft.type !== 'transfer') delete draft.to;
+      let origCatDefault = original.category ? category(original.category)[0] : '';
       let keepOrigTitle =
-        original.title &&
-        (!original.category || draft.category === original.category) &&
-        (!original.type || draft.type === original.type);
+        !!original.title &&
+        (original.title !== origCatDefault ||
+          (draft.category === original.category && draft.type === original.type));
       let t = {
         ...draft,
         amount: n,
