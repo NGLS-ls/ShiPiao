@@ -1,0 +1,228 @@
+package app.shipiao;
+
+import app.shipiao.autobk.MiniJson;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Pure-JVM security, SemVer, SHA256SUMS.txt parsing, and response evaluation logic
+ * shared by RelayHubUpdater and offline JVM unit tests.
+ */
+public final class RelayHubUpdateCore {
+    public static final String BASE_URL = "https://sz.nglsls.site/ae/dashbord";
+    public static final String TRUSTED_HOST = "sz.nglsls.site";
+    public static final String TRUSTED_PREFIX = "/ae/dashbord/";
+    public static final String APP_SLUG = "shipiao";
+    public static final String CHANNEL = "stable";
+    public static final String PLATFORM = "android";
+    public static final String ARCH = "any";
+    public static final String INSTALL_MODE = "apk";
+
+    private RelayHubUpdateCore() {}
+
+    public static boolean isTrustedUrl(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 2048) return false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c <= 0x20 || c == 0x7F) return false;
+        }
+        try {
+            URI uri = new URI(raw);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            if (uri.getUserInfo() != null) return false;
+            String h = uri.getHost();
+            if (h == null || !TRUSTED_HOST.equalsIgnoreCase(h)) return false;
+            int port = uri.getPort();
+            if (port != -1 && port != 443) return false;
+            String path = uri.getRawPath();
+            if (path == null || !path.startsWith(TRUSTED_PREFIX) || path.contains("..")) return false;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static int compareSemVer(String a, String b) {
+        int[] pa = parseSemVerParts(a);
+        int[] pb = parseSemVerParts(b);
+        for (int i = 0; i < 3; i++) {
+            if (pa[i] != pb[i]) return Integer.compare(pa[i], pb[i]);
+        }
+        return 0;
+    }
+
+    private static int[] parseSemVerParts(String v) {
+        int[] out = new int[]{0, 0, 0};
+        if (v == null) return out;
+        String clean = v.trim();
+        if (clean.startsWith("v") || clean.startsWith("V")) clean = clean.substring(1);
+        int dash = clean.indexOf('-');
+        if (dash >= 0) clean = clean.substring(0, dash);
+        int plus = clean.indexOf('+');
+        if (plus >= 0) clean = clean.substring(0, plus);
+        String[] parts = clean.split("\\.");
+        for (int i = 0; i < Math.min(3, parts.length); i++) {
+            try {
+                out[i] = Integer.parseInt(parts[i].trim());
+            } catch (NumberFormatException ignored) {
+                out[i] = 0;
+            }
+        }
+        return out;
+    }
+
+    public static String parseSha256Sums(String content, String targetFileName) {
+        if (content == null || targetFileName == null || targetFileName.trim().isEmpty()) return null;
+        String cleanContent = content;
+        if (!cleanContent.isEmpty() && cleanContent.charAt(0) == '\uFEFF') {
+            cleanContent = cleanContent.substring(1);
+        }
+        String want = targetFileName.trim();
+        String[] lines = cleanContent.split("\\r?\\n");
+        for (String rawLine : lines) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int sep = -1;
+            for (int i = 0; i < line.length(); i++) {
+                if (Character.isWhitespace(line.charAt(i))) {
+                    sep = i;
+                    break;
+                }
+            }
+            if (sep != 64) continue;
+            String hash = line.substring(0, 64).toLowerCase(Locale.ROOT);
+            if (!isHex64(hash)) continue;
+            String rest = line.substring(sep).trim();
+            if (rest.startsWith("*")) rest = rest.substring(1).trim();
+            if (rest.startsWith("./")) rest = rest.substring(2);
+            if (want.equals(rest)) {
+                return hash;
+            }
+        }
+        return null;
+    }
+
+    public static boolean isHex64(String s) {
+        if (s == null || s.length() != 64) return false;
+        for (int i = 0; i < 64; i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    public static String mapHttpErrorStatus(int httpCode) {
+        if (httpCode == 401 || httpCode == 403) return "auth_required";
+        return "error";
+    }
+
+    public static boolean isZipApkMagic(byte[] header, int len) {
+        return header != null && len >= 4
+                && header[0] == 0x50
+                && header[1] == 0x4B
+                && header[2] == 0x03
+                && header[3] == 0x04;
+    }
+
+    public static String safeFileName(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        int slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+        if (slash >= 0) trimmed = trimmed.substring(slash + 1);
+        if (trimmed.isEmpty() || trimmed.contains("..") || !trimmed.matches("^[A-Za-z0-9._-]{1,128}$")) {
+            return "";
+        }
+        return trimmed;
+    }
+
+    public static String resolveUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return "";
+        String u = rawUrl.trim();
+        if (u.startsWith("https://") || u.startsWith("http://")) return u;
+        if (u.startsWith("/")) return "https://" + TRUSTED_HOST + u;
+        return BASE_URL + "/" + u;
+    }
+
+    public static boolean verifyDigestConstantTime(String actualHex, String expectedHex) {
+        if (!isHex64(actualHex) || !isHex64(expectedHex)) return false;
+        byte[] a = actualHex.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII);
+        byte[] b = expectedHex.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII);
+        return MessageDigest.isEqual(a, b);
+    }
+
+    public static Map<String, Object> evaluateCheckResponse(int httpCode, String body, String currentVersion) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("currentVersion", currentVersion == null ? "0.0.0" : currentVersion);
+        if (httpCode != 200) {
+            String mapped = mapHttpErrorStatus(httpCode);
+            out.put("status", mapped);
+            out.put("message", "auth_required".equals(mapped)
+                    ? "更新服务需要鉴权（HTTP " + httpCode + "）"
+                    : "检查更新失败（HTTP " + httpCode + "）");
+            return out;
+        }
+        try {
+            Map<String, Object> doc = MiniJson.parseObject(body == null ? "" : body);
+            String srvStatus = asStr(doc.get("status"));
+            String latest = asStr(doc.get("latest_version"));
+            if (!"update_available".equals(srvStatus) || latest.isEmpty()
+                    || compareSemVer(latest, currentVersion) <= 0) {
+                out.put("status", "up_to_date");
+                out.put("latestVersion", latest.isEmpty() ? currentVersion : latest);
+                out.put("message", "已是最新版本");
+                return out;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> asset = doc.get("asset") instanceof Map ? (Map<String, Object>) doc.get("asset") : null;
+            String dlRaw = asset != null && !asStr(asset.get("download_url")).isEmpty()
+                    ? asStr(asset.get("download_url")) : asStr(doc.get("download_url"));
+            String sumsRaw = !asStr(doc.get("sha256sums_url")).isEmpty()
+                    ? asStr(doc.get("sha256sums_url"))
+                    : (BASE_URL + "/api/v1/updates/" + APP_SLUG + "/" + latest + "/SHA256SUMS.txt");
+            String dl = resolveUrl(dlRaw);
+            String sums = resolveUrl(sumsRaw);
+            String fname = safeFileName(asset != null && !asStr(asset.get("filename")).isEmpty()
+                    ? asStr(asset.get("filename")) : asStr(doc.get("filename")));
+            if (fname.isEmpty() && !dl.isEmpty()) {
+                int idx = dl.lastIndexOf('/');
+                if (idx >= 0) fname = safeFileName(dl.substring(idx + 1));
+            }
+            if (!isTrustedUrl(dl) || !isTrustedUrl(sums) || fname.isEmpty()) {
+                out.put("status", "error");
+                out.put("message", "更新地址未通过安全白名单校验");
+                return out;
+            }
+            String metaSha = asset != null && !asStr(asset.get("sha256")).isEmpty()
+                    ? asStr(asset.get("sha256")).toLowerCase(Locale.ROOT)
+                    : asStr(doc.get("sha256")).toLowerCase(Locale.ROOT);
+            long fsize = asset != null && asset.get("size") instanceof Number
+                    ? ((Number) asset.get("size")).longValue()
+                    : (doc.get("size") instanceof Number ? ((Number) doc.get("size")).longValue() : 0L);
+
+            out.put("status", "update_available");
+            out.put("latestVersion", latest);
+            out.put("title", !asStr(doc.get("title")).isEmpty() ? asStr(doc.get("title")) : ("发现新版本 v" + latest));
+            out.put("notes", asStr(doc.get("notes_md")));
+            out.put("fileName", fname);
+            out.put("fileSize", Long.valueOf(fsize));
+            out.put("downloadUrl", dl);
+            out.put("sha256sumsUrl", sums);
+            out.put("sha256", isHex64(metaSha) ? metaSha : "");
+            out.put("message", "发现新版本 v" + latest);
+            return out;
+        } catch (Exception e) {
+            out.put("status", "error");
+            out.put("message", "解析更新响应失败");
+            return out;
+        }
+    }
+
+    private static String asStr(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
+    }
+}

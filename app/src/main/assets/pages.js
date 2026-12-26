@@ -11,6 +11,20 @@ function budget(spent) {
     'budget',
   );
 }
+function renderHomeUpdateBtn() {
+  const u = typeof appUpdate === 'object' && appUpdate ? appUpdate : { status: 'idle' };
+  const activeStatuses = ['update_available', 'downloading', 'verifying', 'ready', 'permission_required'];
+  if (!activeStatuses.includes(u.status)) return '';
+  const text =
+    u.status === 'downloading'
+      ? (u.progress || 0) + '%'
+      : u.status === 'verifying'
+        ? '校验'
+        : u.status === 'ready' || u.status === 'permission_required'
+          ? '安装'
+          : '更新';
+  return btn(esc(text), updateSheet, 'updateChip', '发现新版本，点击更新');
+}
 function home() {
   let all = upcoming(),
     t = all.find((x) => x.date === focusDate) || records(focusDate)[0],
@@ -33,7 +47,7 @@ function home() {
   let curBookName =
     typeof currentBookMeta === 'function' ? currentBookMeta().name : demo ? '示例账本' : '个人账本';
   page.style.setProperty('--h', Number(hue) || 0);
-  return `<header class="homeHead">${row(`<div><h1 id="distance">${when(focusDate)}</h1><div class="dayRow"><span id="dayLabel">${weekday(focusDate)} · ${md(focusDate)}</span>${btn(esc(curBookName) + ' ▾', booksPage, 'bookPill' + (demo ? ' isDemo' : ''), '切换或管理账本')}</div></div>`, `<div class="tools">${circ('bot', assistant, '助手')}${circ('plus', () => entry(), '记一笔')}</div>`)}
+  return `<header class="homeHead">${row(`<div><h1 id="distance">${when(focusDate)}</h1><div class="dayRow"><span id="dayLabel">${weekday(focusDate)} · ${md(focusDate)}</span>${btn(esc(curBookName) + ' ▾', booksPage, 'bookPill' + (demo ? ' isDemo' : ''), '切换或管理账本')}</div></div>`, `<div class="tools"><span id="updateSlot">${renderHomeUpdateBtn()}</span>${circ('bot', assistant, '助手')}${circ('plus', () => entry(), '记一笔')}</div>`)}
  </header><div id="stage"><div class="deck" ${act(openTicket)}></div><div class="scale"><div class="ruler"></div><i class="pointer"></i></div></div>
  <div class="drawer" id="homeDrawer" data-state="collapsed"><button type="button" class="handle" id="drawerHandle" aria-label="展开或收起账单抽屉" aria-expanded="false"></button>
  <div class="drawerBody" id="drawerBody">

@@ -14,6 +14,7 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private WebView web;
     private AssistantClient assistant;
+    private RelayHubUpdater updater;
     private void relay(String callback, String data){
         runOnUiThread(()->js("window."+callback+" && "+callback+"("+JSONObject.quote(data)+")"));
     }
@@ -59,12 +60,15 @@ public final class MainActivity extends Activity {
         web.addJavascriptInterface(new AutomationPanel(this, data->relay("testResult",data)),"Automation");
         assistant=new AssistantClient(this,data->relay("assistantResult",data));
         web.addJavascriptInterface(assistant,"Online");
+        updater=new RelayHubUpdater(this,data->relay("updateState",data));
+        web.addJavascriptInterface(updater,"Updater");
         synchronized(LedgerBridge.LOCK){LedgerBridge.listener=updated;}
         web.loadUrl("file:///android_asset/index.html");
     }
     @Override protected void onResume(){super.onResume(); js("window.refresh && refresh(false)");}
     @Override protected void onDestroy(){
         synchronized(LedgerBridge.LOCK){if(LedgerBridge.listener==updated)LedgerBridge.listener=null;}
+        if(updater!=null)updater.close();
         assistant.close(); web.destroy(); web=null; super.onDestroy();
     }
     @Override public void onBackPressed(){

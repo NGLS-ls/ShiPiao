@@ -1,6 +1,26 @@
 'use strict';
 let bookId = 'personal',
-  booksList = [];
+  booksList = [],
+  appUpdate = { status: 'idle', currentVersion: '1.0.0', progress: 0, message: '' };
+function updateState(raw) {
+  try {
+    appUpdate = JSON.parse(raw);
+  } catch (e) {
+    return;
+  }
+  const slot = $('#updateSlot');
+  if (slot && typeof renderHomeUpdateBtn === 'function') {
+    slot.innerHTML = renderHomeUpdateBtn();
+  }
+  const live = $('#updateSheetLive');
+  if (live && typeof renderUpdateSheetBody === 'function') {
+    live.innerHTML = renderUpdateSheetBody();
+  }
+  const badge = $('#settingsUpdateBadge');
+  if (badge && typeof updateBadgeLabel === 'function') {
+    badge.textContent = updateBadgeLabel();
+  }
+}
 function insets() {
   let root = document.documentElement.style;
   root.setProperty('--top', Phone.top() + 'px');
@@ -121,6 +141,16 @@ function refresh(changed) {
 try {
   insets();
   loadBooks();
+  if (typeof Updater !== 'undefined') {
+    try {
+      appUpdate = JSON.parse(Updater.state());
+    } catch (ignored) {}
+    setTimeout(() => {
+      try {
+        Updater.check(true);
+      } catch (ignored) {}
+    }, 1200);
+  }
   readBook('personal');
   switchBook(Phone.currentBook ? Phone.currentBook() : Phone.demo());
 } catch (e) {
