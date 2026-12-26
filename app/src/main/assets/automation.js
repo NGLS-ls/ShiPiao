@@ -1,9 +1,9 @@
 'use strict';
 const autoState = () => JSON.parse(Automation.state());
 const ready = (x) =>
-  x.enabled &&
-  (x.wx || x.ali) &&
-  ((x.a11y && (x.nodes || x.ocr)) || ((x.listener || x.a11y) && x.notify));
+  !!(x.enabled && x.ready &&
+    ((x.wx && x.wxVersion && x.wxTrusted) || (x.ali && x.aliVersion && x.aliTrusted)) &&
+    ((x.a11y && (x.nodes || x.ocr)) || ((x.connected || x.a11y) && x.notify)));
 const autoStatus = () => {
   let x = autoState();
   return x.pending ? x.pending + ' 笔待核对' : !x.enabled ? '未启用' : ready(x) ? '已启用' : '待配置';
@@ -50,7 +50,7 @@ function autoPage() {
           );
         if (k === 'ocr' && !cfg.ocr)
           return confirmAction(
-            '支付页文字无法读取时，将截取当前支付画面并在本机识别，不保存图片。',
+            '将对已确认来源的支付结果和微信红包详情进行本机截图识别。Android 11–13 使用整屏截图，请避免显示其他敏感内容。图片不会保存。',
             () => {
               back();
               change();
@@ -59,7 +59,8 @@ function autoPage() {
           );
         if (k === 'popup' && cfg.popup)
           return confirmAction(
-            '识别到支付成功时将直接写入个人账本。疑似重复仍按二次确认设置处理。',
+            '仅有已绑定账户、交易单号和近期交易时间的支付成功记录或微信红包可直接写入「' +
+              (cfg.defaultLedgerName || '个人账本') + '」。通知、截图、缺少凭证和疑似重复仍需核对。',
             () => {
               back();
               change();
@@ -122,13 +123,14 @@ function autoPage() {
       ) +
       label('支付来源', ok ? '可以识别' : cfg.enabled ? '请检查权限和来源' : '已暂停') +
       card(toggleSource('wx', '微信', 'wechat') + toggleSource('ali', '支付宝', 'alipay')) +
+      '<p>请确认本人安装的应用及版本。首次使用、签名或版本变化后需重新确认。微信红包请打开详情页，核对本人实收或发出金额。</p>' +
       label('识别与入账') +
       card(
-        toggle('nodes', '支付页面', '读取支付完成页与账单详情页') +
+        toggle('nodes', '支付页面', '识别支付结果、账单和微信红包详情') +
           toggle('notify', '支付通知', '识别微信、支付宝的收付款凭证') +
-          toggle('ocr', '离线 OCR', '微信屏蔽节点时自动截屏离线识别') +
+          toggle('ocr', '离线 OCR', '在支持的支付或红包详情页截图识别') +
           toggle('popup', '确认后入账', '确认时可改金额、分类、账本和账户') +
-          toggle('duplicate', '重复账单二次确认', '短时间出现同金额且无单号时提醒') +
+          toggle('duplicate', '重复账单二次确认', '同额疑似重复需核对，关闭后跳过短时回显') +
           line('重复检测时间', cfg.seconds + ' 秒', () =>
             openSheet(
               '重复检测时间',
@@ -162,7 +164,18 @@ function autoPage() {
       '</p>'
     );
     function toggleSource(k, n, ic) {
-      return control(n, cfg[k + 'Version'] ? '已安装 ' + cfg[k + 'Version'] : '未安装', cfg[k], () => {
+      const version = cfg[k + 'Version'];
+      const trusted = cfg[k + 'Trusted'];
+      const desc = version ? version + (trusted ? ' · 已确认' : ' · 点按确认版本') : '未安装或不可见';
+      return control(n, desc, !!(cfg[k] && trusted), () => {
+        if (!version) return toast('请先安装' + n);
+        if (!trusted) return confirmAction(
+          '请确认本机的' + n + ' ' + version + ' 来自可信渠道。拾票将记录当前签名与版本，变更后暂停识别。',
+          () => {
+            back();
+            if (!Automation.approveSource(k)) toast('无法读取应用签名');
+            repaintAuto();
+          }, '确认并启用' + n);
         Automation.set(k, !cfg[k]);
         repaintAuto();
       }).replace('<span>', '<span>' + logo(ic, 28));
@@ -214,9 +227,9 @@ function rulesPage() {
       '<p>确认交易时修改的分类、账户和名称会用于同一商户的后续识别。点按单条可删除。</p>' +
       (rows.length
         ? card(
-            join(rows, ([k, title, cat, acct]) =>
-              line(esc(title || k), esc([cat, acct].filter(Boolean).join(' · ')), () =>
-                cleanup('rule', '删除「' + k + '」的记忆？', k),
+            join(rows, ([k, title, cat, acct, scope]) =>
+              line(esc(title || k), esc([scope, cat, acct].filter(Boolean).join(' · ')), () =>
+                cleanup('rule', '删除「' + (title || k) + '」的记忆？', k),
               ),
             ),
           ) + btn('清空商户记忆', () => cleanup('rules', '删除全部商户记忆？'), 'destruct')
@@ -230,7 +243,7 @@ function logPage() {
       logs = JSON.parse(Automation.logs());
     return (
       card(
-        control('记录本机日志', '排查问题时开启，可能包含金额和应用名称', cfg.log, () => {
+        control('记录本机日志', '仅保存本机事件类型和时间', cfg.log, () => {
           Automation.set('log', !cfg.log);
           repaintAuto();
         }),
@@ -258,6 +271,14 @@ function testPanel() {
         ) +
           '<textarea id="testText" rows="5" maxlength="3000">支付成功\n瑞幸咖啡\n¥18.50\n交易单号：420000248820261224001</textarea>',
       ) +
+      row(...['收到红包', '发出红包'].map((label, i) =>
+        btn(label + '示例', () => {
+          $('#testSource').value = 'wx';
+          $('#testText').value = i
+            ? '发出的红包\n1个红包共8.88元\n等待对方领取'
+            : '微信红包\n1.23元\n已存入零钱\n3个红包共88.00元\n领取记录\n60.00元';
+          Automation.testText(val('testText'), false);
+        }, 'submit alt'))) +
       submit(() => Automation.testText(val('testText'), val('testSource') === 'ali'), '解析文本') +
       btn(
         '运行离线 OCR 自检',
@@ -267,7 +288,7 @@ function testPanel() {
         },
         'submit alt',
       ) +
-      '<div id="testInfo"></div><p>自检使用示例数据，只有在预览中确认后才会写入个人账本。</p>',
+      '<div id="testInfo"></div><p>自检使用示例数据，只有在预览中确认后才会写入所选账本。</p>',
   );
 }
 function testResult(raw) {

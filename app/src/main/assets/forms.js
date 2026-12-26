@@ -20,7 +20,8 @@ const field = (label, id, val = '', type = 'text') =>
     select(
       '分类',
       'cat',
-      cats('expense').map((k) => [k, category(k)[0]]),
+      [...new Set([...cats('expense'), ...(hiddenCats('expense').includes(v) ? [v] : [])])]
+        .map((k) => [k, category(k)[0]]),
       v,
     ),
   curr = (v) =>

@@ -375,39 +375,47 @@ public final class LedgerBridge {
         synchronized (LOCK) {
             // Re-validate latest persisted state atomically inside LOCK to prevent TOCTOU double-booking / committing ignored rows
             ParsedRecord existing = store.findById(record.id);
-            if (existing != null) {
-                if (ParsedRecord.STATUS_SAVED.equals(existing.status)) {
-                    return LedgerCodec.AppendResult.dup("ab-" + record.id.replaceFirst("^ab-", ""), existing.accountId);
-                }
-                if (ParsedRecord.STATUS_IGNORED.equals(existing.status)) {
-                    return LedgerCodec.AppendResult.fail("该笔记录已被忽略");
-                }
-            }
+            if (existing == null) return LedgerCodec.AppendResult.fail("记录已失效，请重新核对");
+            if (ParsedRecord.STATUS_SAVED.equals(existing.status))
+                return LedgerCodec.AppendResult.dup("ab-" + record.id.replaceFirst("^ab-", ""), existing.accountId);
+            if (ParsedRecord.STATUS_IGNORED.equals(existing.status))
+                return LedgerCodec.AppendResult.fail("该笔记录已被忽略");
 
+            if (!learn && (!cfg.getDefaultLedgerId().equals(record.ledgerId) || !cfg.trusted(record.sourcePkg) || !cfg.getWhitelistPackages().contains(record.sourcePkg)
+                    || !cfg.isNodeCaptureEnabled() || cfg.isPopupConfirmMode() || !CapturePolicy.mayAutoCommit(record)))
+                return LedgerCodec.AppendResult.fail("自动入账条件已变化");
             String requested = (record.ledgerId != null && !record.ledgerId.isEmpty())
                     ? record.ledgerId
                     : cfg.getDefaultLedgerId();
-            String targetId = resolveWritableLedgerId(c, requested);
+            LedgerMeta target = findLedger(c, requested);
+            if (target == null || target.isDemo)
+                return LedgerCodec.AppendResult.fail("目标账本已不可用，请重新选择");
+            String targetId = target.id;
+            for (ParsedRecord prior : store.loadAll()) {
+                if (!prior.id.equals(record.id) && !record.tradeNo.isEmpty()
+                        && prior.dedupKey().equals(record.dedupKey())
+                        && ParsedRecord.STATUS_SAVED.equals(prior.status)
+                        && !prior.ledgerId.isEmpty() && !prior.ledgerId.equals(targetId)
+                        && findLedger(c, prior.ledgerId) != null)
+                    return LedgerCodec.AppendResult.fail("此单号已记入其他账本，请核对原流水");
+            }
             ensureLedgerFileExists(c, targetId);
             File targetFile = file(c, targetId);
 
             result = LedgerCodec.appendRecordToFile(
-                    targetFile, record, cfg.isUpdateBalanceEnabled());
+                    targetFile, record, cfg.isUpdateBalanceEnabled(), learn && record.possibleDuplicate,
+                    cfg.getDedupWindowSeconds() * 1000L);
             if (!result.success) {
-                store.upsert(record.withLedgerId(targetId).withStatus(ParsedRecord.STATUS_FAILED));
-                store.log("ERROR", "[" + targetId + "] " + result.error);
+                store.upsert(record.withLedgerId(targetId).withPossibleDuplicate(true).withStatus(ParsedRecord.STATUS_FAILED));
+                store.log("ERROR");
                 return result;
             }
-            store.upsert(record.withLedgerId(targetId).withAccountId(result.accountId).withStatus(ParsedRecord.STATUS_SAVED));
-            LedgerMeta meta = findLedger(c, targetId);
-            String ledgerLabel = meta != null ? meta.name : targetId;
-            if (!result.duplicate) {
-                store.log("LEDGER", "已写入「" + ledgerLabel + "」: " + record.sourceName + " ¥"
-                        + record.amountYuanString() + " [" + ParsedRecord.categoryLabel(record.category) + "]");
-            }
+            if (!store.upsert(record.withLedgerId(targetId).withAccountId(result.accountId).withStatus(ParsedRecord.STATUS_SAVED)))
+                store.log("HISTORY_ERR");
+            if (!result.duplicate) store.log("LEDGER");
             if (!result.duplicate && !record.merchant.isEmpty()) {
-                if (learn) cfg.rememberMerchantRule(record.merchant, record.category, result.accountId, record.title);
-                else cfg.rememberMerchantCategory(record.merchant, record.category);
+                if (learn) cfg.rememberMerchantRule(targetId, record.sourcePkg, record.eventKind(), record.merchant,
+                        record.category, result.accountId, record.title);
             }
             cb = listener;
         }

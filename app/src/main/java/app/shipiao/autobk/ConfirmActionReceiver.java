@@ -32,19 +32,14 @@ public final class ConfirmActionReceiver extends BroadcastReceiver {
         if (record == null || ParsedRecord.STATUS_SAVED.equals(record.status) || ParsedRecord.STATUS_IGNORED.equals(record.status)) return;
 
         if (ACTION_CONFIRM.equals(action)) {
-            LedgerCodec.AppendResult res = LedgerBridge.commitRecord(context, record, true);
-            if (res.success) {
-                SharedDedup.INSTANCE.markSettled(record);
-                Toast.makeText(context,
-                        "已记账: ¥" + record.amountYuanString() + "（" + ParsedRecord.categoryLabel(record.category) + "）",
-                        Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(context, "记账失败: " + res.error, Toast.LENGTH_LONG).show();
-            }
+            // Old notifications must also go through the current ledger and duplicate checks.
+            context.startActivity(new Intent(context, ConfirmDialogActivity.class)
+                    .putExtra(ConfirmDialogActivity.EXTRA_RECORD_ID, record.id)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } else if (ACTION_IGNORE.equals(action)) {
             if (store.transitionPendingStatus(record.id, ParsedRecord.STATUS_IGNORED)) {
                 SharedDedup.INSTANCE.markSettled(record);
-                store.log("UI", "已忽略: " + record.sourceName + " ¥" + record.amountYuanString());
+                store.log("UI");
                 Toast.makeText(context, "已忽略该笔记录", Toast.LENGTH_SHORT).show();
             }
         }

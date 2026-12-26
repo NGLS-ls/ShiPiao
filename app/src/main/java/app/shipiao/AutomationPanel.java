@@ -37,6 +37,9 @@ final class AutomationPanel {
         m.put("ali",cfg.isAlipayAllowed());
         m.put("wxVersion",installed(ParsedRecord.PKG_WECHAT));
         m.put("aliVersion",installed(ParsedRecord.PKG_ALIPAY));
+        m.put("wxTrusted",cfg.trusted(ParsedRecord.PKG_WECHAT));
+        m.put("aliTrusted",cfg.trusted(ParsedRecord.PKG_ALIPAY));
+        m.put("connected",AutobkNotificationListener.isConnected());
         m.put("nodes",cfg.isNodeCaptureEnabled());
         m.put("notify",cfg.isNotifyCaptureEnabled());
         m.put("ocr",cfg.isOcrCaptureEnabled());
@@ -68,6 +71,12 @@ final class AutomationPanel {
         m.put("ready",LedgerBridge.ledgerExists(host,defaultId));
         return MiniJson.stringify(m);
     }
+    @JavascriptInterface public boolean approveSource(String key){
+        String pkg = "wx".equals(key) ? ParsedRecord.PKG_WECHAT : "ali".equals(key) ? ParsedRecord.PKG_ALIPAY : "";
+        if(!cfg.approveInstalled(pkg))return false;
+        set(key,true);
+        return true;
+    }
     @JavascriptInterface public void set(String key,boolean enabled){
         switch(key){
             case "enabled":cfg.setEnabled(enabled);break;
@@ -89,6 +98,7 @@ final class AutomationPanel {
         String resolved=LedgerBridge.resolveWritableLedgerId(host,id);
         LedgerBridge.ensureLedgerFileExists(host,resolved);
         cfg.setDefaultLedgerId(resolved);
+        host.runOnUiThread(AutobkAccessibilityService::refreshServiceConfig);
     }
     @JavascriptInterface public void seconds(int n){cfg.setDedupWindowSeconds(n);}
     @JavascriptInterface public void permission(String key){
@@ -123,11 +133,28 @@ final class AutomationPanel {
         return MiniJson.stringify(out);
     }
     @JavascriptInterface public String rules(){
-        Map<String,String> names=new HashMap<>();
-        for(LedgerCodec.AccountOption a:LedgerBridge.listAccounts(host))names.put(a.id,a.name);
+        Map<String,String> labels=new HashMap<>();
+        for(LedgerBridge.LedgerMeta m:LedgerBridge.listWritableLedgers(host)) labels.put(m.id,m.name);
+        Map<String,Map<String,String>> accounts=new HashMap<>();
         List<List<String>> out=new ArrayList<>();
-        cfg.loadAllMerchantRules().forEach((key,r)->out.add(Arrays.asList(key,r.titleAlias,
-            ParsedRecord.categoryLabel(r.category),names.getOrDefault(r.accountId,""))));
+        cfg.loadAllMerchantRules().forEach((key,r)->{
+            String[] parts=key.split("\\|",4);
+            String scope="旧规则 · 仅建议分类", name=key, account="";
+            if(parts.length==4 && labels.containsKey(parts[0])){
+                scope=labels.get(parts[0])+" · "+ParsedRecord.sourceDisplayName(parts[1]);
+                name=parts[3];
+                if(!accounts.containsKey(parts[0])){
+                    Map<String,String> names=new HashMap<>();
+                    for(LedgerCodec.AccountOption a:LedgerBridge.listAccounts(host,parts[0])) names.put(a.id,a.name);
+                    accounts.put(parts[0], names);
+                }
+                account=accounts.get(parts[0]).getOrDefault(r.accountId,"");
+            }else if(parts.length==4){
+                scope="账本已删除"; name=parts[3];
+            }
+            out.add(Arrays.asList(key,r.titleAlias.isEmpty()?name:r.titleAlias,
+                    r.category.startsWith("cat_")?"自定义分类":ParsedRecord.categoryLabel(r.category),account,scope));
+        });
         return MiniJson.stringify(out);
     }
     @JavascriptInterface public String logs(){return MiniJson.stringify(store.readLogs());}
@@ -147,7 +174,7 @@ final class AutomationPanel {
                 .putExtra(ConfirmDialogActivity.EXTRA_RECORD_ID,id)));
     }
     private void parse(String pkg,List<String> lines,String channel,String info){
-        ParsedRecord r=new RuleEngine(cfg.getMerchantMemory()).parse(
+        ParsedRecord r=new RuleEngine(cfg.getMerchantMemory(pkg)).parse(
             new CaptureEvent(pkg,"selftest",lines,channel,System.currentTimeMillis()),Collections.singleton(pkg));
         preview=r;
         Map<String,String> m=new HashMap<>();

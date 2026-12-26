@@ -195,29 +195,29 @@ public final class RelayHubUpdateCore {
                 return out;
             }
             Map<String, Object> asset = pickAsset(doc);
-            String dlRaw = asset != null && !asStr(asset.get("download_url")).isEmpty()
-                    ? asStr(asset.get("download_url")) : asStr(doc.get("download_url"));
+            if (asset == null || !compatible(asset)) {
+                out.put("status", "error");
+                out.put("message", "没有匹配的 Android 安装包");
+                return out;
+            }
+            String dlRaw = asStr(asset.get("download_url"));
             String sumsRaw = !asStr(doc.get("sha256sums_url")).isEmpty()
                     ? asStr(doc.get("sha256sums_url"))
                     : (BASE_URL + "/api/v1/updates/" + APP_SLUG + "/" + latest + "/SHA256SUMS.txt");
             String dl = resolveUrl(dlRaw);
             String sums = resolveUrl(sumsRaw);
-            String fname = safeFileName(asset != null && !asStr(asset.get("filename")).isEmpty()
-                    ? asStr(asset.get("filename")) : asStr(doc.get("filename")));
+            String fname = safeFileName(asStr(asset.get("filename")));
             if (fname.isEmpty() && !dl.isEmpty()) {
                 int idx = dl.lastIndexOf('/');
                 if (idx >= 0) fname = safeFileName(dl.substring(idx + 1));
             }
-            if (!isTrustedUrl(dl) || !isTrustedUrl(sums) || fname.isEmpty()) {
+            if (!isTrustedUrl(dl) || !isTrustedUrl(sums) || !fname.toLowerCase(Locale.ROOT).endsWith(".apk")) {
                 out.put("status", "error");
                 out.put("message", "更新地址未通过安全白名单校验");
                 return out;
             }
-            String metaSha = asset != null && !asStr(asset.get("sha256")).isEmpty()
-                    ? asStr(asset.get("sha256")).toLowerCase(Locale.ROOT)
-                    : asStr(doc.get("sha256")).toLowerCase(Locale.ROOT);
+            String metaSha = asStr(asset.get("sha256")).toLowerCase(Locale.ROOT);
             long fsize = firstLong(asset, "size_bytes", "size");
-            if (fsize <= 0L) fsize = firstLong(doc, "size_bytes", "size");
             String notesText = !asStr(doc.get("release_notes")).isEmpty()
                     ? asStr(doc.get("release_notes"))
                     : (!asStr(doc.get("notes_md")).isEmpty() ? asStr(doc.get("notes_md")) : asStr(doc.get("notes")));
@@ -240,9 +240,17 @@ public final class RelayHubUpdateCore {
         }
     }
 
+    private static boolean compatible(Map<String, Object> asset) {
+        String platform = asStr(asset.get("platform"));
+        String mode = asStr(asset.get("install_mode"));
+        return (platform.isEmpty() && mode.isEmpty())
+                || (PLATFORM.equalsIgnoreCase(platform) && INSTALL_MODE.equalsIgnoreCase(mode));
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> pickAsset(Map<String, Object> doc) {
-        if (doc == null) return null;
+        if (!doc.containsKey("matched_asset") && !doc.containsKey("asset") && !doc.containsKey("assets"))
+            return doc;
         if (doc.get("matched_asset") instanceof Map) {
             return (Map<String, Object>) doc.get("matched_asset");
         }

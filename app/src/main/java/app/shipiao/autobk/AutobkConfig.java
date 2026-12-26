@@ -33,9 +33,39 @@ public final class AutobkConfig {
     private static final String KEY_PICK_LEDGER_ON_CONFIRM = "pick_ledger_on_confirm";
 
     private final SharedPreferences prefs;
+    private final Context app;
 
     public AutobkConfig(Context context) {
-        this.prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        app = context.getApplicationContext();
+        this.prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    // Local opt-in binds the installed signer set and build, not an assertion of vendor identity.
+    private String identity(String pkg) {
+        if (!ParsedRecord.PKG_WECHAT.equals(pkg) && !ParsedRecord.PKG_ALIPAY.equals(pkg)) return "";
+        try {
+            android.content.pm.PackageInfo info = app.getPackageManager().getPackageInfo(pkg,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            if (info.signingInfo == null || info.applicationInfo == null || !info.applicationInfo.enabled) return "";
+            java.util.TreeSet<String> certs = new java.util.TreeSet<>();
+            for (android.content.pm.Signature signer : info.signingInfo.getApkContentsSigners()) {
+                byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(signer.toByteArray());
+                certs.add(android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP));
+            }
+            return certs.isEmpty() ? "" : info.getLongVersionCode() + "|" + certs;
+        } catch (Exception unavailable) { return ""; }
+    }
+
+    public boolean trusted(String pkg) {
+        String expected = prefs.getString("approved_" + pkg, "");
+        return !expected.isEmpty() && expected.equals(identity(pkg));
+    }
+
+    public boolean approveInstalled(String pkg) {
+        String installed = identity(pkg);
+        if (installed.isEmpty()) return false;
+        prefs.edit().putString("approved_" + pkg, installed).apply();
+        return true;
     }
 
     public boolean isEnabled() {
@@ -87,7 +117,7 @@ public final class AutobkConfig {
     }
 
     public boolean isOcrCaptureEnabled() {
-        return prefs.getBoolean(KEY_OCR_CAPTURE, true);
+        return prefs.getBoolean(KEY_OCR_CAPTURE, false);
     }
 
     public void setOcrCaptureEnabled(boolean v) {
@@ -118,6 +148,14 @@ public final class AutobkConfig {
 
     public void setUpdateBalanceEnabled(boolean v) {
         prefs.edit().putBoolean(KEY_UPDATE_BALANCE, v).apply();
+    }
+
+    boolean hasSanitizedLogs() {
+        return prefs.getBoolean("diagnostics_tags_only", false);
+    }
+
+    void markLogsSanitized() {
+        prefs.edit().putBoolean("diagnostics_tags_only", true).apply();
     }
 
     public boolean isDebugLogEnabled() {
@@ -171,25 +209,27 @@ public final class AutobkConfig {
         };
     }
 
-    public RuleEngine.MerchantMemory getMerchantMemory() {
+    public RuleEngine.MerchantMemory getMerchantMemory(String pkg) {
         final Map<String, RuleEngine.MerchantRule> map = loadAllMerchantRules();
+        String prefix = getDefaultLedgerId() + "|" + pkg + "|";
         return new RuleEngine.MerchantMemory() {
-            @Override
-            public RuleEngine.MerchantRule lookupRule(String merchantKey) {
-                if (merchantKey == null || merchantKey.isEmpty()) return null;
-                return map.get(merchantKey);
+            public RuleEngine.MerchantRule lookupRule(String key) {
+                RuleEngine.MerchantRule legacy = map.get(key);
+                return legacy == null ? null : new RuleEngine.MerchantRule(legacy.category, "", "");
+            }
+            public RuleEngine.MerchantRule lookupRule(String key, String kind) {
+                RuleEngine.MerchantRule scoped = map.get(prefix + kind + "|" + key);
+                return scoped != null ? scoped : lookupRule(key);
             }
         };
     }
 
-    public void rememberMerchantCategory(String merchant, String category) {
-        rememberMerchantRule(merchant, category, "", "");
-    }
-
-    public void rememberMerchantRule(String merchant, String category, String accountId, String titleAlias) {
+    public void rememberMerchantRule(String ledgerId, String pkg, String kind, String merchant, String category,
+                                     String accountId, String titleAlias) {
         if (merchant == null || merchant.trim().isEmpty()) return;
         String key = RuleEngine.normalizeMerchantKey(merchant);
         if (key.isEmpty()) return;
+        key = ledgerId + "|" + pkg + "|" + kind + "|" + key;
         String cat = category == null ? "" : category.trim();
         String acct = accountId == null ? "" : accountId.trim();
         String alias = titleAlias == null ? "" : titleAlias.trim();
@@ -209,16 +249,6 @@ public final class AutobkConfig {
             rules.remove(first);
         }
         saveMerchantRules(rules);
-
-        if (!cat.isEmpty()) {
-            Map<String, String> legacy = loadMemoryMap();
-            legacy.put(key, cat);
-            while (legacy.size() > 200) {
-                String first = legacy.keySet().iterator().next();
-                legacy.remove(first);
-            }
-            prefs.edit().putString(KEY_CATEGORY_MEM, MiniJson.stringify(legacy)).apply();
-        }
     }
 
     public Map<String, RuleEngine.MerchantRule> loadAllMerchantRules() {

@@ -285,7 +285,9 @@ const defaultCatKeys = (type) =>
     const hid = new Set((book && book.cats && Array.isArray(book.cats.hidden) ? book.cats.hidden : []));
     return allCats(type).filter((k) => hid.has(k));
   },
-  catUsageCount = (key) => (book && Array.isArray(book.txns) ? book.txns.filter((t) => t.category === key).length : 0),
+  catUsageCount = (key) =>
+    [book.txns, book.quick, book.subs].reduce(
+      (count, rows) => count + (rows || []).filter((r) => r.category === key).length, 0),
   fx = (cur) => book.rates[cur] || 1,
   value = (x) => round(x.amount * fx(x.currency)),
   byDate = (a, b) => b.time.localeCompare(a.time),
@@ -374,6 +376,9 @@ function validBook(b) {
     money = (x) =>
       num(x.amount) && x.amount > 0 && acct(x.accountId) && num(b.rates[x.currency]) && str(x.category);
   return (
+    [b.txns, b.subs, b.quick].every((rows) => Array.isArray(rows) && rows.every((r) =>
+      r && (typeof r.category !== 'string' || !r.category.startsWith('cat_') ||
+        Object.prototype.hasOwnProperty.call(b.cats?.custom || {}, r.category)))) &&
     b.format === 'ShiPiao/1' &&
     b.version === 3 &&
     num(b.budget) &&

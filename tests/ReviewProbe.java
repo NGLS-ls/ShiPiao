@@ -1,0 +1,176 @@
+import app.shipiao.autobk.*;
+import app.shipiao.RelayHubUpdateCore;
+import java.util.*;
+import java.nio.file.*;
+import java.time.*;
+import java.io.File;
+import static app.shipiao.autobk.ParsedRecord.*;
+
+public class ReviewProbe {
+  static final String W=PKG_WECHAT,A=PKG_ALIPAY,N=CH_ACCESSIBILITY,O=CH_OCR;
+  static final Set<String> BOTH=Set.of(W,A);
+  static final RuleEngine e=new RuleEngine();
+  static final long T=Instant.parse("2026-12-26T04:00:00Z").toEpochMilli();
+  static ParsedRecord p(String pkg,String cls,String ch,long t,String...lines){
+    return e.parse(new CaptureEvent(pkg,cls,List.of(lines),ch,t),BOTH);
+  }
+  static ParsedRecord n(String pkg,String title,String body){
+    return e.parseNotification(pkg,title,body,T,BOTH);
+  }
+  static String show(ParsedRecord r){return r==null?"none":r.type+"/"+r.currency+"/"+r.amountFen;}
+  static int count;
+  static void row(String id,String label,String expect,Object result){
+    String got=result instanceof ParsedRecord ? show((ParsedRecord)result):result==null?"none":result.toString();
+    if(!expect.equals(got)) throw new AssertionError(id+" "+label+" expected "+expect+" got "+got);
+    count++;
+  }
+  static Object decision(DedupCache d,ParsedRecord r,boolean showing){
+    return d.evaluateAndRecord(r,10000L,true,showing);
+  }
+  static File ledger(String name,String txns)throws Exception{
+    File f=Files.createTempDirectory("shipiao-probe-").resolve(name+".json").toFile();
+    LedgerCodec.writeUtf8Atomic(f,"{\"version\":3,\"methods\":[],\"txns\":"+txns+",\"rates\":{\"CNY\":1}}");
+    return f;
+  }
+  static List<?> list(File f,String k)throws Exception{return (List<?>)MiniJson.parseObject(LedgerCodec.readUtf8(f)).get(k);}
+  static String update(String field) {
+    String doc="{\"status\":\"update_available\",\"latest_version\":\"1.0.3\","+field+"}";
+    return String.valueOf(RelayHubUpdateCore.evaluateCheckResponse(200,doc,"1.0.2").get("status"));
+  }
+  public static void main(String[] args)throws Exception {
+    TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
+    String pay="支付成功", money="¥18.50",ex="expense/CNY/1850",wx="WalletPayUI",ap="PaySuccessActivity";
+
+    row("S01","outside whitelist","none",n("example.other","微信支付",pay+money));
+    row("S02","disabled WeChat","none",e.parseNotification(W,"微信支付",pay+money,T,Set.of(A)));
+    row("S03","WeChat ordinary notification","none",n(W,"小明",pay+money));
+    row("S04","WeChat pay notification",ex,n(W,"微信支付",pay+money));
+    row("S05","Alipay notification",ex,n(A,"支付宝","付款成功18.50元"));
+    row("S06","WeChat chat nodes","none",p(W,"ChattingUI",N,T,"群聊",pay,money));
+    row("S07","Alipay checkout","none",p(A,"CashierActivity",N,T,"付款方式","立即支付",money));
+    row("S08","Alipay upcoming reminder","none",n(A,"还款提醒","明天付款给商家18.50元"));
+    row("S09","WeChat failed payment","none",p(W,wx,N,T,"支付失败",money));
+    row("S10","WeChat pending transfer","none",p(W,"RemittanceUI",N,T,"转账已发起","待对方确认收款",money));
+    row("S11","Alipay processing","none",p(A,ap,N,T,"支付中",money));
+    row("S12","WeChat cancelled + historic success","none",p(W,wx,N,T,"当前状态 已取消","上次支付成功",money));
+    row("S13","Alipay receipt","income/CNY/1850",n(A,"支付宝","收款成功18.50元"));
+    row("S14","WeChat receipt","income/CNY/1850",n(W,"微信收款助手","收款成功18.50元"));
+    row("M01","WeChat node ungrouped","expense/CNY/123456",p(W,wx,N,T,pay,"¥1234.56"));
+    row("M02","Alipay OCR ungrouped","expense/CNY/123456",p(A,ap,O,T,pay,"¥1234.56"));
+    row("M03","WeChat notification ungrouped","expense/CNY/123456",n(W,"微信支付","支付成功¥1234.56"));
+    row("M04","WeChat grouped","expense/CNY/123456",p(W,wx,N,T,pay,"¥1,234.56"));
+    row("M05","Alipay original and net",ex,p(A,ap,N,T,pay,"原价¥28.50 实付¥18.50"));
+    row("M06","Alipay OCR USD cannot imply CNY","none",p(A,ap,O,T,pay,"$18.50"));
+    row("M07","WeChat positive signed bill","income/CNY/1850",p(W,"BillUI",N,T,"账单详情","+¥18.50"));
+    row("M08","Alipay partial refund","income/CNY/500",p(A,"BillActivity",N,T,"账单详情","支付金额¥100.00","退款成功¥5.00"));
+    row("M09","WeChat OCR decimal comma",ex,p(W,wx,O,T,pay,"¥18,50"));
+    row("M10","Alipay OCR lookalikes",ex,p(A,ap,O,T,pay,"¥I8.5O"));
+    row("M11","WeChat item contains 5G",ex,n(W,"微信支付","5G流量包支付成功18.50元"));
+    row("M12","WeChat pending transfer in chat","none",p(W,"ChattingUI",N,T,"向你转账","待收款",money));
+    ParsedRecord timed=p(A,ap,N,T,pay,money,"创建时间 2026-12-24 09:00:00","付款时间 2026-12-26 12:00:00");
+    row("T01","paid vs created","0",(timed.timestampMs-T)/1000);
+    ParsedRecord old=p(W,wx,N,T,pay,money,"支付时间 2026-12-25 09:00:00");
+    ParsedRecord echo=e.parseNotification(W,"微信支付",pay+money,T+500,BOTH);
+    DedupCache d=new DedupCache(); decision(d,old,false); d.markSettled(old);
+    row("T02","no ID two channels 500ms apart, old paid time","POSSIBLE_DUPLICATE",decision(d,echo,false));
+    String id="交易单号 42000000123456",id2="交易单号 42000000123457";
+    ParsedRecord one=p(W,wx,N,T,pay,money,id), two=p(W,wx,N,T+400,pay,money,id2);
+    d=new DedupCache(); decision(d,one,false);
+    row("D01","same trade ID","SKIP_TRADE_NO",decision(d,one,false));
+    row("D02","distinct IDs 400ms apart with UI visible","ACCEPT",decision(d,two,true));
+    d=new DedupCache(); decision(d,one,false);
+    row("D03","distinct IDs 400ms apart before settling","ACCEPT",decision(d,two,false));
+    File f=ledger("replay","[]");
+    LedgerCodec.appendRecordToFile(f,one,true);
+    row("D04","exact ID replay on disk","true",LedgerCodec.appendRecordToFile(f,one,true).duplicate);
+    ParsedRecord ali=p(A,ap,N,T,pay,"¥39.00","订单号 42000000123456");
+    row("D05","different provider same number","false",LedgerCodec.appendRecordToFile(f,ali,true).duplicate);
+    File memo=ledger("memo","[]");
+    ParsedRecord unrelated=p(A,ap,N,T,pay,"¥11.00");
+    LedgerCodec.appendRecordToFile(memo,unrelated.withEdits("expense",1100,"daily","sample","ref-4200000012345699",STATUS_PENDING),true);
+    row("D06","substring in unrelated memo","false",LedgerCodec.appendRecordToFile(memo,one,true).duplicate);
+    File restart=ledger("restart","[]");
+    for(int i=0;i<2;i++){
+      ParsedRecord r=p(W,wx,N,T+i*1000,pay,money);
+      if(decision(new DedupCache(),r,false)==DedupCache.Decision.ACCEPT)
+        LedgerCodec.appendRecordToFile(restart,r,true);
+    }
+    row("D07","no ID same receipt after cache reset, rows","1",list(restart,"txns").size());
+    row("D08","same replay, CNY balance","-18.5",((Map<?,?>)list(restart,"methods").get(0)).get("balance"));
+    File bal=ledger("balance","[]");
+    LedgerCodec.appendRecordToFile(bal,p(W,wx,N,T,pay,"¥1234.56"),true);
+    row("B01","ungrouped CNY balance","-1234.56",((Map<?,?>)list(bal,"methods").get(0)).get("balance"));
+    for(int width=1;width<=8;width++){
+      String digits="12345678".substring(0,width);
+      row("W0"+width,"CNY integer digits "+width,"expense/CNY/"+digits+"56",p(W,wx,N,T,pay,"¥"+digits+".56"));
+    }
+    ParsedRecord recent=p(W,wx,N,T,pay,money,"支付时间 2026-12-26 11:59:30");
+    d=new DedupCache();decision(d,recent,false);d.markSettled(recent);
+    row("T03","same capture sequence, 30s old receipt","POSSIBLE_DUPLICATE",decision(d,echo,false));
+    File tf=ledger("transfer","[]");
+    ParsedRecord transfer=p(A,ap,N,T,"花呗还款成功",money);
+    LedgerCodec.appendRecordToFile(tf,transfer,true);
+    row("B02","transfer with no destination, adjusted flag","false",((Map<?,?>)list(tf,"txns").get(0)).get("adjusted"));
+    row("B03","merchant memory from another source must not select wx account","",new RuleEngine((RuleEngine.MerchantMemory)key->new RuleEngine.MerchantRule("daily","wx","")).parse(new CaptureEvent(A,ap,List.of(pay,"商户名称：桃子店",money),N,T),BOTH).accountId);
+    String fields="\"filename\":\"Other.exe\",\"download_url\":\""+RelayHubUpdateCore.BASE_URL+"/dl/Other.exe\"";
+    String win="{\"platform\":\"windows\",\"install_mode\":\"portable\","+fields+"}";
+    row("U01","windows matched_asset","error",update("\"matched_asset\":"+win));
+    row("U02","windows assets list","error",update("\"assets\":["+win+"]"));
+    row("U03","windows assets and top-level fallback","error",update("\"assets\":["+win+"],"+fields));
+    row("U04","windows legacy asset","error",update("\"asset\":"+win));
+
+    String detail="com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI";
+    for(String ch:List.of(N,O)){
+      row("P01","own income vs group total","income/CNY/123",
+        p(W,detail,ch,T,"小王的红包","1.23 元","已存入零钱，可直接使用","已领取3/3个，共88.00元","李四","60.00元"));
+      row("P02","other people claimed all","none",p(W,detail,ch,T,"群红包","已抢完","3个红包共88.00元","20.00元"));
+      row("P03","outgoing pending","expense/CNY/888",p(W,detail,ch,T,"发出的红包","1个红包共8.88元","等待对方领取"));
+      row("P04","outgoing claimed","expense/CNY/8800",p(W,detail,ch,T,"你发的红包","已领取2/3个，共65.00/88.00元","领取记录","50.00元"));
+      row("P05","claimed but no own amount","none",p(W,detail,ch,T,"微信红包","已存入零钱","3个红包共88.00元","领取记录","33.00元"));
+      row("P06","not received yet","none",p(W,detail,ch,T,"收到的红包","¥18.50","待领取"));
+      row("P07","compose","none",p(W,"LuckyMoneyNewPrepareUI",ch,T,"发出的红包","红包金额10.00元","塞钱进红包"));
+      row("P08","ambiguous","none",p(W,detail,ch,T,"微信红包","已存入零钱","2.20元","3.30元"));
+      row("P09","chat copy","none",p(W,"ChattingUI",ch,T,"发出的红包","1个红包共8.88元","等待对方领取"));
+      row("P10","expired","none",p(W,detail,ch,T,"发出的红包","1个红包共8.88元","已过期"));
+    }
+    row("P17","OCR misread in detail","income/CNY/1850",p(W,detail,O,T,"微信红包","18.50元","已存入零线","3个红包共88.00元"));
+    row("P18","misread outside detail","none",p(W,"ChattingUI",O,T,"微信红包","18.50元","已存入零线"));
+    row("G01","detail gate","true",CapturePolicy.allowScreenshot(W,detail));
+    row("G02","negative gate","false",CapturePolicy.allowScreenshot(A,"LauncherActivity"));
+    row("G03","unknown gate","false",CapturePolicy.allowScreenshot(W,"WebViewUI"));
+    row("G04","pwd gate","false",CapturePolicy.allowScreenshot(W,"WalletPwdUI"));
+    row("G05","wrong provider","false",CapturePolicy.allowScreenshot(A,detail));
+    File packet=ledger("packets","[]");
+    ParsedRecord gift=p(W,detail,N,T,"已存入零钱","1.23元");
+    row("P11","gift candidate confirmed","true",LedgerCodec.appendRecordToFile(packet,gift,true).adjusted);
+    ParsedRecord again=p(W,detail,O,T+20000,"已存入零钱","1.23元");
+    row("P12","reopening after cooldown needs confirmation","true",LedgerCodec.hasSimilar(packet,again,10000));
+    row("P13","replay cannot credit twice","false",LedgerCodec.appendRecordToFile(packet,again,true).success);
+    row("P14","confirmed independent gift","true",LedgerCodec.appendRecordToFile(packet,again.withPossibleDuplicate(true),true,true,10000).success);
+    row("P15","balance","2.46",((Map<?,?>)list(packet,"methods").get(0)).get("balance"));
+    row("P16","OCR confirmation only","false",CapturePolicy.mayAutoCommit(again));
+    row("X01","bad cents","none",p(W,wx,N,T,pay,"¥1234.567"));
+    row("X02","bad grouping","none",p(W,wx,N,T,pay,"¥12,34.56"));
+    row("X03","different same-number amount","false",LedgerCodec.appendRecordToFile(f,p(W,wx,N,T,pay,"¥99.00",id),true).success);
+    row("X04","category from ledger","书店",LedgerCodec.categoryOptions(Map.of("cats",Map.of("expense",List.of("cat_books"),
+       "custom",Map.of("cat_books",List.of("书店","tag","#ffffff")))), "expense").get("cat_books"));
+    ParsedRecord live=p(W,wx,N,T,pay,"商户名称：咖啡店",money,"支付时间 2026-12-26 12:00:00",id).withAccountId("wx");
+    row("X05","fresh payment confirmed account","true",CapturePolicy.mayAutoCommit(live));
+    row("X06","stale draft never auto-committed","false",CapturePolicy.mayAutoCommit(ParsedRecord.fromMap(live.toMap())));
+    row("X07","invalid paid time","false",CapturePolicy.mayAutoCommit(p(W,wx,N,T,pay,"商户名称：咖啡店",money,"支付时间 2026-13-05 12:00:00",id).withAccountId("wx")));
+    row("X08","conflicting unlabelled values","none",p(W,wx,N,T,pay,money,"¥25.60"));
+    row("X09","trade before merchant","42000000123456",p(W,wx,N,T,pay,money,"商户单号 1234567890123",id).tradeNo);
+    RuleEngine bound = new RuleEngine((RuleEngine.MerchantMemory) key ->
+          new RuleEngine.MerchantRule("redpacket","wx",""));
+    for(String ch: List.of(N,O)) {
+      ParsedRecord received=bound.parse(new CaptureEvent(W,detail,List.of("已存入零钱","1.23元",id,
+              "领取时间 2026-12-26 11:59:30"),ch,T),BOTH);
+      row("P19","bound recent receipt "+ch,String.valueOf(ch.equals(N)),CapturePolicy.mayAutoCommit(received));
+      ParsedRecord sent=bound.parse(new CaptureEvent(W,detail,List.of("发出的红包","1个红包共8.88元",
+              "等待对方领取",id2,"发出时间 2026-12-26 11:59:30"),ch,T),BOTH);
+      row("P20","bound recent outgoing "+ch,String.valueOf(ch.equals(N)),CapturePolicy.mayAutoCommit(sent));
+      row("P21","suspected duplicate "+ch,"false",CapturePolicy.mayAutoCommit(sent.withPossibleDuplicate(true)));
+    }
+    System.out.println("Review and red packet regression cases passed: "+count);
+  }
+}

@@ -19,10 +19,11 @@ public final class DedupCache {
     private static final class Entry {
         long timestampMs;
         boolean settled;
+        final String tradeNo;
 
-        Entry(long timestampMs, boolean settled) {
+        Entry(long timestampMs, String tradeNo) {
+            this.tradeNo = tradeNo;
             this.timestampMs = timestampMs;
-            this.settled = settled;
         }
     }
 
@@ -46,10 +47,14 @@ public final class DedupCache {
     public synchronized Decision evaluateAndRecord(
             ParsedRecord record, long windowMs, boolean dupConfirmEnabled, boolean uiShowing) {
         if (record == null) return Decision.SKIP_WINDOW;
-        long now = record.timestampMs > 0 ? record.timestampMs : System.currentTimeMillis();
+        return evaluateAt(record, windowMs, dupConfirmEnabled, uiShowing, record.capturedAtMs);
+    }
+
+    public synchronized Decision evaluateAt(ParsedRecord record, long windowMs,
+            boolean dupConfirmEnabled, boolean uiShowing, long now) {
         prune(now, Math.max(windowMs, FUZZY_AMOUNT_TTL_MS));
 
-        String tKey = record.tradeNo.isEmpty() ? null : (record.sourcePkg + "|no:" + record.tradeNo);
+        String tKey = record.tradeNo.isEmpty() ? null : record.dedupKey();
         if (tKey != null) {
             Long prev = tradeNos.get(tKey);
             if (prev != null && Math.abs(now - prev) <= TRADE_NO_TTL_MS) {
@@ -65,6 +70,11 @@ public final class DedupCache {
         boolean inExactWindow = prevExact != null && Math.abs(now - prevExact.timestampMs) <= windowMs;
         boolean inFuzzyWindow = prevAmt != null && Math.abs(now - prevAmt.timestampMs) <= FUZZY_AMOUNT_TTL_MS;
 
+        // A distinct nonempty transaction number outweighs proximity and the active card.
+        if (tKey != null) {
+            if (prevExact != null && !prevExact.tradeNo.isEmpty()) inExactWindow = false;
+            if (prevAmt != null && !prevAmt.tradeNo.isEmpty()) inFuzzyWindow = false;
+        }
         if (inExactWindow || inFuzzyWindow) {
             if (!dupConfirmEnabled) {
                 return Decision.SKIP_WINDOW;
@@ -86,9 +96,9 @@ public final class DedupCache {
                 tradeNos.put(tKey, Long.valueOf(now));
             }
             keys.remove(exactKey);
-            keys.put(exactKey, new Entry(now, false));
+            keys.put(exactKey, new Entry(now, record.tradeNo));
             amountKeys.remove(amtKey);
-            amountKeys.put(amtKey, new Entry(now, false));
+            amountKeys.put(amtKey, new Entry(now, record.tradeNo));
             return Decision.POSSIBLE_DUPLICATE;
         }
 
@@ -97,9 +107,9 @@ public final class DedupCache {
             tradeNos.put(tKey, Long.valueOf(now));
         }
         keys.remove(exactKey);
-        keys.put(exactKey, new Entry(now, false));
+        keys.put(exactKey, new Entry(now, record.tradeNo));
         amountKeys.remove(amtKey);
-        amountKeys.put(amtKey, new Entry(now, false));
+        amountKeys.put(amtKey, new Entry(now, record.tradeNo));
         return Decision.ACCEPT;
     }
 
@@ -123,11 +133,11 @@ public final class DedupCache {
     }
 
     private static String exactKeyOf(ParsedRecord r) {
-        return r.sourcePkg + "|" + r.type + "|" + r.amountFen + "|" + r.normalizedMerchantKey();
+        return r.sourcePkg + "|" + r.eventKind() + "|" + r.currency + "|" + r.amountFen + "|" + r.normalizedMerchantKey();
     }
 
     private static String amountKeyOf(ParsedRecord r) {
-        return r.sourcePkg + "|" + r.type + "|" + r.amountFen;
+        return r.sourcePkg + "|" + r.eventKind() + "|" + r.currency + "|" + r.amountFen;
     }
 
     private void prune(long now, long maxKeyWindow) {

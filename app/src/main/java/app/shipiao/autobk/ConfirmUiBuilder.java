@@ -53,13 +53,14 @@ public final class ConfirmUiBuilder {
     public static View buildCard(final Context ctx, final ParsedRecord record, final Listener listener) {
         final AutobkConfig cfg = new AutobkConfig(ctx);
         final List<LedgerBridge.LedgerMeta> writableLedgers = LedgerBridge.listWritableLedgers(ctx);
-        final boolean showLedgerPicker = cfg.isPickLedgerOnConfirmEnabled() && !writableLedgers.isEmpty();
-        final String[] currentLedgerId = {LedgerBridge.resolveWritableLedgerId(ctx,
-                (record.ledgerId != null && !record.ledgerId.isEmpty()) ? record.ledgerId : cfg.getDefaultLedgerId())};
+        String originalId = record.ledgerId.isEmpty() ? cfg.getDefaultLedgerId() : record.ledgerId;
+        boolean missing = !originalId.equals(LedgerBridge.resolveWritableLedgerId(ctx, originalId));
+        final boolean showLedgerPicker = missing || (cfg.isPickLedgerOnConfirmEnabled() && !writableLedgers.isEmpty());
+        final String[] currentLedgerId = {missing ? "" : originalId};
         final String[] currentType = {record.type};
         final String[] currentCategory = {record.category};
         final List<LedgerCodec.AccountOption> accounts = new java.util.ArrayList<LedgerCodec.AccountOption>(
-                LedgerBridge.listAccounts(ctx, currentLedgerId[0]));
+                missing ? java.util.Collections.emptyList() : LedgerBridge.listAccounts(ctx, currentLedgerId[0]));
         final String[] currentAccountId = {resolveInitialAccountId(record, accounts)};
 
         LinearLayout card = new LinearLayout(ctx);
@@ -87,7 +88,7 @@ public final class ConfirmUiBuilder {
         header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
         TextView conf = new TextView(ctx);
-        conf.setText("置信 " + record.confidence + "%");
+        conf.setText(missing ? "请重选账本" : "待核对");
         conf.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         conf.setTextColor(Color.parseColor("#8A7A6F"));
         header.addView(conf);
@@ -185,15 +186,6 @@ public final class ConfirmUiBuilder {
                         @Override
                         public void onClick(View v) {
                             currentType[0] = t;
-                            String[] cats = ParsedRecord.categoriesForType(t);
-                            boolean found = false;
-                            for (String c : cats) {
-                                if (c.equals(currentCategory[0])) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if (!found) currentCategory[0] = cats[0];
                             renderSelectors[0].run();
                         }
                     });
@@ -204,10 +196,18 @@ public final class ConfirmUiBuilder {
                 }
 
                 catRow.removeAllViews();
-                for (final String c : ParsedRecord.categoriesForType(currentType[0])) {
+                java.util.Map<String, Object> doc = java.util.Collections.emptyMap();
+                if (!currentLedgerId[0].isEmpty()) {
+                    try {
+                        doc = MiniJson.parseObject(LedgerCodec.readUtf8(LedgerBridge.file(ctx, currentLedgerId[0])));
+                    } catch (Exception ignored) { /* Commit revalidates the current document. */ }
+                }
+                java.util.Map<String, String> choices = LedgerCodec.categoryOptions(doc, currentType[0]);
+                if (!choices.containsKey(currentCategory[0])) currentCategory[0] = choices.keySet().iterator().next();
+                for (final String c : choices.keySet()) {
                     boolean active = c.equals(currentCategory[0]);
                     TextView chip = new TextView(ctx);
-                    chip.setText(ParsedRecord.categoryLabel(c));
+                    chip.setText(choices.get(c));
                     chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
                     chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                     chip.setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6));
@@ -415,6 +415,10 @@ public final class ConfirmUiBuilder {
             @Override
             public void onClick(View v) {
                 if (submitted[0]) return;
+                if (currentLedgerId[0].isEmpty() || (!accounts.isEmpty() && currentAccountId[0].isEmpty())) {
+                    Toast.makeText(ctx, "请选择有效账本和付款账户", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 long fen = RuleEngine.parseYuanToFen(amtInput.getText().toString().trim());
                 if (fen <= 0) {
                     Toast.makeText(ctx, "请输入大于 0 的金额", Toast.LENGTH_SHORT).show();
