@@ -1,0 +1,4 @@
+Ledger calculations, recurrence, reversals and import validation passed.
+RESULT: passed=147 failed=0
+Mock WeChat and Alipay payments, deduplication, balance and FX passed.
+Assistant shortcuts, text queries, calendar boundaries, privacy and day snapping passed.

@@ -1,0 +1,280 @@
+'use strict';
+const autoState = () => JSON.parse(Automation.state());
+const ready = (x) =>
+  x.enabled &&
+  (x.wx || x.ali) &&
+  ((x.a11y && (x.nodes || x.ocr)) || ((x.listener || x.a11y) && x.notify));
+const autoStatus = () => {
+  let x = autoState();
+  return x.pending ? x.pending + ' 笔待核对' : !x.enabled ? '未启用' : ready(x) ? '已启用' : '待配置';
+};
+function control(title, note, on, fn) {
+  return btn(
+    `<span>${esc(title)}${note ? '<small>' + esc(note) + '</small>' : ''}</span><i class="switch ${on ? 'checked' : ''}"></i>`,
+    fn,
+    'control',
+    title + (on ? ' 已开启' : ' 已关闭'),
+  );
+}
+function repaintAuto() {
+  const panel = $('article.autoSync');
+  if (!panel) return;
+  let y = panel.scrollTop;
+  panel.querySelector('.live').innerHTML = stack[stack.length - 1].content();
+  panel.scrollTop = y;
+}
+function autoScreen(title, content) {
+  openSheet(title, () => '<div class="live">' + content() + '</div>', null, 'autoSync');
+  stack[stack.length - 1].content = content;
+}
+function autoPage() {
+  autoScreen('自动记账', () => {
+    let cfg = autoState();
+    function toggle(k, title, note) {
+      return control(title, note, cfg[k], () => {
+        const change = () => {
+          Automation.set(k, !cfg[k]);
+          if (k === 'enabled' && !cfg.enabled && !cfg.post) Phone.reminders();
+          repaintAuto();
+        };
+        if (k === 'enabled' && !cfg.enabled && demo)
+          return confirmAction(
+            '自动记账不会写入示例账本。切换至「' + (cfg.defaultLedgerName || '个人账本') + '」并启用识别，示例账本会保留。',
+            () => {
+              switchBook(cfg.defaultLedger || 'personal');
+              change();
+              settings();
+              autoPage();
+            },
+            '切换并启用',
+          );
+        if (k === 'ocr' && !cfg.ocr)
+          return confirmAction(
+            '支付页文字无法读取时，将截取当前支付画面并在本机识别，不保存图片。',
+            () => {
+              back();
+              change();
+            },
+            '开启端侧 OCR',
+          );
+        if (k === 'popup' && cfg.popup)
+          return confirmAction(
+            '识别到支付成功时将直接写入个人账本。疑似重复仍按二次确认设置处理。',
+            () => {
+              back();
+              change();
+            },
+            '直接入账',
+          );
+        change();
+      });
+    }
+    let permissions = [
+      ['a11y', '无障碍服务'],
+      ['listener', '通知使用权'],
+      ['post', '发送通知'],
+      ['overlay', '悬浮窗'],
+      ['power', '电池优化豁免'],
+    ];
+    const ok = ready(cfg);
+    function pickDefaultLedger() {
+      const list = cfg.ledgers || [{ id: 'personal', name: '个人账本' }];
+      openSheet(
+        '选择默认入账账本',
+        () =>
+          card(
+            join(list, (l) =>
+              line(
+                esc(l.name),
+                l.id === cfg.defaultLedger ? '当前默认' : '设为默认',
+                () => {
+                  Automation.defaultLedger(l.id);
+                  back();
+                  repaintAuto();
+                  toast('自动记账默认入账「' + l.name + '」');
+                },
+              ),
+            ),
+          ) +
+          submit(() => {
+            back();
+            editBookForm();
+          }, '＋ 新建空白账本') +
+          '<p>自动识别到的交易将默认写入所选账本；如开启下方「确认弹窗选择账本」，入账前仍可临时切换。</p>',
+      );
+    }
+    return (
+      card(
+        toggle(
+          'enabled',
+          '自动记账',
+          '默认写入「' + (cfg.defaultLedgerName || '个人账本') + '」，支付识别在本机完成',
+        ) +
+          line('默认入账账本', esc(cfg.defaultLedgerName || '个人账本'), pickDefaultLedger) +
+          toggle('pickLedger', '确认弹窗选择账本', '开启后在悬浮确认卡片中可临时切换入账账本'),
+      ) +
+      card(
+        line(
+          icon('list-todo') + ' 识别记录',
+          cfg.pending ? cfg.pending + ' 笔待核对' : '查看全部',
+          historyPage,
+        ) + line(icon('tag') + ' 商户记忆', cfg.rules + ' 条', rulesPage),
+      ) +
+      label('支付来源', ok ? '可以识别' : cfg.enabled ? '请检查权限和来源' : '已暂停') +
+      card(toggleSource('wx', '微信', 'wechat') + toggleSource('ali', '支付宝', 'alipay')) +
+      label('识别与入账') +
+      card(
+        toggle('nodes', '支付页面', '读取支付完成页与账单详情页') +
+          toggle('notify', '支付通知', '识别微信、支付宝的收付款凭证') +
+          toggle('ocr', '离线 OCR', '微信屏蔽节点时自动截屏离线识别') +
+          toggle('popup', '确认后入账', '确认时可改金额、分类、账本和账户') +
+          toggle('duplicate', '重复账单二次确认', '短时间出现同金额且无单号时提醒') +
+          line('重复检测时间', cfg.seconds + ' 秒', () =>
+            openSheet(
+              '重复检测时间',
+              () =>
+                card(field('秒数（3–60）', 'seconds', cfg.seconds, 'number')) +
+                submit(() => {
+                  let n = +val('seconds');
+                  if (!Number.isInteger(n) || n < 3 || n > 60) return toast('请输入 3 至 60 的整数');
+                  Automation.seconds(n);
+                  back();
+                }),
+            ),
+          ) +
+          toggle('balance', '同步更新钱包余额', '仅更新已开启余额跟踪的账户'),
+      ) +
+      label('系统权限') +
+      card(
+        join(permissions, ([k, n]) =>
+          line(n, cfg[k] ? '已开启' : '去设置', () => Automation.permission(k)),
+        ),
+      ) +
+      '<p>识别支付页面需要无障碍服务，读取支付通知需要通知使用权。悬浮窗未授权时可通过通知或识别记录确认。若旧版仍在运行，请避免同时开启两套提醒。</p>' +
+      card(
+        line('识别自检', '文本与 OCR', testPanel) +
+          line('本机诊断日志', cfg.log ? '已开启' : '已关闭', logPage),
+      ) +
+      '<p>' +
+      (cfg.ready ? '目标账本已就绪' : '目标账本尚未就绪') +
+      ' · ' +
+      (cfg.enabled ? '总开关已开启' : '总开关已关闭') +
+      '</p>'
+    );
+    function toggleSource(k, n, ic) {
+      return control(n, cfg[k + 'Version'] ? '已安装 ' + cfg[k + 'Version'] : '未安装', cfg[k], () => {
+        Automation.set(k, !cfg[k]);
+        repaintAuto();
+      }).replace('<span>', '<span>' + logo(ic, 28));
+    }
+  });
+}
+function cleanup(k, text, key = '') {
+  confirmAction(
+    text,
+    () => {
+      Automation.clear(k, key);
+      back();
+    },
+    '确认删除',
+  );
+}
+function historyPage() {
+  autoScreen('识别记录', () => {
+    let rows = JSON.parse(Automation.history()),
+      pending = (r) => ['pending', 'failed'].includes(r.status);
+    rows.sort((a, b) => Number(pending(b)) - Number(pending(a)));
+    return rows.length
+      ? card(
+          join(rows, (r) => {
+            const date = new Date(r.time),
+              extra = r.dup ? '疑似重复 · ' : '',
+              status = { pending: '待确认', saved: '已入账', ignored: '已忽略', failed: '点按重试' }[
+                r.status
+              ];
+            return btn(
+              `<span>${esc(r.title || r.category)}<small>${md(iso(date))} ${esc(r.source)} · ${esc(r.channel)}</small></span><span class="right">${r.type === 'expense' ? '-' : ''}${money(r.amount)}<small>${extra}${status}</small></span>`,
+              () => (pending(r) ? Automation.review(r.id) : toast(status)),
+              'control',
+            );
+          }),
+        ) +
+          btn(
+            '清空识别记录',
+            () => cleanup('history', '将删除所有识别记录，包括待确认项。已入账流水会保留。'),
+            'destruct',
+          )
+      : empty('暂无识别记录');
+  });
+}
+function rulesPage() {
+  autoScreen('商户记忆', () => {
+    let rows = JSON.parse(Automation.rules());
+    return (
+      '<p>确认交易时修改的分类、账户和名称会用于同一商户的后续识别。点按单条可删除。</p>' +
+      (rows.length
+        ? card(
+            join(rows, ([k, title, cat, acct]) =>
+              line(esc(title || k), esc([cat, acct].filter(Boolean).join(' · ')), () =>
+                cleanup('rule', '删除「' + k + '」的记忆？', k),
+              ),
+            ),
+          ) + btn('清空商户记忆', () => cleanup('rules', '删除全部商户记忆？'), 'destruct')
+        : empty('暂无商户记忆'))
+    );
+  });
+}
+function logPage() {
+  autoScreen('本机诊断日志', () => {
+    let cfg = autoState(),
+      logs = JSON.parse(Automation.logs());
+    return (
+      card(
+        control('记录本机日志', '排查问题时开启，可能包含金额和应用名称', cfg.log, () => {
+          Automation.set('log', !cfg.log);
+          repaintAuto();
+        }),
+      ) +
+      (logs.length
+        ? card('<pre>' + esc(logs.join('\n')) + '</pre>') +
+          btn('清空日志', () => cleanup('logs', '删除本机诊断日志？'), 'destruct')
+        : empty('暂无日志'))
+    );
+  });
+}
+function testPanel() {
+  openSheet(
+    '识别自检',
+    () =>
+      card(
+        select(
+          '支付来源',
+          'testSource',
+          [
+            ['wx', '微信'],
+            ['ali', '支付宝'],
+          ],
+          'wx',
+        ) +
+          '<textarea id="testText" rows="5" maxlength="3000">支付成功\n瑞幸咖啡\n¥18.50\n交易单号：420000248820261224001</textarea>',
+      ) +
+      submit(() => Automation.testText(val('testText'), val('testSource') === 'ali'), '解析文本') +
+      btn(
+        '运行离线 OCR 自检',
+        () => {
+          $('#testInfo').textContent = '正在识别…';
+          Automation.testOcr();
+        },
+        'submit alt',
+      ) +
+      '<div id="testInfo"></div><p>自检使用示例数据，只有在预览中确认后才会写入个人账本。</p>',
+  );
+}
+function testResult(raw) {
+  const data = JSON.parse(raw),
+    target = $('#testInfo');
+  if (!target) return;
+  target.innerHTML =
+    card('<pre>' + esc(data.info) + '</pre><b>' + esc(data.label) + '</b>') +
+    (data.id ? submit(() => Automation.review(data.id), '预览确认卡片') : '');
+}

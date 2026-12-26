@@ -1,0 +1,2 @@
+INSTRUMENTATION_RESULT: checks=PASS: mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429
+INSTRUMENTATION_CODE: -1

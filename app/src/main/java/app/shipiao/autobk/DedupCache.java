@@ -1,0 +1,148 @@
+package app.shipiao.autobk;
+
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Thread-safe sliding-window deduplicator for repeated accessibility/OCR/notification events.
+ */
+public final class DedupCache {
+    public enum Decision {
+        ACCEPT,
+        SKIP_TRADE_NO,
+        SKIP_BURST,
+        SKIP_WINDOW,
+        POSSIBLE_DUPLICATE
+    }
+
+    private static final class Entry {
+        long timestampMs;
+        boolean settled;
+
+        Entry(long timestampMs, boolean settled) {
+            this.timestampMs = timestampMs;
+            this.settled = settled;
+        }
+    }
+
+    private static final long TRADE_NO_TTL_MS = 24L * 60L * 60L * 1000L;
+    private static final long FUZZY_AMOUNT_TTL_MS = 3_000L;
+    private static final long BURST_TTL_MS = 2_000L;
+    private static final int MAX_ENTRIES = 512;
+
+    private final Map<String, Long> tradeNos = new LinkedHashMap<String, Long>();
+    private final Map<String, Entry> keys = new LinkedHashMap<String, Entry>();
+    private final Map<String, Entry> amountKeys = new LinkedHashMap<String, Entry>();
+
+    public synchronized boolean isDuplicateAndRecord(ParsedRecord record, long windowMs) {
+        return evaluateAndRecord(record, windowMs, false, false) != Decision.ACCEPT;
+    }
+
+    /**
+     * Evaluates whether a candidate record is fresh, a hard duplicate, an animation/echo burst,
+     * or a suspected repeat transaction that can trigger secondary confirmation.
+     */
+    public synchronized Decision evaluateAndRecord(
+            ParsedRecord record, long windowMs, boolean dupConfirmEnabled, boolean uiShowing) {
+        if (record == null) return Decision.SKIP_WINDOW;
+        long now = record.timestampMs > 0 ? record.timestampMs : System.currentTimeMillis();
+        prune(now, Math.max(windowMs, FUZZY_AMOUNT_TTL_MS));
+
+        if (!record.tradeNo.isEmpty()) {
+            String tKey = record.sourcePkg + "|no:" + record.tradeNo;
+            Long prev = tradeNos.get(tKey);
+            if (prev != null && now - prev <= TRADE_NO_TTL_MS) {
+                return Decision.SKIP_TRADE_NO;
+            }
+            tradeNos.put(tKey, Long.valueOf(now));
+        }
+
+        String exactKey = exactKeyOf(record);
+        String amtKey = amountKeyOf(record);
+        Entry prevExact = keys.get(exactKey);
+        Entry prevAmt = amountKeys.get(amtKey);
+
+        boolean inExactWindow = prevExact != null && now - prevExact.timestampMs <= windowMs;
+        boolean inFuzzyWindow = prevAmt != null && now - prevAmt.timestampMs <= FUZZY_AMOUNT_TTL_MS;
+
+        if (inExactWindow || inFuzzyWindow) {
+            if (!dupConfirmEnabled) {
+                return Decision.SKIP_WINDOW;
+            }
+            // Never stack a duplicate popup on top of an already-visible card.
+            if (uiShowing) {
+                return Decision.SKIP_BURST;
+            }
+            Entry latest = (prevExact != null && (prevAmt == null || prevExact.timestampMs >= prevAmt.timestampMs))
+                    ? prevExact : prevAmt;
+            // Suppress unsettled same-frame/cross-channel echoes inside BURST_TTL_MS,
+            // but once the user has confirmed/ignored the first card OR enough time has elapsed,
+            // surface the candidate for explicit secondary confirmation.
+            if (latest != null && !latest.settled && (now - latest.timestampMs) <= BURST_TTL_MS) {
+                return Decision.SKIP_BURST;
+            }
+            keys.put(exactKey, new Entry(now, false));
+            amountKeys.put(amtKey, new Entry(now, false));
+            return Decision.POSSIBLE_DUPLICATE;
+        }
+
+        keys.put(exactKey, new Entry(now, false));
+        amountKeys.put(amtKey, new Entry(now, false));
+        return Decision.ACCEPT;
+    }
+
+    /**
+     * Marks a matching record as settled (confirmed or ignored by the user), so a genuine
+     * follow-up identical transaction (e.g. a second ¥0.01 red packet) prompts secondary confirmation
+     * immediately rather than being swallowed as an unsettled frame burst.
+     */
+    public synchronized void markSettled(ParsedRecord record) {
+        if (record == null) return;
+        Entry e1 = keys.get(exactKeyOf(record));
+        if (e1 != null) e1.settled = true;
+        Entry e2 = amountKeys.get(amountKeyOf(record));
+        if (e2 != null) e2.settled = true;
+    }
+
+    public synchronized void clear() {
+        tradeNos.clear();
+        keys.clear();
+        amountKeys.clear();
+    }
+
+    private static String exactKeyOf(ParsedRecord r) {
+        return r.sourcePkg + "|" + r.type + "|" + r.amountFen + "|" + r.normalizedMerchantKey();
+    }
+
+    private static String amountKeyOf(ParsedRecord r) {
+        return r.sourcePkg + "|" + r.type + "|" + r.amountFen;
+    }
+
+    private void prune(long now, long maxKeyWindow) {
+        pruneLongMap(tradeNos, now, TRADE_NO_TTL_MS);
+        pruneEntryMap(keys, now, maxKeyWindow);
+        pruneEntryMap(amountKeys, now, FUZZY_AMOUNT_TTL_MS);
+    }
+
+    private static void pruneLongMap(Map<String, Long> map, long now, long ttl) {
+        Iterator<Map.Entry<String, Long>> it = map.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Long> e = it.next();
+            if (now - e.getValue().longValue() > ttl || map.size() > MAX_ENTRIES) {
+                it.remove();
+            }
+        }
+    }
+
+    private static void pruneEntryMap(Map<String, Entry> map, long now, long ttl) {
+        Iterator<Map.Entry<String, Entry>> it = map.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Entry> e = it.next();
+            if (now - e.getValue().timestampMs > ttl || map.size() > MAX_ENTRIES) {
+                it.remove();
+            }
+        }
+    }
+}
+

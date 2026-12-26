@@ -1,0 +1,7 @@
+package: app.shipiao
+uses-permission: name='android.permission.SYSTEM_ALERT_WINDOW'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
+permission: app.shipiao.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+uses-permission: name='app.shipiao.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'

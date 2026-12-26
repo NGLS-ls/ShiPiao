@@ -1,0 +1,827 @@
+package app.shipiao.autobk;
+
+import java.math.BigDecimal;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * FlowLedger-inspired rule engine for WeChat (com.tencent.mm) and Alipay (com.eg.android.AlipayGphone).
+ * Combines:
+ *   1. Strict notification title & channel gate (from FlowLedger Ledger.kt)
+ *   2. Action + Amount proximity & strict noise/ignore filtering (from FlowLedger Payment.java & Receipt.java)
+ *   3. NFKC normalization & BigDecimal exact-cents parsing
+ *   4. Label + toShop merchant extraction with generic/sensitive filtering (from FlowLedger Merchants.kt)
+ *   5. Anti-self-pollution guard (ignores our own overlay/toast text)
+ */
+public final class RuleEngine {
+    public interface CategoryMemory {
+        String lookup(String merchantKey);
+    }
+
+    /** Upgraded auto-correction rule: remembers category, accountId, and display title alias per merchant. */
+    public static final class MerchantRule {
+        public final String category;
+        public final String accountId;
+        public final String titleAlias;
+
+        public MerchantRule(String category, String accountId, String titleAlias) {
+            this.category = category == null ? "" : category.trim();
+            this.accountId = accountId == null ? "" : accountId.trim();
+            this.titleAlias = titleAlias == null ? "" : titleAlias.trim();
+        }
+
+        public boolean isEmpty() {
+            return category.isEmpty() && accountId.isEmpty() && titleAlias.isEmpty();
+        }
+    }
+
+    public interface MerchantMemory {
+        MerchantRule lookupRule(String merchantKey);
+    }
+
+    public static String normalizeMerchantKey(String merchant) {
+        if (merchant == null) return "";
+        return merchant.toLowerCase(Locale.ROOT).replaceAll("[\\s·•*()（）\\[\\]【】_\\-]+", "");
+    }
+
+    private static final Pattern CURRENCY_AMOUNT = Pattern.compile(
+            "(?:[¥￥]|CNY|RMB|人民币)\\s*([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+-−－]?\\d+(?:\\.\\d{1,2})?)");
+
+    // OCR sometimes misreads ¥ as Y / 羊 / 夫 right before XX.XX
+    private static final Pattern OCR_CURRENCY_AMOUNT = Pattern.compile(
+            "(?:[¥￥Y羊夫\\$€]|CNY|RMB)\\s*([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})|[+-−－]?\\d+(?:\\.\\d{2}))");
+
+    private static final Pattern YUAN_UNIT_AMOUNT = Pattern.compile(
+            "([+-−－]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+-−－]?\\d+(?:\\.\\d{1,2})?)\\s*元");
+
+    private static final Pattern STANDALONE_AMOUNT = Pattern.compile(
+            "^([+-−－]?\\d{1,3}(?:,\\d{3})*\\.\\d{2}|[+-−－]?\\d+\\.\\d{2})$");
+
+    private static final Pattern INLINE_SIGNED_AMOUNT = Pattern.compile(
+            "(?<![\\d.,])([+-−－])\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)(?![\\d.])");
+
+    private static final Pattern TRADE_NO_PATTERN = Pattern.compile(
+            "(?:交易单号|商户单号|订单号|流水号|单号)\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})");
+
+    // FlowLedger Merchants.kt patterns
+    private static final Pattern MERCHANT_LABEL = Pattern.compile(
+            "(?:商户名称|商家名称|商户全称|交易商户|交易对方|对方账户|收款方全称|收款方|商品说明|商品|商户|商家)\\s*[:：]\\s*([^，,。；;\\r\\n|【】]{1,40})");
+
+    private static final Pattern MERCHANT_TO_SHOP = Pattern.compile(
+            "(?:向|在|付款给)\\s*([^，,。；;\\r\\n]{2,32}?)(?:支付成功|付款成功|成功支付|成功付款|消费人民币|支付了|付款了|$)");
+
+    private static final Pattern OCR_DECIMAL_SPACES = Pattern.compile("(\\d)\\s*([.,])\\s*(\\d{2})(?!\\d)");
+
+    // FlowLedger Payment.java & Receipt.java noise / context guards
+    private static final Pattern AMOUNT_NOISE_LINE = Pattern.compile(
+            "(?:余额|可用额度|剩余可用|信用额度|累计收益|昨日收益|总资产|总金额|积分抵扣|积分|立减|优惠|已省|红包抵扣|手续费|原价|合计|总计|累计|本月|月支出|月收入|满\\d|减\\d|限\\d|已记账)");
+
+    private static final Pattern DATE_LIKE = Pattern.compile(
+            "\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2}|\\d{1,2}:\\d{2}");
+
+    private static final Pattern SELF_POLLUTION = Pattern.compile(
+            "(?:已记账[:：]|检测到一笔交易|确认入账|拾票自动记账|未找到拾票账本文件|记账失败[:：]|OCR\\s*端侧自检|已忽略该笔记录)");
+
+    private static final Pattern HARD_NEGATIVE_STATES = Pattern.compile(
+            "(?:支付请求|待付款|支付中|未成功|失败后|应付|请支付|请付款|待扣款|预扣|登录码|验证码|动态码|支付失败|付款失败|交易关闭|已取消|取消支付|未支付|待支付|订单已关闭|支付超时|退款失败|输入支付密码|验证密码|请确认转账|确认付款|立即付款|请输入金额|塞钱进红包|余额不足|预授权|提醒您|请勿|测试消息)");
+
+    private static final Pattern NON_PAYMENT_APP_NOISE = Pattern.compile(
+            "(?:Discord|Telegram|official公告|官方公告|自助认证台|SHEERID|https?://\\S{6,})", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern MARKETING_NOISE = Pattern.compile(
+            "(?:领取优惠|签到领|摇优惠|免费领|最高立减|最高可领|限时福利|广告|推广|点击领取|去使用|去看看|马上抢|优惠券)");
+
+    private static final Pattern MERCHANT_SENSITIVE = Pattern.compile(
+            "(?:\\d{7}|验证码|订单号|交易号|交易单号|卡号|余额|尾号|https?://|@|支付成功|付款成功|交易成功|人民币|[¥￥])");
+
+    private static final Pattern WECHAT_NOTIF_TITLES = Pattern.compile(
+            "^(?:微信支付|微信支付凭证|微信收款助手|微信收款商业版|微信红包)$");
+
+    private static final Pattern WECHAT_EXPENSE_ACTIONS = Pattern.compile(
+            "(?:支付成功|消费成功|成功扣款|支付支出|成功支付|付款成功|成功付款|已支付|已付款|消费支出|消费人民币|扣款成功|支出人民币|快捷支付支出|微信支付凭证|自动扣费|已扣费|向你扣款|支付完成|转账已发起|待对方确认收款)");
+
+    private static final Pattern ALIPAY_EXPENSE_ACTIONS = Pattern.compile(
+            "(?:支付成功|付款成功|交易成功|消费成功|成功扣款|支付支出|成功支付|成功付款|已支付|已付款|消费支出|消费人民币|扣款成功|支出人民币|快捷支付支出|自动扣款|免密支付|付款给)");
+
+    private static final Set<String> CHROME_WORDS = new HashSet<String>(Arrays.asList(
+            "完成", "返回商家", "返回", "确定", "知道了", "查看账单", "查看详情", "商家服务",
+            "支付方式", "付款方式", "优惠", "已优惠", "微信支付", "支付宝", "支付宝支付", "财付通",
+            "支付成功", "付款成功", "交易成功", "消费成功", "收款成功", "转账成功", "充值成功",
+            "提现成功", "退款成功", "退款到账", "已退款", "已支付", "已付款", "已收款", "已收钱",
+            "已存入零钱", "已转入余额", "收钱到账", "微信支付凭证", "微信收款助手", "服务通知",
+            "账单详情", "交易详情", "当前状态", "支付时间", "转账时间", "收款时间", "交易时间",
+            "创建时间", "交易单号", "商户单号", "订单号", "商品", "收款方", "备注", "转账说明",
+            "更多服务", "联系商家", "对订单有疑惑", "常见问题", "电子回单", "开发票", "收款方备注",
+            "付款方留言", "继续转账", "再记一笔", "消费", "支出", "收入", "全部账单", "去记账",
+            "商家优惠", "平台优惠", "立减金", "查看商家", "我的账单", "支付凭证", "服务消息",
+            "商户消费", "商家", "商户", "银行卡", "个人收款码", "扫码支付", "其他", "未知", "未分类",
+            "查看交易详情", "申请电子凭证", "转入成功", "转出成功", "还款成功", "已还款",
+            "支付成功!", "付款成功!", "交易成功!", "支付成功！", "付款成功！", "交易成功！",
+            "全部账单", "账单", "服务号", "公众号", "微信", "通讯录", "发现", "我"
+    ));
+
+    private static final Set<String> PAYMENT_METHODS_NOISE = new HashSet<String>(Arrays.asList(
+            "零钱", "零钱通", "余额", "余额宝", "花呗", "信用卡", "储蓄卡", "亲属卡", "找人代付",
+            "微信零钱", "支付宝余额", "账户余额"
+    ));
+
+    private static final Set<String> WECHAT_NOTIF_ALLOWED = new HashSet<String>(Arrays.asList(
+            "微信支付", "微信支付凭证", "微信收款助手", "微信收款商业版"
+    ));
+
+    private final CategoryMemory categoryMemory;
+    private final MerchantMemory merchantMemory;
+
+    public RuleEngine() {
+        this((MerchantMemory) null);
+    }
+
+    public RuleEngine(final CategoryMemory categoryMemory) {
+        this.categoryMemory = categoryMemory;
+        this.merchantMemory = categoryMemory == null ? null : new MerchantMemory() {
+            @Override
+            public MerchantRule lookupRule(String merchantKey) {
+                String cat = categoryMemory.lookup(merchantKey);
+                return (cat == null || cat.isEmpty()) ? null : new MerchantRule(cat, "", "");
+            }
+        };
+    }
+
+    public RuleEngine(MerchantMemory merchantMemory) {
+        this.categoryMemory = null;
+        this.merchantMemory = merchantMemory;
+    }
+
+    /**
+     * FlowLedger-aligned strict notification parser.
+     * Prevents fake chat messages or official-account push previews from being misread as payments.
+     */
+    public ParsedRecord parseNotification(String packageName, String title, String body,
+                                          long timestampMs, Set<String> whitelist) {
+        if (whitelist == null || !whitelist.contains(packageName)) return null;
+        String cleanTitle = normalizeOne(title);
+        String cleanBody = normalizeOne(body);
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return null;
+
+        if (ParsedRecord.PKG_WECHAT.equals(packageName)) {
+            if (!WECHAT_NOTIF_ALLOWED.contains(cleanTitle)) {
+                return null;
+            }
+        }
+
+        List<String> lines = new ArrayList<String>();
+        if (!cleanTitle.isEmpty()) lines.add(cleanTitle);
+        if (!cleanBody.isEmpty()) {
+            for (String part : cleanBody.split("\\r?\\n")) {
+                String p = part.trim();
+                if (!p.isEmpty()) lines.add(p);
+            }
+        }
+        return parse(new CaptureEvent(packageName, "notification", lines,
+                ParsedRecord.CH_NOTIFICATION, timestampMs), whitelist);
+    }
+
+    public ParsedRecord parse(CaptureEvent event, Set<String> whitelist) {
+        if (event == null || whitelist == null || !whitelist.contains(event.packageName)) {
+            return null;
+        }
+        if (event.texts.isEmpty()) return null;
+
+        boolean isOcr = ParsedRecord.CH_OCR.equals(event.channel);
+        List<String> lines = normalizeLines(event.texts, isOcr);
+        if (lines.isEmpty()) return null;
+
+        String joined = joinLines(lines);
+
+        // 1. Block our own overlay/toast text and obvious non-payment screens (e.g. Discord/URLs).
+        if (SELF_POLLUTION.matcher(joined).find()) {
+            return null;
+        }
+        if (isOcr && NON_PAYMENT_APP_NOISE.matcher(joined).find()) {
+            return null;
+        }
+        // Reject WeChat Official Account feed / chat list screenshots (real incident on vivo 8.0.80)
+        if (isOcr && ParsedRecord.PKG_WECHAT.equals(event.packageName)
+                && (joined.contains("服务号") || joined.contains("公众号"))
+                && !containsAny(joined, "当前状态", "账单详情", "交易单号", "商户单号")) {
+            return null;
+        }
+
+        // 2. Hard reject failure / payment-in-progress / OTP / balance warnings (FlowLedger Payment.java).
+        if (HARD_NEGATIVE_STATES.matcher(joined).find()) {
+            boolean hasStrongDone = containsAny(joined, "支付成功", "交易成功", "收款成功", "已全额退款", "退款成功", "退款到账", "已退款");
+            boolean hasBlocking = containsAny(joined, "请输入金额", "输入支付密码", "立即付款", "确认付款",
+                    "支付失败", "付款失败", "交易关闭", "验证码", "动态码", "登录码", "支付请求", "待付款", "待支付", "待扣款");
+            if (!hasStrongDone || hasBlocking) {
+                return null;
+            }
+        }
+
+        if (ParsedRecord.PKG_WECHAT.equals(event.packageName)) {
+            return parseWeChat(event, lines, joined, isOcr);
+        } else if (ParsedRecord.PKG_ALIPAY.equals(event.packageName)) {
+            return parseAlipay(event, lines, joined, isOcr);
+        }
+        return null;
+    }
+
+    private ParsedRecord parseWeChat(CaptureEvent event, List<String> lines, String joined, boolean isOcr) {
+        boolean isNotif = ParsedRecord.CH_NOTIFICATION.equals(event.channel);
+        boolean isBillDetail = containsAny(joined, "当前状态", "交易单号", "商户单号", "支付时间", "账单详情", "交易详情");
+        boolean isReceipt = containsAny(joined,
+                "收款成功", "已收款", "已收钱", "已存入零钱", "收款到账", "收到转账", "向你转账", "收款金额");
+        boolean isRefund = containsAny(joined, "退款成功", "已退款", "退款到账", "已全额退款", "全额退款", "部分退款");
+        boolean isRepay = containsAny(joined, "信用卡还款", "还信用卡", "微粒贷还款", "还款成功");
+        boolean isNeutralTransfer = containsAny(joined,
+                "零钱通转入", "零钱通转出", "转入零钱通", "转出到零钱", "零钱充值", "充值成功", "零钱提现", "提现成功", "已发起提现");
+        boolean isRedPacketDetail = containsAny(joined,
+                "已存入对方零钱", "对方已领取", "等待对方领取", "发出的红包", "红包已发出", "发出红包",
+                "1个红包共", "个红包共", "已领取", "可领取", "已抢完", "拼手气红包", "普通红包", "群红包",
+                "红包金额", "退还的红包", "微信红包");
+        boolean isRedPacketIn = (joined.contains("已存入零钱") && !joined.contains("已存入对方零钱") && joined.contains("红包"))
+                || (joined.contains("收到的红包") && !joined.contains("发出的红包"));
+        boolean isRedPacketOut = !isRedPacketIn && (
+                containsAny(joined, "已存入对方零钱", "等待对方领取", "发出的红包", "红包已发出", "发出红包",
+                        "1个红包共", "个红包共", "拼手气红包", "群红包")
+                        || (joined.contains("红包") && containsAny(joined, "已领取", "已抢完", "对方已领取")));
+        boolean isExpense = WECHAT_EXPENSE_ACTIONS.matcher(joined).find();
+
+        // Reject red-packet compose/draft screen explicitly
+        if (containsAny(joined, "塞钱进红包", "发红包") && !isRedPacketDetail && !isRedPacketIn) {
+            return null;
+        }
+
+        // For notifications, require a real WeChat Pay title (when not passed via parseNotification)
+        if (isNotif && !lines.isEmpty()) {
+            String first = lines.get(0);
+            if (!WECHAT_NOTIF_TITLES.matcher(first).matches()
+                    && !joined.contains("微信支付") && !joined.contains("微信收款")) {
+                return null;
+            }
+        }
+
+        // For OCR on WeChat, require an explicit strong payment/bill/red-packet-detail anchor.
+        if (isOcr) {
+            boolean hasStrongRedPacket = isRedPacketIn
+                    || (isRedPacketOut && containsAny(joined, "已存入对方零钱", "等待对方领取", "对方已领取",
+                    "发出的红包", "红包已发出", "1个红包共", "个红包共", "已领取"));
+            boolean hasStrongAnchor = isBillDetail || isReceipt || isRepay || isNeutralTransfer
+                    || isExpense || hasStrongRedPacket
+                    || containsAny(joined, "已退款", "退款成功", "退款到账", "已全额退款");
+            if (!hasStrongAnchor) return null;
+            // Reject chat previews that just say "微信红包" without detail/state words
+            if (isRedPacketDetail && !hasStrongRedPacket && !isBillDetail && !isExpense) {
+                return null;
+            }
+            // A pure refund mention without bill detail or explicit refund state is likely a chat/list preview.
+            if (isRefund && !isBillDetail && !containsAny(joined, "退款成功", "退款到账", "已全额退款", "已退款")) {
+                return null;
+            }
+        } else if (!isBillDetail && !isReceipt && !isRefund && !isRepay && !isNeutralTransfer
+                && !isRedPacketOut && !isRedPacketIn && !isExpense) {
+            return null;
+        }
+
+        if (MARKETING_NOISE.matcher(joined).find() && !isBillDetail && !isReceipt && !isRefund && !joined.contains("支付成功")) {
+            return null;
+        }
+
+        String type = ParsedRecord.TYPE_EXPENSE;
+        String forcedCategory = null;
+        if (isRepay) {
+            type = ParsedRecord.TYPE_TRANSFER;
+            forcedCategory = "repay";
+        } else if (isNeutralTransfer) {
+            type = ParsedRecord.TYPE_TRANSFER;
+            forcedCategory = "transfer";
+        } else if (isRefund) {
+            type = ParsedRecord.TYPE_INCOME;
+            forcedCategory = "refund";
+        } else if (isRedPacketIn) {
+            type = ParsedRecord.TYPE_INCOME;
+            forcedCategory = "redpacket";
+        } else if (isRedPacketOut) {
+            type = ParsedRecord.TYPE_EXPENSE;
+            forcedCategory = "social";
+        } else if (isReceipt) {
+            type = ParsedRecord.TYPE_INCOME;
+            if (joined.contains("红包")) forcedCategory = "redpacket";
+        }
+
+        int anchorLine = findAnchorLine(lines, isBillDetail);
+        AmountHit amountHit = extractAmount(lines, isOcr, isBillDetail, isNotif, anchorLine);
+        if (amountHit == null || amountHit.amountFen <= 0) {
+            return null;
+        }
+        if (isBillDetail && amountHit.explicitSign == '+' && !isNeutralTransfer && !isRepay) {
+            type = ParsedRecord.TYPE_INCOME;
+        } else if (isBillDetail && amountHit.explicitSign == '-' && !isNeutralTransfer && !isRepay && !isRefund) {
+            type = ParsedRecord.TYPE_EXPENSE;
+        }
+
+        String merchant = extractMerchant(lines, anchorLine, joined);
+        String tradeNo = extractTradeNo(joined);
+        MerchantRule memRule = lookupMerchantRule(merchant);
+        String category = resolveCategory(merchant, joined, type, forcedCategory, memRule);
+        String title = (memRule != null && !memRule.titleAlias.isEmpty())
+                ? memRule.titleAlias
+                : buildTitle(merchant, type, category, joined, isRefund, isRepay, isNeutralTransfer);
+        String accountId = (memRule != null) ? memRule.accountId : "";
+
+        int confidence = computeConfidence(isOcr, isBillDetail, amountHit.highConfidence, !merchant.isEmpty(), !tradeNo.isEmpty());
+        String summary = buildSummary(lines);
+        String note = buildDefaultNote(event.channel, isRepay, isNeutralTransfer, isRefund, tradeNo);
+
+        return new ParsedRecord(
+                "ab-" + UUID.randomUUID().toString().substring(0, 12),
+                event.packageName,
+                "微信",
+                type,
+                amountHit.amountFen,
+                "CNY",
+                merchant,
+                title,
+                category,
+                note,
+                tradeNo,
+                event.channel,
+                summary,
+                event.timestampMs,
+                confidence,
+                ParsedRecord.STATUS_PENDING,
+                accountId,
+                false);
+    }
+
+    private ParsedRecord parseAlipay(CaptureEvent event, List<String> lines, String joined, boolean isOcr) {
+        boolean isNotif = ParsedRecord.CH_NOTIFICATION.equals(event.channel);
+        boolean isBillDetail = containsAny(joined, "账单详情", "交易详情", "订单号", "创建时间", "付款方式");
+        boolean isRefund = containsAny(joined, "退款成功", "退款到账", "已退款", "退回");
+        boolean isRepay = containsAny(joined, "花呗还款", "信用卡还款", "借呗还款", "账单还款", "还款成功", "主动还款");
+        boolean isNeutralTransfer = containsAny(joined,
+                "余额宝转入", "余额宝转出", "转入余额宝", "余额宝充值", "提现到银行卡", "充值成功", "提现成功", "转入成功");
+        boolean isReceipt = containsAny(joined,
+                "收款成功", "收钱到账", "已收款", "向你转账", "收钱码收款", "到账");
+        boolean isExpense = ALIPAY_EXPENSE_ACTIONS.matcher(joined).find();
+        boolean isNotificationPay = isNotif
+                && containsAny(joined, "支付", "付款", "收款", "转账", "到账", "退款", "花呗", "扣款");
+
+        if (!isBillDetail && !isRefund && !isRepay && !isNeutralTransfer && !isReceipt && !isExpense && !isNotificationPay) {
+            return null;
+        }
+        if (MARKETING_NOISE.matcher(joined).find() && !isBillDetail && !isReceipt && !isRefund
+                && !joined.contains("支付成功") && !joined.contains("交易成功") && !joined.contains("付款成功")) {
+            return null;
+        }
+
+        String type = ParsedRecord.TYPE_EXPENSE;
+        String forcedCategory = null;
+        if (isRepay) {
+            type = ParsedRecord.TYPE_TRANSFER;
+            forcedCategory = "repay";
+        } else if (isNeutralTransfer) {
+            type = ParsedRecord.TYPE_TRANSFER;
+            forcedCategory = "transfer";
+        } else if (isRefund) {
+            type = ParsedRecord.TYPE_INCOME;
+            forcedCategory = "refund";
+        } else if (isReceipt && !joined.contains("付款给") && !joined.contains("支付成功")) {
+            type = ParsedRecord.TYPE_INCOME;
+        }
+
+        int anchorLine = findAnchorLine(lines, isBillDetail);
+        AmountHit amountHit = extractAmount(lines, isOcr, isBillDetail, isNotif, anchorLine);
+        if (amountHit == null || amountHit.amountFen <= 0) {
+            return null;
+        }
+        if (isBillDetail && amountHit.explicitSign == '+' && !isNeutralTransfer && !isRepay) {
+            type = ParsedRecord.TYPE_INCOME;
+        } else if (isBillDetail && amountHit.explicitSign == '-' && !isNeutralTransfer && !isRepay && !isRefund) {
+            type = ParsedRecord.TYPE_EXPENSE;
+        }
+
+        String merchant = extractMerchant(lines, anchorLine, joined);
+        String tradeNo = extractTradeNo(joined);
+        MerchantRule memRule = lookupMerchantRule(merchant);
+        String category = resolveCategory(merchant, joined, type, forcedCategory, memRule);
+        String title = (memRule != null && !memRule.titleAlias.isEmpty())
+                ? memRule.titleAlias
+                : buildTitle(merchant, type, category, joined, isRefund, isRepay, isNeutralTransfer);
+        String accountId = (memRule != null) ? memRule.accountId : "";
+
+        int confidence = computeConfidence(isOcr, isBillDetail, amountHit.highConfidence, !merchant.isEmpty(), !tradeNo.isEmpty());
+        String summary = buildSummary(lines);
+        String note = buildDefaultNote(event.channel, isRepay, isNeutralTransfer, isRefund, tradeNo);
+
+        return new ParsedRecord(
+                "ab-" + UUID.randomUUID().toString().substring(0, 12),
+                event.packageName,
+                "支付宝",
+                type,
+                amountHit.amountFen,
+                "CNY",
+                merchant,
+                title,
+                category,
+                note,
+                tradeNo,
+                event.channel,
+                summary,
+                event.timestampMs,
+                confidence,
+                ParsedRecord.STATUS_PENDING,
+                accountId,
+                false);
+    }
+
+    private static String normalizeOne(String raw) {
+        if (raw == null) return "";
+        return Normalizer.normalize(raw, Normalizer.Form.NFKC)
+                .replace('\u00A0', ' ')
+                .replace('，', ',')
+                .replace('．', '.')
+                .replace('。', '.')
+                .trim();
+    }
+
+    private static List<String> normalizeLines(List<String> raw, boolean isOcr) {
+        List<String> out = new ArrayList<String>();
+        for (String line : raw) {
+            String s = normalizeOne(line);
+            if (isOcr) {
+                s = OCR_DECIMAL_SPACES.matcher(s).replaceAll("$1$2$3");
+            }
+            if (!s.isEmpty() && s.length() <= 240) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    private static String joinLines(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(lines.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static int findAnchorLine(List<String> lines, boolean isBillDetail) {
+        for (int i = 0; i < lines.size(); i++) {
+            String l = lines.get(i);
+            if (containsAny(l, "支付成功", "付款成功", "交易成功", "消费成功", "扣款成功",
+                    "收款成功", "转账成功", "退款成功", "退款到账", "已全额退款", "已退款",
+                    "还款成功", "转入成功", "已支付", "已付款", "已收款", "已存入零钱",
+                    "已存入对方零钱", "等待对方领取", "对方已领取", "发出的红包", "红包已发出",
+                    "1个红包共", "个红包共", "微信红包",
+                    "微信支付凭证", "账单详情", "交易详情", "当前状态")) {
+                return i;
+            }
+        }
+        return isBillDetail ? 0 : -1;
+    }
+
+    private static final class AmountHit {
+        final long amountFen;
+        final char explicitSign;
+        final boolean highConfidence;
+
+        AmountHit(long amountFen, char explicitSign, boolean highConfidence) {
+            this.amountFen = amountFen;
+            this.explicitSign = explicitSign;
+            this.highConfidence = highConfidence;
+        }
+    }
+
+    private static AmountHit extractAmount(List<String> lines, boolean isOcr, boolean isBillDetail,
+                                           boolean isNotif, int anchorLine) {
+        AmountHit best = null;
+        int bestScore = -1;
+
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            boolean isNoiseLine = AMOUNT_NOISE_LINE.matcher(line).find()
+                    && !line.contains("实付") && !line.contains("交易金额")
+                    && !line.contains("支付金额") && !line.contains("付款金额");
+            if (isNoiseLine) continue;
+
+            if (DATE_LIKE.matcher(line).find() && !line.contains("¥") && !line.contains("￥") && !line.contains("元")) {
+                continue;
+            }
+
+            // Proximity check for OCR (prevents matching unrelated amounts far from payment anchor!)
+            int dist = anchorLine >= 0 ? Math.abs(i - anchorLine) : 99;
+            if (isOcr && !isBillDetail && anchorLine >= 0 && dist > 4) {
+                continue;
+            }
+            int proxBonus = (dist <= 3) ? 20 : 0;
+
+            // 1. Currency symbol prefixed (¥ / ￥ / CNY / RMB / 人民币)
+            Matcher m = CURRENCY_AMOUNT.matcher(line);
+            while (m.find()) {
+                String token = m.group(1);
+                char sign = leadingSign(token);
+                long fen = parseYuanToFen(token);
+                if (fen > 0 && fen <= 99_999_999_99L) {
+                    int score = 100 + proxBonus;
+                    if (line.contains("实付") || line.contains("支付") || line.contains("付款")
+                            || line.contains("收款") || line.contains("退款") || line.contains("扣款")) {
+                        score += 18;
+                    }
+                    if (token.indexOf('.') >= 0) score += 10;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = new AmountHit(fen, sign, true);
+                    }
+                }
+            }
+
+            // 2. OCR fuzzy currency glyph (e.g., "Y 18.50" or "羊18.50")
+            if (isOcr) {
+                Matcher om = OCR_CURRENCY_AMOUNT.matcher(line);
+                while (om.find()) {
+                    String token = om.group(1);
+                    char sign = leadingSign(token);
+                    long fen = parseYuanToFen(token);
+                    if (fen > 0 && fen <= 99_999_999_99L) {
+                        int score = 92 + proxBonus;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            best = new AmountHit(fen, sign, true);
+                        }
+                    }
+                }
+            }
+
+            // 3. "XX.XX 元" (very common in WeChat/Alipay notifications)
+            Matcher ym = YUAN_UNIT_AMOUNT.matcher(line);
+            while (ym.find()) {
+                String token = ym.group(1);
+                char sign = leadingSign(token);
+                long fen = parseYuanToFen(token);
+                if (fen > 0 && fen <= 99_999_999_99L) {
+                    int score = 88 + proxBonus;
+                    if (isNotif || line.contains("支付") || line.contains("付款") || line.contains("收款")
+                            || line.contains("退款") || line.contains("到账") || line.contains("转账")) {
+                        score += 18;
+                    }
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = new AmountHit(fen, sign, true);
+                    }
+                }
+            }
+
+            // 4. Signed amount inside bill detail line (e.g. "瑞幸咖啡 -18.50")
+            if (isBillDetail) {
+                Matcher im = INLINE_SIGNED_AMOUNT.matcher(line);
+                while (im.find()) {
+                    char sign = normalizeSign(im.group(1).charAt(0));
+                    long fen = parseYuanToFen(im.group(2));
+                    if (fen > 0 && fen <= 99_999_999_99L) {
+                        int score = 95 + proxBonus;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            best = new AmountHit(fen, sign, true);
+                        }
+                    }
+                }
+            }
+
+            // 5. Standalone prominent decimal line (e.g. "-38.50" or "128.00")
+            Matcher sm = STANDALONE_AMOUNT.matcher(line);
+            if (sm.matches()) {
+                String token = sm.group(1);
+                char sign = leadingSign(token);
+                long fen = parseYuanToFen(token);
+                if (fen > 0 && fen <= 99_999_999_99L) {
+                    int score = (isBillDetail ? 86 : 70) + proxBonus;
+                    if (sign == '-' || sign == '+') score += 12;
+                    if (i > 0 && (lines.get(i - 1).equals("¥") || lines.get(i - 1).equals("￥"))) {
+                        score += 35;
+                    }
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = new AmountHit(fen, sign, score >= 85);
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private static char normalizeSign(char c) {
+        if (c == '+') return '+';
+        if (c == '-' || c == '−' || c == '－') return '-';
+        return 0;
+    }
+
+    private static char leadingSign(String token) {
+        if (token == null || token.isEmpty()) return 0;
+        return normalizeSign(token.charAt(0));
+    }
+
+    static long parseYuanToFen(String raw) {
+        if (raw == null) return -1;
+        String s = normalizeOne(raw).replace(",", "");
+        if (s.startsWith("+") || s.startsWith("-") || s.startsWith("−") || s.startsWith("－")) {
+            s = s.substring(1).trim();
+        }
+        if (!s.matches("\\d{1,8}(?:\\.\\d{1,2})?")) return -1;
+        try {
+            return new BigDecimal(s).movePointRight(2).longValueExact();
+        } catch (ArithmeticException | NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static String extractTradeNo(String joined) {
+        Matcher m = TRADE_NO_PATTERN.matcher(joined);
+        if (m.find()) {
+            return m.group(1).trim();
+        }
+        return "";
+    }
+
+    private static String extractMerchant(List<String> lines, int anchorIdx, String joined) {
+        // 1. FlowLedger Merchants.kt label pattern ("商户名称：xxx", "收款方：xxx", etc.)
+        for (String line : lines) {
+            Matcher m = MERCHANT_LABEL.matcher(line);
+            if (m.find()) {
+                String raw = m.group(1).trim().split("\\s+(?:金额|时间|商品|支付方式|订单号|交易时间|付款方式)[:：]")[0];
+                String cand = cleanMerchant(raw);
+                if (!cand.isEmpty()) return cand;
+            }
+        }
+
+        // 2. FlowLedger toShop pattern ("向xxx支付成功", "付款给xxx")
+        Matcher ts = MERCHANT_TO_SHOP.matcher(joined);
+        while (ts.find()) {
+            String cand = cleanMerchant(ts.group(1));
+            if (!cand.isEmpty()) return cand;
+        }
+
+        // 3. Key on line i, value on line i+1 (common on WeChat/Alipay bill details)
+        for (int i = 0; i < lines.size() - 1; i++) {
+            String key = lines.get(i).replace(":", "").trim();
+            if (key.equals("收款方") || key.equals("商户全称") || key.equals("商户名称")
+                    || key.equals("商家名称") || key.equals("付款给") || key.equals("交易对象")
+                    || key.equals("交易对方") || key.equals("对方账户") || key.equals("商品")
+                    || key.equals("商品说明") || key.equals("收款方全称")) {
+                String cand = cleanMerchant(lines.get(i + 1));
+                if (!cand.isEmpty()) return cand;
+            }
+        }
+
+        // 4. Heuristic: concise merchant line (prefer lines right after payment anchor)
+        int startIdx = anchorIdx >= 0 ? anchorIdx + 1 : 0;
+        for (int pass = 0; pass < 2; pass++) {
+            int from = (pass == 0) ? startIdx : 0;
+            int to = (pass == 0) ? lines.size() : Math.max(0, startIdx);
+            for (int i = from; i < to; i++) {
+                String cand = cleanMerchant(lines.get(i));
+                if (cand.isEmpty() || cand.length() < 2 || cand.length() > 28) continue;
+                if (cand.matches(".*\\d{4}[-/年]\\d{1,2}.*")) continue;
+                if (cand.matches("[+\\-−－¥￥\\d.,\\s元]+")) continue;
+                if (cand.matches("^[a-z0-9_\\-.\\s]+$")) continue;
+                if (cand.contains("单号") || cand.contains("方式") || cand.contains("时间") || cand.contains("状态")) continue;
+                if (cand.contains("成功") || cand.contains("凭证") || cand.contains("优惠") || cand.contains("立减")) continue;
+                if (cand.equals("4G") || cand.equals("5G") || cand.equals("LTE") || cand.equals("WIFI")) continue;
+                return cand;
+            }
+        }
+        return "";
+    }
+
+    private static String cleanMerchant(String s) {
+        if (s == null) return "";
+        String c = normalizeOne(s)
+                .replaceAll("^(?:付款给|向|在|收款方全称|收款方|商户全称|商户名称|商家名称|交易对方|商品说明|商品)[:：]?\\s*", "")
+                .replaceAll("\\s*(?:付款成功|支付成功|交易成功|消费成功|已完成|已收款|成功支付).*$", "")
+                .replaceAll("\\s*(?:[¥￥]|CNY|RMB|人民币)\\s*[\\d,.]+.*$", "")
+                .replaceAll("\\s*\\d+(?:\\.\\d{1,2})?\\s*元.*$", "")
+                .trim();
+        if (c.length() < 2 || c.length() > 40) return "";
+        if (CHROME_WORDS.contains(c) || PAYMENT_METHODS_NOISE.contains(c)) return "";
+        if (MERCHANT_SENSITIVE.matcher(c).find()) return "";
+        if (c.matches("^[\\d.,+\\-−－¥￥\\s/:：]+$")) return "";
+        if (DATE_LIKE.matcher(c).find() && c.length() < 22) return "";
+        return c;
+    }
+
+    private MerchantRule lookupMerchantRule(String merchant) {
+        if (merchant == null || merchant.isEmpty()) return null;
+        String key = normalizeMerchantKey(merchant);
+        if (key.isEmpty()) return null;
+        if (merchantMemory != null) {
+            return merchantMemory.lookupRule(key);
+        }
+        if (categoryMemory != null) {
+            String cat = categoryMemory.lookup(key);
+            return (cat == null || cat.isEmpty()) ? null : new MerchantRule(cat, "", "");
+        }
+        return null;
+    }
+
+    private String resolveCategory(String merchant, String joined, String type, String forcedCategory, MerchantRule memRule) {
+        if (forcedCategory != null && !forcedCategory.isEmpty()) {
+            return forcedCategory;
+        }
+        if (memRule != null && !memRule.category.isEmpty() && ParsedRecord.isValidCategoryForType(type, memRule.category)) {
+            return memRule.category;
+        }
+        String text = ((merchant == null ? "" : merchant) + " " + joined).toLowerCase(Locale.ROOT);
+        if (ParsedRecord.TYPE_TRANSFER.equals(type)) {
+            if (containsAny(text, "还款", "花呗", "信用卡", "借呗", "微粒贷")) return "repay";
+            return "transfer";
+        }
+        if (ParsedRecord.TYPE_INCOME.equals(type)) {
+            if (containsAny(text, "退款", "退回")) return "refund";
+            if (containsAny(text, "红包")) return "redpacket";
+            if (containsAny(text, "工资", "薪资", "发薪")) return "salary";
+            if (containsAny(text, "奖金", "补贴", "津贴")) return "bonus";
+            if (containsAny(text, "理财", "收益", "分红", "利息")) return "invest";
+            return "side";
+        }
+        if (containsAny(text, "咖啡", "瑞幸", "luckin", "星巴克", "starbucks", "喜茶", "霸王茶姬", "奶茶", "蜜雪", "茶百道", "奈雪", "库迪")) return "drink";
+        if (containsAny(text, "美团", "饿了么", "餐饮", "饭店", "面馆", "小吃", "麦当劳", "肯德基", "kfc", "汉堡", "火锅", "海底捞", "食堂", "早餐", "午餐", "晚餐", "烘焙", "面包", "饺子", "烧烤", "煎饼", "沙县", "餐厅", "外卖", "烤肉", "拉面")) return "food";
+        if (containsAny(text, "地铁", "公交", "滴滴", "打车", "出租", "高德打车", "哈啰", "青桔", "美团单车", "铁路", "12306", "高铁", "火车", "加油", "中石化", "中石油", "停车", "高速", "etc", "顺风车")) return "transport";
+        if (containsAny(text, "移动", "联通", "电信", "广电", "话费", "流量", "宽带")) return "telecom";
+        if (containsAny(text, "超市", "便利店", "罗森", "全家", "7-eleven", "711", "永辉", "盒马", "山姆", "大润发", "菜市场", "生活", "日用", "水电", "物业", "快递", "丰巢", "菜鸟")) return "daily";
+        if (containsAny(text, "淘宝", "天猫", "京东", "拼多多", "唯品会", "得物", "服饰", "鞋", "商城", "百货", "旗舰店")) return "shopping";
+        if (containsAny(text, "苹果", "apple", "icloud", "chatgpt", "openai", "claude", "github", "steam", "腾讯云", "阿里云", "数码", "电脑", "手机")) return "digital";
+        if (containsAny(text, "房租", "租金", "燃气", "电费", "水费", "供暖", "自如", "链家")) return "housing";
+        if (containsAny(text, "医院", "药店", "诊所", "药房", "挂号", "体检", "牙科", "医疗")) return "health";
+        if (containsAny(text, "电影", "猫眼", "淘票票", "bilibili", "爱奇艺", "腾讯视频", "优酷", "网易云", "qq音乐", "spotify", "ktv", "游戏", "门票")) return "fun";
+        if (containsAny(text, "书店", "得到", "课程", "学费", "培训", "教育", "考试")) return "learning";
+        if (containsAny(text, "健身", "keep", "游泳", "球馆", "运动")) return "sport";
+        if (containsAny(text, "红包", "转账", "礼金", "请客", "聚餐")) return "social";
+        if (containsAny(text, "携程", "去哪儿", "飞猪", "酒店", "民宿", "机票", "航空", "景区")) return "travel";
+        return "daily";
+    }
+
+    private static String buildTitle(String merchant, String type, String category, String joined,
+                                     boolean isRefund, boolean isRepay, boolean isNeutralTransfer) {
+        if (!merchant.isEmpty()) return merchant;
+        if (isRefund) return "退款";
+        if (isRepay) return "还款";
+        if (isNeutralTransfer) {
+            if (joined.contains("提现")) return "提现";
+            if (joined.contains("充值")) return "充值";
+            return "内部转账";
+        }
+        if (joined.contains("红包")) return "红包";
+        if (joined.contains("转账")) return "转账";
+        return ParsedRecord.categoryLabel(category);
+    }
+
+    private static String buildDefaultNote(String channel, boolean isRepay, boolean isNeutralTransfer,
+                                           boolean isRefund, String tradeNo) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("自动记账(").append(ParsedRecord.channelLabel(channel)).append(")");
+        if (isRepay) sb.append("·还款");
+        else if (isNeutralTransfer) sb.append("·中性转账");
+        else if (isRefund) sb.append("·退款");
+        if (!tradeNo.isEmpty()) sb.append(" 单号:").append(tradeNo);
+        return sb.toString();
+    }
+
+    private static String buildSummary(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        int max = Math.min(lines.size(), 8);
+        for (int i = 0; i < max; i++) {
+            if (i > 0) sb.append(" | ");
+            String l = lines.get(i);
+            if (l.length() > 36) l = l.substring(0, 36) + "…";
+            sb.append(l);
+        }
+        return sb.toString();
+    }
+
+    private static int computeConfidence(boolean isOcr, boolean isBillDetail, boolean highAmount,
+                                         boolean hasMerchant, boolean hasTradeNo) {
+        int score = isOcr ? 65 : 75;
+        if (isBillDetail) score += 10;
+        if (highAmount) score += 10;
+        if (hasMerchant) score += 5;
+        if (hasTradeNo) score += 5;
+        return Math.min(99, score);
+    }
+
+    private static boolean containsAny(String haystack, String... needles) {
+        for (String n : needles) {
+            if (haystack.contains(n)) return true;
+        }
+        return false;
+    }
+}
+

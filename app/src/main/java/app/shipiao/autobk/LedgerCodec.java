@@ -1,0 +1,493 @@
+package app.shipiao.autobk;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Atomic ledger updates shared with manual bookkeeping.
+ */
+public final class LedgerCodec {
+    public static final class AppendResult {
+        public final boolean success;
+        public final boolean duplicate;
+        public final String txnId;
+        public final String accountId;
+        public final String error;
+
+        private AppendResult(boolean success, boolean duplicate, String txnId, String accountId, String error) {
+            this.success = success;
+            this.duplicate = duplicate;
+            this.txnId = txnId;
+            this.accountId = accountId;
+            this.error = error;
+        }
+
+        public static AppendResult ok(String txnId, String accountId) {
+            return new AppendResult(true, false, txnId, accountId, null);
+        }
+
+        public static AppendResult dup(String txnId, String accountId) {
+            return new AppendResult(true, true, txnId, accountId, null);
+        }
+
+        public static AppendResult fail(String error) {
+            return new AppendResult(false, false, null, null, error);
+        }
+    }
+
+    public static final class RepairResult {
+        public final boolean success;
+        public final int repairedCount;
+        public final int createdAccounts;
+        public final String error;
+
+        public RepairResult(boolean success, int repairedCount, int createdAccounts, String error) {
+            this.success = success;
+            this.repairedCount = repairedCount;
+            this.createdAccounts = createdAccounts;
+            this.error = error;
+        }
+    }
+
+    public static final class AccountOption {
+        public final String id;
+        public final String name;
+        public final String icon;
+
+        public AccountOption(String id, String name, String icon) {
+            this.id = id;
+            this.name = name;
+            this.icon = icon;
+        }
+    }
+
+    private LedgerCodec() {}
+
+    @SuppressWarnings("unchecked")
+    public static List<AccountOption> listAccounts(File ledgerFile) {
+        List<AccountOption> out = new java.util.ArrayList<AccountOption>();
+        if (ledgerFile == null || !ledgerFile.exists()) return out;
+        try {
+            Map<String, Object> doc = MiniJson.parseObject(readUtf8(ledgerFile));
+            if (!(doc.get("methods") instanceof List)) return out;
+            for (Object item : (List<Object>) doc.get("methods")) {
+                if (!(item instanceof Map)) continue;
+                Map<String, Object> m = (Map<String, Object>) item;
+                String id = m.get("id") == null ? "" : String.valueOf(m.get("id"));
+                String name = m.get("name") == null ? id : String.valueOf(m.get("name"));
+                String icon = m.get("icon") == null ? "" : String.valueOf(m.get("icon"));
+                if (!id.isEmpty()) {
+                    out.add(new AccountOption(id, name, icon));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static String validateSchema(Map<String, Object> doc) {
+        if (doc == null) return "账本内容为空";
+        Object ver = doc.get("version");
+        if (!(ver instanceof Number) || ((Number) ver).intValue() != 3) {
+            return "不支持的账本版本: " + ver;
+        }
+        if (!(doc.get("txns") instanceof List)) return "缺少 txns 数组";
+        if (!(doc.get("methods") instanceof List)) return "缺少 methods 数组";
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static String findMatchingAccountId(List<Object> methods, String sourcePkg) {
+        if (methods == null) return null;
+        String wantIcon = ParsedRecord.PKG_WECHAT.equals(sourcePkg) ? "wechat"
+                : (ParsedRecord.PKG_ALIPAY.equals(sourcePkg) ? "alipay" : "");
+        String wantName = ParsedRecord.PKG_WECHAT.equals(sourcePkg) ? "微信"
+                : (ParsedRecord.PKG_ALIPAY.equals(sourcePkg) ? "支付宝" : "");
+        for (Object item : methods) {
+            if (!(item instanceof Map)) continue;
+            Map<String, Object> m = (Map<String, Object>) item;
+            String icon = m.get("icon") == null ? "" : String.valueOf(m.get("icon")).toLowerCase(Locale.ROOT);
+            String name = m.get("name") == null ? "" : String.valueOf(m.get("name"));
+            if (!wantIcon.isEmpty() && wantIcon.equals(icon)) {
+                return String.valueOf(m.get("id"));
+            }
+            if (!wantName.isEmpty() && name.contains(wantName)) {
+                return String.valueOf(m.get("id"));
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static String validateTxn(Map<String, Object> txn) {
+        if (txn == null) return "流水为空";
+        String[] requiredStrings = {"id", "type", "currency", "category", "accountId", "time", "createdAt"};
+        for (String key : requiredStrings) {
+            Object v = txn.get(key);
+            if (!(v instanceof String) || ((String) v).isEmpty()) {
+                return "流水缺少必填字段: " + key;
+            }
+        }
+        if (!(txn.get("amount") instanceof Number)) {
+            return "流水缺少有效金额: amount";
+        }
+        return null;
+    }
+
+    private static boolean hasMethodId(List<Object> methods, String id) {
+        if (methods == null || id == null) return false;
+        for (Object item : methods) {
+            if (item instanceof Map) {
+                Object existing = ((Map<?, ?>) item).get("id");
+                if (id.equals(String.valueOf(existing))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String uniqueMethodId(List<Object> methods, String preferred) {
+        if (!hasMethodId(methods, preferred)) return preferred;
+        String candidate = preferred + "-autobk";
+        if (!hasMethodId(methods, candidate)) return candidate;
+        int n = 2;
+        while (hasMethodId(methods, candidate + "-" + n)) n++;
+        return candidate + "-" + n;
+    }
+
+    /**
+     * Ensures a valid non-empty accountId exists in doc.methods for the given payment source.
+     * After clearing demo data in , methods is empty ([]) — omitting accountId on a new
+     * txn breaks 's v3 loader ("账本不完整"). Creating the native wallet method matching
+     * 's exact schema keeps the ledger valid and visible in the Wallet tab.
+     */
+    @SuppressWarnings("unchecked")
+    public static String ensureMatchingAccountId(List<Object> methods, String sourcePkg, String currency) {
+        String existing = findMatchingAccountId(methods, sourcePkg);
+        if (existing != null && !existing.isEmpty()) {
+            return existing;
+        }
+        if (methods == null) return null;
+
+        String curr = (currency == null || currency.isEmpty()) ? "CNY" : currency;
+        String preferredId;
+        String name;
+        String icon;
+        long color1;
+        long color2;
+        if (ParsedRecord.PKG_WECHAT.equals(sourcePkg)) {
+            preferredId = "m-wechat";
+            name = "微信";
+            icon = "wechat";
+            color1 = 4281058155L;
+            color2 = 4278947653L;
+        } else if (ParsedRecord.PKG_ALIPAY.equals(sourcePkg)) {
+            preferredId = "m-alipay";
+            name = "支付宝";
+            icon = "alipay";
+            color1 = 4282027519L;
+            color2 = 4279588564L;
+        } else {
+            // Non-WeChat/Alipay source: reuse first existing method if available
+            for (Object item : methods) {
+                if (item instanceof Map) {
+                    Object idObj = ((Map<String, Object>) item).get("id");
+                    if (idObj instanceof String && !((String) idObj).isEmpty()) {
+                        return (String) idObj;
+                    }
+                }
+            }
+            preferredId = "m-autobk";
+            name = "自动记账";
+            icon = "wallet";
+            color1 = 4282027519L;
+            color2 = 4279588564L;
+        }
+
+        String id = uniqueMethodId(methods, preferredId);
+        Map<String, Object> wallet = new LinkedHashMap<String, Object>();
+        wallet.put("id", id);
+        wallet.put("name", name);
+        wallet.put("kind", "wallet");
+        wallet.put("currency", curr);
+        wallet.put("balance", Double.valueOf(0.0));
+        wallet.put("icon", icon);
+        wallet.put("color1", Long.valueOf(color1));
+        wallet.put("color2", Long.valueOf(color2));
+        wallet.put("darkText", Boolean.FALSE);
+        methods.add(wallet);
+        return id;
+    }
+
+    private static String inferSourcePkgForTxn(Map<String, Object> txn) {
+        String note = txn.get("note") == null ? "" : String.valueOf(txn.get("note"));
+        String title = txn.get("title") == null ? "" : String.valueOf(txn.get("title"));
+        String combined = note + " " + title;
+        if (combined.contains("支付宝") || combined.toLowerCase(Locale.ROOT).contains("alipay")) {
+            return ParsedRecord.PKG_ALIPAY;
+        }
+        return ParsedRecord.PKG_WECHAT;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int[] repairMissingAccountIdsInDoc(Map<String, Object> doc) {
+        List<Object> txns = (List<Object>) doc.get("txns");
+        List<Object> methods = (List<Object>) doc.get("methods");
+        int repaired = 0;
+        int methodsBefore = methods.size();
+        for (Object item : txns) {
+            if (!(item instanceof Map)) continue;
+            Map<String, Object> t = (Map<String, Object>) item;
+            Object acct = t.get("accountId");
+            if (acct instanceof String && !((String) acct).isEmpty()) continue;
+            String curr = t.get("currency") instanceof String ? (String) t.get("currency") : "CNY";
+            String inferredPkg = inferSourcePkgForTxn(t);
+            String fixedId = ensureMatchingAccountId(methods, inferredPkg, curr);
+            if (fixedId != null && !fixedId.isEmpty()) {
+                t.put("accountId", fixedId);
+                repaired++;
+            }
+        }
+        return new int[]{repaired, methods.size() - methodsBefore};
+    }
+
+    @SuppressWarnings("unchecked")
+    public static RepairResult repairMissingAccountIds(File ledgerFile) {
+        if (ledgerFile == null || !ledgerFile.exists()) {
+            return new RepairResult(true, 0, 0, null);
+        }
+        try {
+            String original = readUtf8(ledgerFile);
+            Map<String, Object> doc = MiniJson.parseObject(original);
+            String schemaErr = validateSchema(doc);
+            if (schemaErr != null) {
+                return new RepairResult(false, 0, 0, schemaErr);
+            }
+            int[] stats = repairMissingAccountIdsInDoc(doc);
+            if (stats[0] == 0) {
+                return new RepairResult(true, 0, 0, null);
+            }
+            String updated = MiniJson.stringify(doc);
+            Map<String, Object> verify = MiniJson.parseObject(updated);
+            String verifyErr = validateSchema(verify);
+            if (verifyErr != null) {
+                return new RepairResult(false, 0, 0, "修复前校验失败: " + verifyErr);
+            }
+            File backup = new File(ledgerFile.getParentFile(), ledgerFile.getName() + ".autobk.bak");
+            writeUtf8Atomic(backup, original);
+            writeUtf8Atomic(ledgerFile, updated);
+            return new RepairResult(true, stats[0], stats[1], null);
+        } catch (Exception e) {
+            return new RepairResult(false, 0, 0, "修复账本失败: " + e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static AppendResult appendRecordToFile(File ledgerFile, ParsedRecord record, boolean updateBalance) {
+        if (ledgerFile == null || !ledgerFile.exists()) {
+            return AppendResult.fail("未找到拾票账本文件，请先打开一次拾票初始化");
+        }
+        try {
+            String original = readUtf8(ledgerFile);
+            Map<String, Object> doc = MiniJson.parseObject(original);
+            String schemaErr = validateSchema(doc);
+            if (schemaErr != null) {
+                return AppendResult.fail(schemaErr);
+            }
+
+            // Heal any legacy txns missing accountId (e.g. written earlier when methods was empty)
+            repairMissingAccountIdsInDoc(doc);
+
+            List<Object> txns = (List<Object>) doc.get("txns");
+            List<Object> methods = (List<Object>) doc.get("methods");
+            String txnId = "ab-" + record.id.replaceFirst("^ab-", "");
+
+            for (Object item : txns) {
+                if (item instanceof Map) {
+                    Object existingId = ((Map<String, Object>) item).get("id");
+                    if (txnId.equals(String.valueOf(existingId))) {
+                        return AppendResult.dup(txnId, findMatchingAccountId(methods, record.sourcePkg));
+                    }
+                    if (!record.tradeNo.isEmpty()) {
+                        Object noteObj = ((Map<String, Object>) item).get("note");
+                        if (record.tradeNo.equals(((Map<?, ?>) item).get("tradeNo")) || (noteObj != null && String.valueOf(noteObj).contains(record.tradeNo))) {
+                            return AppendResult.dup(String.valueOf(existingId), findMatchingAccountId(methods, record.sourcePkg));
+                        }
+                    }
+                }
+            }
+
+            String accountId;
+            if (record.accountId != null && !record.accountId.isEmpty() && hasMethodId(methods, record.accountId)) {
+                accountId = record.accountId;
+            } else {
+                accountId = ensureMatchingAccountId(methods, record.sourcePkg, record.currency);
+            }
+            if (accountId == null || accountId.isEmpty()) {
+                return AppendResult.fail("无法确定或创建对应账户 accountId");
+            }
+            String isoTime = formatIso(record.timestampMs > 0 ? record.timestampMs : System.currentTimeMillis());
+
+            Map<String, Object> txn = new LinkedHashMap<String, Object>();
+            txn.put("id", txnId);
+            txn.put("type", record.type);
+            txn.put("amount", Double.valueOf(round2(record.amountYuan())));
+            txn.put("currency", record.currency);
+            txn.put("category", record.category);
+            txn.put("accountId", accountId);
+            txn.put("time", isoTime);
+            txn.put("source", record.sourceName);
+            txn.put("tradeNo", record.tradeNo);
+            txn.put("adjusted", updateBalance);
+            if (record.title != null && !record.title.isEmpty()) {
+                txn.put("title", record.title);
+            }
+            if (record.note != null && !record.note.isEmpty()) {
+                txn.put("note", record.note);
+            }
+            txn.put("createdAt", isoTime);
+
+            String txnErr = validateTxn(txn);
+            if (txnErr != null) {
+                return AppendResult.fail("流水校验失败: " + txnErr);
+            }
+
+            // Insert at index 0 to match 's newest-first ordering
+            txns.add(0, txn);
+
+            if (updateBalance) {
+                adjustMethodBalance(methods, accountId, record, doc, txn);
+            }
+
+            String updated = MiniJson.stringify(doc);
+            // Round-trip sanity check before touching disk
+            Map<String, Object> verify = MiniJson.parseObject(updated);
+            String verifyErr = validateSchema(verify);
+            if (verifyErr != null) {
+                return AppendResult.fail("写入前校验失败: " + verifyErr);
+            }
+            List<Object> verifyTxns = (List<Object>) verify.get("txns");
+            if (verifyTxns.size() != txns.size()) {
+                return AppendResult.fail("写入前条数校验失败");
+            }
+
+            File backup = new File(ledgerFile.getParentFile(), ledgerFile.getName() + ".autobk.bak");
+            writeUtf8Atomic(backup, original);
+            writeUtf8Atomic(ledgerFile, updated);
+
+            // Read-back verification
+            Map<String, Object> readBack = MiniJson.parseObject(readUtf8(ledgerFile));
+            if (validateSchema(readBack) != null || ((List<Object>) readBack.get("txns")).size() != txns.size()) {
+                // Rollback from backup
+                writeUtf8Atomic(ledgerFile, original);
+                return AppendResult.fail("写后校验失败，已自动回滚");
+            }
+
+            return AppendResult.ok(txnId, accountId);
+        } catch (Exception e) {
+            return AppendResult.fail("写入账本失败: " + e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void adjustMethodBalance(List<Object> methods, String accountId, ParsedRecord record, Map<String,Object> doc, Map<String,Object> txn) {
+        for (Object item : methods) {
+            if (!(item instanceof Map)) continue;
+            Map<String, Object> m = (Map<String, Object>) item;
+            if (!accountId.equals(String.valueOf(m.get("id")))) continue;
+            if (Boolean.FALSE.equals(m.get("track"))) {
+                txn.put("adjusted", false);
+                return;
+            }
+            Object balObj = m.get("balance");
+            if (!(balObj instanceof Number)) return;
+            double bal = ((Number) balObj).doubleValue();
+            double amount = record.amountYuan();
+            if(doc.get("rates") instanceof Map) {
+                Map<String,Object> rates=(Map<String,Object>)doc.get("rates");
+                Object from=rates.get(record.currency), to=rates.get(m.get("currency"));
+                if(from instanceof Number && to instanceof Number && ((Number)to).doubleValue()>0)
+                    amount=round2(amount*((Number)from).doubleValue()/((Number)to).doubleValue());
+            }
+            txn.put("debit",amount);
+            if (ParsedRecord.TYPE_EXPENSE.equals(record.type)) {
+                bal = round2(bal - amount);
+            } else if (ParsedRecord.TYPE_INCOME.equals(record.type)) {
+                bal = round2(bal + amount);
+            }
+            m.put("balance", Double.valueOf(bal));
+            return;
+        }
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
+    }
+
+    public static String formatIso(long timestampMs) {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US);
+        return sdf.format(new Date(timestampMs));
+    }
+
+    public static String readUtf8(File file) throws IOException {
+        FileInputStream fis = new FileInputStream(file);
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) >= 0) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            fis.close();
+        }
+    }
+
+    public static void writeUtf8Atomic(File target, String content) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        File tmp = new File(parent, target.getName() + ".tmp." + System.nanoTime());
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        FileOutputStream fos = new FileOutputStream(tmp);
+        try {
+            fos.write(bytes);
+            fos.flush();
+            fos.getFD().sync();
+        } finally {
+            fos.close();
+        }
+        if (target.exists() && !tmp.renameTo(target)) {
+            // Fallback on filesystems where renameTo won't overwrite
+            File old = new File(parent, target.getName() + ".old." + System.nanoTime());
+            if (!target.renameTo(old)) {
+                tmp.delete();
+                throw new IOException("无法替换目标文件: " + target.getAbsolutePath());
+            }
+            if (!tmp.renameTo(target)) {
+                old.renameTo(target);
+                tmp.delete();
+                throw new IOException("原子替换失败，已恢复原文件");
+            }
+            old.delete();
+        } else if (!target.exists() && !tmp.renameTo(target)) {
+            tmp.delete();
+            throw new IOException("无法创建目标文件: " + target.getAbsolutePath());
+        }
+    }
+}
+

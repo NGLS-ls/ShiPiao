@@ -1,0 +1,19 @@
+<resources>
+ <style name="App" parent="android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:windowBackground">#f8f6f5</item><item name="android:fontFamily">sans</item>
+  <item name="android:statusBarColor">@android:color/transparent</item>
+  <item name="android:navigationBarColor">@android:color/transparent</item>
+  <item name="android:enforceNavigationBarContrast">false</item>
+  <item name="android:colorAccent">#c35d3f</item>
+ </style>
+ <style name="Settings" parent="android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:windowLightStatusBar">true</item>
+  <item name="android:statusBarColor">#F8F5EF</item>
+  <item name="android:colorAccent">#c35d3f</item>
+ </style>
+ <style name="Confirm" parent="android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:windowIsTranslucent">true</item>
+  <item name="android:windowBackground">@android:color/transparent</item>
+  <item name="android:windowNoTitle">true</item>
+ </style>
+</resources>

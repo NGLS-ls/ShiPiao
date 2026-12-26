@@ -1,0 +1,192 @@
+package app.shipiao.autobk;
+
+import android.content.Context;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Local-only persistence for pending queue, auto-bookkeeping history, and masked diagnostic logs.
+ */
+public final class AutobkStore {
+    private static final Object LOCK = new Object();
+    private static final int MAX_RECORDS = 200;
+    private static final int MAX_LOG_LINES = 120;
+
+    private final AutobkConfig config;
+    private final File dir;
+    private final File recordsFile;
+    private final File diagFile;
+
+    public AutobkStore(Context context) {
+        config = new AutobkConfig(context);
+        this.dir = new File(context.getApplicationContext().getFilesDir(), "autobk");
+        if (!this.dir.exists()) {
+            this.dir.mkdirs();
+        }
+        this.recordsFile = new File(this.dir, "records.json");
+        this.diagFile = new File(this.dir, "diag.log");
+    }
+
+    public List<ParsedRecord> loadAll() {
+        synchronized (LOCK) {
+            return loadAllLocked();
+        }
+    }
+
+    public List<ParsedRecord> loadPending() {
+        List<ParsedRecord> out = new ArrayList<ParsedRecord>();
+        for (ParsedRecord r : loadAll()) {
+            if (ParsedRecord.STATUS_PENDING.equals(r.status) || ParsedRecord.STATUS_FAILED.equals(r.status)) {
+                out.add(r);
+            }
+        }
+        return out;
+    }
+
+    public ParsedRecord findById(String id) {
+        if (id == null || id.isEmpty()) return null;
+        for (ParsedRecord r : loadAll()) {
+            if (id.equals(r.id)) return r;
+        }
+        return null;
+    }
+
+    public void upsert(ParsedRecord record) {
+        if (record == null) return;
+        synchronized (LOCK) {
+            List<ParsedRecord> list = loadAllLocked();
+            int idx = -1;
+            for (int i = 0; i < list.size(); i++) {
+                if (record.id.equals(list.get(i).id)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx >= 0) {
+                list.set(idx, record);
+            } else {
+                list.add(0, record);
+            }
+            while (list.size() > MAX_RECORDS) {
+                list.remove(list.size() - 1);
+            }
+            saveAllLocked(list);
+        }
+    }
+
+    public void remove(String id) {
+        if (id == null) return;
+        synchronized (LOCK) {
+            List<ParsedRecord> list = loadAllLocked();
+            for (int i = list.size() - 1; i >= 0; i--) {
+                if (id.equals(list.get(i).id)) {
+                    list.remove(i);
+                }
+            }
+            saveAllLocked(list);
+        }
+    }
+
+    public void clearAllRecords() {
+        synchronized (LOCK) {
+            saveAllLocked(new ArrayList<ParsedRecord>());
+        }
+    }
+
+    public void log(String tag, String msg) {
+        if (!config.isDebugLogEnabled()) return;
+        synchronized (LOCK) {
+            try {
+                SimpleDateFormat sdf = new SimpleDateFormat("HH:mm:ss", Locale.US);
+                String entry = sdf.format(new Date()) + " [" + tag + "] " + sanitize(msg);
+                List<String> lines = readDiagLinesLocked();
+                lines.add(0, entry);
+                while (lines.size() > MAX_LOG_LINES) {
+                    lines.remove(lines.size() - 1);
+                }
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < lines.size(); i++) {
+                    if (i > 0) sb.append('\n');
+                    sb.append(lines.get(i));
+                }
+                LedgerCodec.writeUtf8Atomic(diagFile, sb.toString());
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    public List<String> readLogs() {
+        synchronized (LOCK) {
+            return readDiagLinesLocked();
+        }
+    }
+
+    public void clearLogs() {
+        synchronized (LOCK) {
+            try {
+                LedgerCodec.writeUtf8Atomic(diagFile, "");
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static String sanitize(String s) {
+        if (s == null) return "";
+        String cleaned = s.replace('\n', ' ').replace('\r', ' ');
+        if (cleaned.length() > 180) {
+            cleaned = cleaned.substring(0, 180) + "…";
+        }
+        return cleaned;
+    }
+
+    private List<String> readDiagLinesLocked() {
+        List<String> lines = new ArrayList<String>();
+        if (!diagFile.exists()) return lines;
+        try {
+            String raw = LedgerCodec.readUtf8(diagFile);
+            if (!raw.isEmpty()) {
+                String[] parts = raw.split("\n");
+                for (String p : parts) {
+                    if (!p.trim().isEmpty()) lines.add(p);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return lines;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<ParsedRecord> loadAllLocked() {
+        List<ParsedRecord> list = new ArrayList<ParsedRecord>();
+        if (!recordsFile.exists()) return list;
+        try {
+            String raw = LedgerCodec.readUtf8(recordsFile);
+            List<Object> arr = MiniJson.parseArray(raw);
+            for (Object item : arr) {
+                if (item instanceof Map) {
+                    list.add(ParsedRecord.fromMap((Map<String, Object>) item));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    private void saveAllLocked(List<ParsedRecord> list) {
+        try {
+            List<Object> arr = new ArrayList<Object>(list.size());
+            for (ParsedRecord r : list) {
+                arr.add(r.toMap());
+            }
+            LedgerCodec.writeUtf8Atomic(recordsFile, MiniJson.stringify(arr));
+        } catch (Exception ignored) {
+        }
+    }
+}
+

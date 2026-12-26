@@ -1,0 +1,789 @@
+/* Full-screen routes share the WebView's resized content area. */
+.screen {
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  padding: calc(var(--top) + 12px) 16px calc(var(--bottom) + 12px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: none;
+}
+.scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.findHead,
+.findHead > div,
+.shortcut,
+.chatTitle,
+.chips,
+#composer,
+.control {
+  display: flex;
+  align-items: center;
+}
+.findHead,
+.chatTitle,
+.chips,
+#composer {
+  flex: none;
+}
+.findHead > div,
+#composer input {
+  background: var(--card);
+  border-radius: 40px;
+  box-shadow: 0 6px 21px #241f3310;
+}
+.findHead > div {
+  flex: 1;
+  padding-left: 17px;
+  color: var(--muted);
+  font-size: 21px;
+  min-width: 0;
+}
+.findHead input {
+  font-size: 16px;
+  height: 52px;
+  padding: 0 12px;
+  background: transparent;
+  color: var(--ink);
+  outline: 0;
+}
+.findHead button {
+  padding: 12px 6px 12px 16px;
+  color: var(--blue);
+  font-weight: 550;
+}
+.find #results {
+  margin: 10px -16px -10px;
+  padding: 0 16px 16px;
+}
+.find .section {
+  font-size: 14px;
+  color: var(--muted);
+  margin-top: 14px;
+}
+.find section {
+  padding: 4px 14px;
+}
+.shortcut {
+  height: 62px;
+  width: 100%;
+  font-size: 16px;
+  font-weight: 550;
+}
+.shortcut i {
+  background: hsla(var(--tone), 87%, 60%, 0.13);
+  color: hsl(var(--tone), 79%, 47%);
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  border-radius: 13px;
+  margin-right: 12px;
+  font-size: 21px;
+}
+.chat {
+  background: linear-gradient(#f5e4dc, #f2f2f5 50%);
+}
+.dark .chat {
+  background: linear-gradient(#32231e, var(--bg) 50%);
+}
+.chatTitle {
+  margin-bottom: 10px;
+}
+.chatTitle h2 {
+  font-size: 20px;
+}
+.chatTitle .grow {
+  margin-left: 15px;
+}
+#chatLog {
+  padding: 9px 16px;
+  margin: 0 -16px;
+  display: flex;
+  flex-direction: column;
+}
+.bubble {
+  border-radius: 21px 21px 21px 6px;
+  max-width: 87%;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  margin-bottom: 12px;
+  align-self: flex-start;
+  padding: 12px 16px;
+  white-space: pre-wrap;
+  line-height: 1.58;
+  overflow-wrap: anywhere;
+  flex: none;
+  user-select: text;
+}
+.bubble.mine {
+  align-self: flex-end;
+  border-radius: 21px 21px 6px 21px;
+  color: var(--card);
+  background: var(--ink);
+}
+.bubble .logos {
+  margin-bottom: 9px;
+}
+.logos .logo {
+  margin-right: 4px;
+  box-shadow: none;
+}
+.detailLink {
+  color: var(--blue);
+  display: block;
+  font-size: 13px;
+  margin-top: 10px;
+}
+.chips {
+  margin: 0 -16px;
+  overflow-x: auto;
+  padding: 9px 16px 11px;
+}
+.chips button {
+  flex: none;
+  margin-right: 9px;
+  padding: 10px 15px;
+  border-radius: 24px;
+  font-size: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+#composer button {
+  width: 51px;
+  height: 51px;
+  color: var(--card);
+  background: var(--ink);
+  border-radius: 50%;
+  margin-left: 9px;
+  flex: none;
+  font-size: 23px;
+}
+#composer svg {
+  transform: rotate(-90deg);
+}
+#composer input {
+  height: 51px;
+  font-size: 16px;
+  padding: 0 18px;
+  outline: none;
+}
+.control {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  min-height: 51px;
+}
+.control:last-child {
+  border: 0;
+}
+.control small {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.42;
+}
+.control .logo {
+  float: left;
+  margin: 4px 10px 0 0;
+}
+.control .logo + small {
+  white-space: nowrap;
+  margin-left: 38px;
+}
+.switch {
+  height: 27px;
+  width: 46px;
+  margin-left: 15px;
+  background: var(--muted);
+  opacity: 0.52;
+  border-radius: 50px;
+  flex: none;
+  transition: background 0.2s;
+}
+.switch:before {
+  content: '';
+  display: block;
+  margin: 3px;
+  width: 21px;
+  height: 21px;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+  border-radius: 50%;
+  transition: transform 0.2s;
+}
+.switch.checked {
+  background: #197af5;
+  opacity: 1;
+}
+.switch.checked:before {
+  transform: translateX(19px);
+}
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--dim);
+  padding: 13px;
+  border: 0;
+  resize: none;
+  width: 100%;
+  border-radius: 13px;
+}
+pre {
+  white-space: pre-wrap;
+  font: inherit;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--muted);
+}
+.vertical {
+  display: block;
+  padding: 11px 0;
+}
+.vertical input {
+  text-align: left;
+  text-align-last: left;
+}
+.alt {
+  background: var(--card);
+  color: var(--blue);
+}
+.line span > svg {
+  margin-right: 4px;
+  color: var(--blue);
+  font-size: 19px;
+}
+.autoSync section {
+  padding: 9px 17px;
+}
+.autoSync section .line {
+  margin: 0;
+}
+.autoSync .sheetTitle {
+  z-index: 4;
+}
+/* The day rail slides beneath a stationary pointer. */
+#stage {
+  isolation: isolate;
+}
+#dayLabel {
+  display: inline-block;
+}
+.deck {
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.fan {
+  position: absolute;
+  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  transform-origin: 50% 108%;
+  filter: drop-shadow(0 3px 5px #2b181d30);
+  pointer-events: none;
+  will-change: transform;
+}
+.fan .ticket > * {
+  opacity: var(--show);
+}
+.fan .ticket {
+  background: linear-gradient(148deg, #fffefd, hsl(var(--h), 75%, 89%));
+}
+.dark .fan .ticket {
+  background: linear-gradient(130deg, #373338, hsl(var(--h), 26%, 16%));
+}
+.multi {
+  position: relative;
+  margin: 15% auto 10%;
+  display: block;
+  width: min(7.5vh, 16vw);
+  height: min(7.5vh, 16vw);
+}
+.multi > span {
+  position: absolute;
+  inset: 0;
+  left: 0;
+  top: 0;
+  transform-origin: 50% 100%;
+}
+.multi .logo {
+  margin: 0;
+}
+.scale {
+  position: relative;
+  width: 100%;
+  height: 8.8vh;
+  flex: none;
+  margin-top: 4.3vh;
+  touch-action: pan-y;
+  -webkit-mask: linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent);
+}
+.scale .ruler {
+  width: 144.444%;
+  margin: 0 0 0 -22.222%;
+  -webkit-mask: none;
+  will-change: transform;
+}
+.scale .ruler .chosen i {
+  width: 1px;
+  background: #fff8;
+  height: 15px;
+  top: 0;
+  box-shadow: none;
+}
+.pointer {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(6.4vh - 15px);
+  width: 3px;
+  height: 5vh;
+  background: #ff3933;
+  border-radius: 5px;
+  pointer-events: none;
+  box-shadow: 0 0 4px #fff5;
+}
+/* Cards stay mounted while changing position in the wallet. */
+.walletDeck {
+  position: relative;
+  touch-action: pan-y;
+  isolation: isolate;
+}
+.walletDeck .full {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: 24px;
+  box-shadow: 0 8px 20px #12193527;
+  transform-origin: 50% 0;
+}
+.walletDeck .plastic {
+  box-shadow: inset 0 0 0 0.8px #ffffff87;
+  transition: padding 0.3s;
+}
+.walletDeck.moving {
+  transition: height 0.46s cubic-bezier(0.22, 0.78, 0.18, 1);
+}
+.walletDeck.moving .full {
+  transition:
+    transform 0.45s cubic-bezier(0.2, 0.84, 0.24, 1),
+    height 0.4s cubic-bezier(0.2, 0.84, 0.24, 1);
+}
+.walletDeck .buried .plastic {
+  padding: 13px 19px;
+}
+.walletDeck .buried .plastic b {
+  font-size: 16px;
+}
+.walletDeck.unfolded .full {
+  box-shadow: 0 -3px 13px #131a3221;
+}
+.selectedDetails {
+  transition:
+    opacity 0.26s,
+    max-height 0.44s;
+  max-height: 780px;
+  overflow: hidden;
+}
+.selectedDetails.folded {
+  opacity: 0;
+  max-height: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* ==================== v1.2 Home Two-Detent Drawer & Motion Craft ==================== */
+.home {
+  overflow: hidden;
+  padding: 0;
+}
+.homeHead {
+  position: relative;
+  z-index: 4;
+  padding: calc(var(--top) + 12px) 20px 8px;
+  font-size: 15px;
+}
+.homeHead h1 {
+  font-size: 30px;
+  margin-bottom: 2px;
+}
+.dayRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bookPill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 0.8px rgba(255, 255, 255, 0.36);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s;
+}
+.bookPill.isDemo {
+  background: rgba(255, 255, 255, 0.16);
+}
+.home #stage {
+  position: relative;
+  z-index: 1;
+  height: clamp(270px, 43vh, 390px);
+  min-height: 270px;
+  transform-origin: 50% 42%;
+  will-change: transform, opacity;
+  padding-top: 1.4vh;
+}
+.home .drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 112px;
+  bottom: 0;
+  z-index: 3;
+  margin: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 32px 32px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  will-change: transform;
+  box-shadow:
+    0 -8px 36px rgba(28, 18, 26, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+.dark .home .drawer {
+  box-shadow:
+    0 -10px 36px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+.home .drawer .handle {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  width: 100%;
+  height: 26px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+.home .drawer .handle:after {
+  width: 38px;
+  height: 4.5px;
+  margin: 0;
+  background: rgba(94, 71, 69, 0.32);
+  transition: transform 0.2s, background-color 0.2s;
+}
+.dark .home .drawer .handle:after {
+  background: rgba(255, 255, 255, 0.28);
+}
+.home .drawer .handle:active:after {
+  transform: scaleX(1.18);
+}
+.drawerBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 16px calc(108px + var(--bottom));
+}
+.demoBanner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13px;
+}
+.demoBanner span {
+  color: var(--muted);
+}
+.demoBanner b {
+  color: var(--blue);
+  font-size: 13px;
+}
+
+/* ==================== Sliding Bottom Nav & Segmented Pill ==================== */
+nav {
+  z-index: 4;
+}
+.navTrack {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  padding: 4px;
+}
+.navSlider {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 4);
+  border-radius: 44px;
+  background: var(--line);
+  pointer-events: none;
+  will-change: transform;
+  transition: transform 0.34s cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+.navTrack button {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  transition: color 0.22s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.navTrack button.selected {
+  color: var(--blue);
+}
+.navTrack button svg {
+  transition: transform 0.26s cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+.navTrack button.selected svg {
+  transform: translateY(-1px) scale(1.06);
+}
+.pill {
+  position: relative;
+}
+.pillThumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  will-change: transform;
+  transition:
+    transform 0.3s cubic-bezier(0.22, 1.14, 0.36, 1),
+    width 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pill button {
+  position: relative;
+  z-index: 1;
+  transition: color 0.18s ease;
+}
+.pill .current {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ==================== Tactile Buttons, Sheets & Toast ==================== */
+button {
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease;
+}
+button:active {
+  opacity: 0.78;
+  transform: scale(0.965);
+}
+.shade {
+  animation: shadeIn 0.22s ease-out both;
+}
+article {
+  animation: sheetIn 0.3s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+aside.closing {
+  pointer-events: none;
+}
+aside.closing .shade {
+  animation: shadeOut 0.16s ease-in forwards;
+}
+aside.closing article {
+  animation: sheetOut 0.16s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+@keyframes shadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes shadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes sheetIn {
+  from {
+    opacity: 0.01;
+    transform: translate3d(0, 44px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes sheetOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 32px, 0);
+  }
+}
+#toast {
+  animation: toastIn 0.24s cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+#toast.leaving {
+  animation: toastOut 0.16s ease-in forwards;
+}
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes toastOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.97);
+  }
+}
+
+/* ==================== Entry Form Smooth Category Transition (No Jump) ==================== */
+.entryTop {
+  background-image: linear-gradient(0deg, #19112344, #0006);
+  background-color: var(--tone);
+  transition: background-color 0.26s ease;
+}
+#entryLogo {
+  display: inline-block;
+}
+.categories button {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.categories button .logo {
+  transition:
+    box-shadow 0.2s ease,
+    transform 0.22s cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+.categories button.on .logo {
+  transform: scale(1.06);
+}
+
+/* ==================== Report Charts GPU Motion ==================== */
+.barCol {
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+}
+.meterFill {
+  transform-origin: left center;
+  will-change: transform;
+}
+.donutSvgWrap {
+  position: relative;
+  background: none !important;
+  display: grid;
+  place-items: center;
+}
+.donutSvg {
+  width: 144px;
+  height: 144px;
+  display: block;
+}
+.donutCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.donutCenter b {
+  background: transparent;
+  width: auto;
+  height: auto;
+  font-size: 18px;
+}
+.donutCenter small {
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+/* ==================== Multi-Ledger Manager ==================== */
+.bookItem {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.bookItem:last-child {
+  border-bottom: 0;
+}
+.bookMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 10px 4px;
+}
+.bookMain .logo {
+  margin-right: 12px;
+}
+.bookBadge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+  background: rgba(8, 105, 222, 0.12);
+  color: var(--blue);
+}
+.bookEdit {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
