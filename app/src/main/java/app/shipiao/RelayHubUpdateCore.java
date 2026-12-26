@@ -5,6 +5,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -193,8 +194,7 @@ public final class RelayHubUpdateCore {
                 out.put("message", "已是最新版本");
                 return out;
             }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> asset = doc.get("asset") instanceof Map ? (Map<String, Object>) doc.get("asset") : null;
+            Map<String, Object> asset = pickAsset(doc);
             String dlRaw = asset != null && !asStr(asset.get("download_url")).isEmpty()
                     ? asStr(asset.get("download_url")) : asStr(doc.get("download_url"));
             String sumsRaw = !asStr(doc.get("sha256sums_url")).isEmpty()
@@ -216,14 +216,16 @@ public final class RelayHubUpdateCore {
             String metaSha = asset != null && !asStr(asset.get("sha256")).isEmpty()
                     ? asStr(asset.get("sha256")).toLowerCase(Locale.ROOT)
                     : asStr(doc.get("sha256")).toLowerCase(Locale.ROOT);
-            long fsize = asset != null && asset.get("size") instanceof Number
-                    ? ((Number) asset.get("size")).longValue()
-                    : (doc.get("size") instanceof Number ? ((Number) doc.get("size")).longValue() : 0L);
+            long fsize = firstLong(asset, "size_bytes", "size");
+            if (fsize <= 0L) fsize = firstLong(doc, "size_bytes", "size");
+            String notesText = !asStr(doc.get("release_notes")).isEmpty()
+                    ? asStr(doc.get("release_notes"))
+                    : (!asStr(doc.get("notes_md")).isEmpty() ? asStr(doc.get("notes_md")) : asStr(doc.get("notes")));
 
             out.put("status", "update_available");
             out.put("latestVersion", latest);
             out.put("title", !asStr(doc.get("title")).isEmpty() ? asStr(doc.get("title")) : ("发现新版本 v" + latest));
-            out.put("notes", asStr(doc.get("notes_md")));
+            out.put("notes", notesText);
             out.put("fileName", fname);
             out.put("fileSize", Long.valueOf(fsize));
             out.put("downloadUrl", dl);
@@ -236,6 +238,48 @@ public final class RelayHubUpdateCore {
             out.put("message", "解析更新响应失败");
             return out;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> pickAsset(Map<String, Object> doc) {
+        if (doc == null) return null;
+        if (doc.get("matched_asset") instanceof Map) {
+            return (Map<String, Object>) doc.get("matched_asset");
+        }
+        if (doc.get("asset") instanceof Map) {
+            return (Map<String, Object>) doc.get("asset");
+        }
+        if (doc.get("assets") instanceof List) {
+            List<?> list = (List<?>) doc.get("assets");
+            Map<String, Object> legacyApk = null;
+            for (Object item : list) {
+                if (!(item instanceof Map)) continue;
+                Map<String, Object> m = (Map<String, Object>) item;
+                String plat = asStr(m.get("platform"));
+                String mode = asStr(m.get("install_mode"));
+                if (PLATFORM.equalsIgnoreCase(plat) && INSTALL_MODE.equalsIgnoreCase(mode)) {
+                    return m;
+                }
+                if (legacyApk == null && plat.isEmpty() && mode.isEmpty()
+                        && asStr(m.get("filename")).toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                    legacyApk = m;
+                }
+            }
+            return legacyApk;
+        }
+        return null;
+    }
+
+    private static long firstLong(Map<String, Object> map, String... keys) {
+        if (map == null || keys == null) return 0L;
+        for (String k : keys) {
+            Object v = map.get(k);
+            if (v instanceof Number) {
+                long n = ((Number) v).longValue();
+                if (n > 0L) return n;
+            }
+        }
+        return 0L;
     }
 
     private static String asStr(Object o) {
