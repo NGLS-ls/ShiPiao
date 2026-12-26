@@ -49,13 +49,12 @@ public final class DedupCache {
         long now = record.timestampMs > 0 ? record.timestampMs : System.currentTimeMillis();
         prune(now, Math.max(windowMs, FUZZY_AMOUNT_TTL_MS));
 
-        if (!record.tradeNo.isEmpty()) {
-            String tKey = record.sourcePkg + "|no:" + record.tradeNo;
+        String tKey = record.tradeNo.isEmpty() ? null : (record.sourcePkg + "|no:" + record.tradeNo);
+        if (tKey != null) {
             Long prev = tradeNos.get(tKey);
             if (prev != null && now - prev <= TRADE_NO_TTL_MS) {
                 return Decision.SKIP_TRADE_NO;
             }
-            tradeNos.put(tKey, Long.valueOf(now));
         }
 
         String exactKey = exactKeyOf(record);
@@ -82,12 +81,24 @@ public final class DedupCache {
             if (latest != null && !latest.settled && (now - latest.timestampMs) <= BURST_TTL_MS) {
                 return Decision.SKIP_BURST;
             }
+            if (tKey != null) {
+                tradeNos.remove(tKey);
+                tradeNos.put(tKey, Long.valueOf(now));
+            }
+            keys.remove(exactKey);
             keys.put(exactKey, new Entry(now, false));
+            amountKeys.remove(amtKey);
             amountKeys.put(amtKey, new Entry(now, false));
             return Decision.POSSIBLE_DUPLICATE;
         }
 
+        if (tKey != null) {
+            tradeNos.remove(tKey);
+            tradeNos.put(tKey, Long.valueOf(now));
+        }
+        keys.remove(exactKey);
         keys.put(exactKey, new Entry(now, false));
+        amountKeys.remove(amtKey);
         amountKeys.put(amtKey, new Entry(now, false));
         return Decision.ACCEPT;
     }

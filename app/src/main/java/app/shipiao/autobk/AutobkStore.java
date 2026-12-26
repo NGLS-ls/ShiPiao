@@ -3,6 +3,7 @@ package app.shipiao.autobk;
 import android.content.Context;
 
 import java.io.File;
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -35,7 +36,11 @@ public final class AutobkStore {
 
     public List<ParsedRecord> loadAll() {
         synchronized (LOCK) {
-            return loadAllLocked();
+            try {
+                return loadAllStrictLocked();
+            } catch (Exception e) {
+                return new ArrayList<ParsedRecord>();
+            }
         }
     }
 
@@ -60,7 +65,13 @@ public final class AutobkStore {
     public void upsert(ParsedRecord record) {
         if (record == null) return;
         synchronized (LOCK) {
-            List<ParsedRecord> list = loadAllLocked();
+            List<ParsedRecord> list;
+            try {
+                list = loadAllStrictLocked();
+            } catch (Exception e) {
+                // Never overwrite an existing unreadable/corrupt records.json with a single-item list
+                return;
+            }
             int idx = -1;
             for (int i = 0; i < list.size(); i++) {
                 if (record.id.equals(list.get(i).id)) {
@@ -80,10 +91,44 @@ public final class AutobkStore {
         }
     }
 
+    /**
+     * Atomically transitions a record from PENDING/FAILED to targetStatus.
+     * Prevents TOCTOU races from overwriting an already SAVED/IGNORED record.
+     */
+    public boolean transitionPendingStatus(String id, String targetStatus) {
+        if (id == null || id.isEmpty() || targetStatus == null) return false;
+        synchronized (LOCK) {
+            List<ParsedRecord> list;
+            try {
+                list = loadAllStrictLocked();
+            } catch (Exception e) {
+                return false;
+            }
+            for (int i = 0; i < list.size(); i++) {
+                ParsedRecord cur = list.get(i);
+                if (id.equals(cur.id)) {
+                    if (!ParsedRecord.STATUS_PENDING.equals(cur.status)
+                            && !ParsedRecord.STATUS_FAILED.equals(cur.status)) {
+                        return false;
+                    }
+                    list.set(i, cur.withStatus(targetStatus));
+                    saveAllLocked(list);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     public void remove(String id) {
         if (id == null) return;
         synchronized (LOCK) {
-            List<ParsedRecord> list = loadAllLocked();
+            List<ParsedRecord> list;
+            try {
+                list = loadAllStrictLocked();
+            } catch (Exception e) {
+                return;
+            }
             for (int i = list.size() - 1; i >= 0; i--) {
                 if (id.equals(list.get(i).id)) {
                     list.remove(i);
@@ -162,18 +207,16 @@ public final class AutobkStore {
     }
 
     @SuppressWarnings("unchecked")
-    private List<ParsedRecord> loadAllLocked() {
+    private List<ParsedRecord> loadAllStrictLocked() throws IOException {
         List<ParsedRecord> list = new ArrayList<ParsedRecord>();
         if (!recordsFile.exists()) return list;
-        try {
-            String raw = LedgerCodec.readUtf8(recordsFile);
-            List<Object> arr = MiniJson.parseArray(raw);
-            for (Object item : arr) {
-                if (item instanceof Map) {
-                    list.add(ParsedRecord.fromMap((Map<String, Object>) item));
-                }
+        String raw = LedgerCodec.readUtf8(recordsFile);
+        if (raw.trim().isEmpty()) return list;
+        List<Object> arr = MiniJson.parseArray(raw);
+        for (Object item : arr) {
+            if (item instanceof Map) {
+                list.add(ParsedRecord.fromMap((Map<String, Object>) item));
             }
-        } catch (Exception ignored) {
         }
         return list;
     }
@@ -189,4 +232,3 @@ public final class AutobkStore {
         }
     }
 }
-

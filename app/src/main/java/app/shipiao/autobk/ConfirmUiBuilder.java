@@ -12,6 +12,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -24,7 +25,7 @@ import java.util.Locale;
  */
 public final class ConfirmUiBuilder {
     public interface Listener {
-        void onConfirm(ParsedRecord edited);
+        void onConfirm(ParsedRecord edited, Runnable onFailure);
         void onIgnore(ParsedRecord record);
         void onDefer(ParsedRecord record);
     }
@@ -359,10 +360,36 @@ public final class ConfirmUiBuilder {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         brp.topMargin = dp(ctx, 14);
 
-        Button ignoreBtn = makeBtn(ctx, "忽略", "#EFE7DC", "#6E5A4F");
+        final boolean[] submitted = {false};
+        final Button ignoreBtn = makeBtn(ctx, "忽略", "#EFE7DC", "#6E5A4F");
+        final Button laterBtn = makeBtn(ctx, "稍后", "#EFE7DC", "#4A403A");
+        final Button confirmBtn = makeBtn(ctx, record.possibleDuplicate ? "仍要入账" : "确认入账",
+                record.possibleDuplicate ? "#C45B38" : "#2B211B", "#FFFFFF");
+
+        final Runnable restoreButtons = new Runnable() {
+            @Override
+            public void run() {
+                submitted[0] = false;
+                ignoreBtn.setEnabled(true);
+                laterBtn.setEnabled(true);
+                confirmBtn.setEnabled(true);
+            }
+        };
+        final Runnable lockButtons = new Runnable() {
+            @Override
+            public void run() {
+                submitted[0] = true;
+                ignoreBtn.setEnabled(false);
+                laterBtn.setEnabled(false);
+                confirmBtn.setEnabled(false);
+            }
+        };
+
         ignoreBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (submitted[0]) return;
+                lockButtons.run();
                 listener.onIgnore(record);
             }
         });
@@ -370,10 +397,11 @@ public final class ConfirmUiBuilder {
         ibp.rightMargin = dp(ctx, 8);
         btnRow.addView(ignoreBtn, ibp);
 
-        Button laterBtn = makeBtn(ctx, "稍后", "#EFE7DC", "#4A403A");
         laterBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (submitted[0]) return;
+                lockButtons.run();
                 listener.onDefer(record);
             }
         });
@@ -381,16 +409,16 @@ public final class ConfirmUiBuilder {
         lbp.rightMargin = dp(ctx, 8);
         btnRow.addView(laterBtn, lbp);
 
-        Button confirmBtn = makeBtn(ctx, record.possibleDuplicate ? "仍要入账" : "确认入账",
-                record.possibleDuplicate ? "#C45B38" : "#2B211B", "#FFFFFF");
         confirmBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (submitted[0]) return;
                 long fen = RuleEngine.parseYuanToFen(amtInput.getText().toString().trim());
                 if (fen <= 0) {
                     Toast.makeText(ctx, "请输入大于 0 的金额", Toast.LENGTH_SHORT).show();
                     return;
                 }
+                lockButtons.run();
                 ParsedRecord edited = record.withEdits(
                         currentType[0],
                         fen,
@@ -400,14 +428,22 @@ public final class ConfirmUiBuilder {
                         ParsedRecord.STATUS_PENDING)
                         .withAccountId(currentAccountId[0])
                         .withLedgerId(currentLedgerId[0]);
-                listener.onConfirm(edited);
+                listener.onConfirm(edited, restoreButtons);
             }
         });
         LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(0, dp(ctx, 44), 1.6f);
         btnRow.addView(confirmBtn, cbp);
 
         card.addView(btnRow, brp);
-        return card;
+
+        // Wrap in ScrollView so small screens or open IME never clip inputs or action buttons
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(card, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        return scroll;
     }
 
     private static String resolveInitialAccountId(ParsedRecord record, List<LedgerCodec.AccountOption> accounts) {

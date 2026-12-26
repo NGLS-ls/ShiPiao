@@ -50,31 +50,33 @@ public final class ConfirmDialogActivity extends Activity {
 
         View card = ConfirmUiBuilder.buildCard(this, record, new ConfirmUiBuilder.Listener() {
             @Override
-            public void onConfirm(ParsedRecord edited) {
-                SharedDedup.INSTANCE.markSettled(edited);
+            public void onConfirm(ParsedRecord edited, Runnable onFailure) {
                 LedgerCodec.AppendResult res = LedgerBridge.commitRecord(ConfirmDialogActivity.this, edited, true);
                 ConfirmOverlayManager.markUiInteraction();
                 if (res.success) {
+                    SharedDedup.INSTANCE.markSettled(edited);
                     Toast.makeText(ConfirmDialogActivity.this,
                             "已记账: ¥" + edited.amountYuanString() + "（" + ParsedRecord.categoryLabel(edited.category) + "）",
                             Toast.LENGTH_SHORT).show();
+                    finish();
                 } else {
+                    if (onFailure != null) onFailure.run();
                     Toast.makeText(ConfirmDialogActivity.this, "记账失败: " + res.error, Toast.LENGTH_LONG).show();
+                }
+            }
+
+            @Override
+            public void onIgnore(ParsedRecord r) {
+                if (store.transitionPendingStatus(r.id, ParsedRecord.STATUS_IGNORED)) {
+                    SharedDedup.INSTANCE.markSettled(r);
+                    store.log("UI", "已忽略: " + r.sourceName + " ¥" + r.amountYuanString());
                 }
                 finish();
             }
 
             @Override
-            public void onIgnore(ParsedRecord r) {
-                SharedDedup.INSTANCE.markSettled(r);
-                store.upsert(r.withStatus(ParsedRecord.STATUS_IGNORED));
-                store.log("UI", "已忽略: " + r.sourceName + " ¥" + r.amountYuanString());
-                finish();
-            }
-
-            @Override
             public void onDefer(ParsedRecord r) {
-                store.upsert(r.withStatus(ParsedRecord.STATUS_PENDING));
+                store.transitionPendingStatus(r.id, ParsedRecord.STATUS_PENDING);
                 finish();
             }
         });

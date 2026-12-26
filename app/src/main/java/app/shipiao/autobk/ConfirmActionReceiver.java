@@ -32,9 +32,9 @@ public final class ConfirmActionReceiver extends BroadcastReceiver {
         if (record == null || ParsedRecord.STATUS_SAVED.equals(record.status) || ParsedRecord.STATUS_IGNORED.equals(record.status)) return;
 
         if (ACTION_CONFIRM.equals(action)) {
-            SharedDedup.INSTANCE.markSettled(record);
             LedgerCodec.AppendResult res = LedgerBridge.commitRecord(context, record, true);
             if (res.success) {
+                SharedDedup.INSTANCE.markSettled(record);
                 Toast.makeText(context,
                         "已记账: ¥" + record.amountYuanString() + "（" + ParsedRecord.categoryLabel(record.category) + "）",
                         Toast.LENGTH_SHORT).show();
@@ -42,10 +42,11 @@ public final class ConfirmActionReceiver extends BroadcastReceiver {
                 Toast.makeText(context, "记账失败: " + res.error, Toast.LENGTH_LONG).show();
             }
         } else if (ACTION_IGNORE.equals(action)) {
-            SharedDedup.INSTANCE.markSettled(record);
-            store.upsert(record.withStatus(ParsedRecord.STATUS_IGNORED));
-            store.log("UI", "已忽略: " + record.sourceName + " ¥" + record.amountYuanString());
-            Toast.makeText(context, "已忽略该笔记录", Toast.LENGTH_SHORT).show();
+            if (store.transitionPendingStatus(record.id, ParsedRecord.STATUS_IGNORED)) {
+                SharedDedup.INSTANCE.markSettled(record);
+                store.log("UI", "已忽略: " + record.sourceName + " ¥" + record.amountYuanString());
+                Toast.makeText(context, "已忽略该笔记录", Toast.LENGTH_SHORT).show();
+            }
         }
     }
 }

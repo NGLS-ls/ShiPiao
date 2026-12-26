@@ -305,6 +305,8 @@ function settle(s) {
   s.date = next;
 }
 function validBook(b) {
+  if (!b || typeof b !== 'object' || !b.rates || typeof b.rates !== 'object') return false;
+  if (!Array.isArray(b.methods)) return false;
   const num = (x) => Number.isFinite(x) && Math.abs(x) < 1e12,
     str = (x) => typeof x === 'string',
     safe = (x) => str(x) && /^[a-zA-Z0-9_-]{1,128}$/.test(x),
@@ -314,7 +316,7 @@ function validBook(b) {
       x <= '2200-12-31' &&
       /^\d{4}-\d\d-\d\d$/.test(x) &&
       iso(date(x)) === x,
-    acct = (x) => b.methods.some((a) => a.id === x),
+    acct = (x) => b.methods.some((a) => a && typeof a === 'object' && a.id === x),
     money = (x) =>
       num(x.amount) && x.amount > 0 && acct(x.accountId) && num(b.rates[x.currency]) && str(x.category);
   return (
@@ -328,6 +330,8 @@ function validBook(b) {
         Array.isArray(arr) &&
         arr.every(
           (x) =>
+            x &&
+            typeof x === 'object' &&
             safe(x.id) &&
             (!x.icon || safe(x.icon)) &&
             (!x.category || safe(x.category)) &&

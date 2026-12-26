@@ -400,8 +400,9 @@ function adjust(a) {
       card(field(esc(a.name), 'bal', a.balance, 'number')) +
       '<p>调整余额不计入收支。</p>' +
       submit(() => {
-        if (!val('bal') || Math.abs(getMoney('bal')) >= 1e10) return warn();
-        a.balance = getMoney('bal');
+        const bal = getMoney('bal');
+        if (!val('bal') || !Number.isFinite(bal) || Math.abs(bal) >= 1e10) return warn();
+        a.balance = bal;
         finish('余额已调整');
       }),
   );
@@ -460,13 +461,14 @@ function editAccount(a = {}) {
           )}</div>`,
       ) +
       submit(() => {
-        if (!val('title') || !val('bal') || Math.abs(getMoney('bal')) >= 1e10) return warn();
+        const bal = getMoney('bal');
+        if (!val('title') || !val('bal') || !Number.isFinite(bal) || Math.abs(bal) >= 1e10) return warn();
         let id = a.id || uid();
         put(book.methods, {
           ...a,
           id,
           name: val('title'),
-          balance: getMoney('bal'),
+          balance: bal,
           color,
           icon: ic,
           currency: val('cur'),
@@ -508,21 +510,27 @@ function debtForm(d = {}) {
           field('还款日', 'date', d.date || now(), 'date'),
       ) +
       submit(() => {
+        const totalAmt = getMoney('total');
+        const bal = getMoney('bal');
+        const dueDate = val('date');
         if (
           !val('title') ||
           !val('bal') ||
-          !val('date') ||
-          !ok(getMoney('total')) ||
-          getMoney('bal') < 0 ||
-          getMoney('bal') > getMoney('total')
+          !dueDate ||
+          dueDate < '1900-01-01' ||
+          dueDate > '2200-12-31' ||
+          !ok(totalAmt) ||
+          !Number.isFinite(bal) ||
+          bal < 0 ||
+          bal > totalAmt
         )
           return warn();
         put(book.debts, {
           ...d,
           title: val('title'),
-          total: getMoney('total'),
-          balance: getMoney('bal'),
-          date: val('date'),
+          total: totalAmt,
+          balance: bal,
+          date: dueDate,
         });
         finish('已更新欠款');
       }) +
@@ -656,6 +664,87 @@ function editBookForm(meta = null) {
     b.classList.add('on');
   }
 }
+function updateBadgeLabel() {
+  const u = typeof appUpdate === 'object' && appUpdate ? appUpdate : { status: 'idle', currentVersion: '1.0.0' };
+  const cur = typeof Updater !== 'undefined' ? Updater.version() : u.currentVersion || '1.0.0';
+  const map = {
+    checking: '检查中…',
+    up_to_date: 'v' + cur + ' · 已是最新',
+    update_available: '发现 v' + (u.latestVersion || ''),
+    downloading: '下载中 ' + (u.progress || 0) + '%',
+    verifying: '校验完整性…',
+    ready: '待安装 v' + (u.latestVersion || ''),
+    permission_required: '待授权安装',
+    auth_required: '需鉴权',
+    error: '检查失败',
+  };
+  return map[u.status] || 'v' + cur;
+}
+function renderUpdateSheetBody() {
+  const u = typeof appUpdate === 'object' && appUpdate ? appUpdate : { status: 'idle', currentVersion: '1.0.0' };
+  const cur = typeof Updater !== 'undefined' ? Updater.version() : u.currentVersion || '1.0.0';
+  const hasUpdate = ['update_available', 'downloading', 'verifying', 'ready', 'permission_required'].includes(u.status);
+  const busy = u.status === 'checking' || u.status === 'downloading' || u.status === 'verifying';
+  const statusText = {
+    idle: '点击下方按钮检查是否有新版本',
+    checking: '正在连接 RelayHub 检查更新…',
+    up_to_date: '当前已是最新版本',
+    update_available: '发现新版本 v' + (u.latestVersion || ''),
+    downloading: u.message || '正在下载更新包…',
+    verifying: '正在校验 SHA-256 完整性…',
+    ready: '安装包已校验通过，点击安装',
+    permission_required: u.message || '请允许拾票安装未知应用',
+    auth_required: u.message || '更新服务需要鉴权',
+    error: u.message || '检查更新失败，请稍后重试',
+  }[u.status] || '';
+  const sizeMb = u.fileSize > 0 ? (u.fileSize / 1048576).toFixed(1) + ' MB' : '';
+  return (
+    card(
+      row('当前版本', '<b>v' + esc(cur) + '</b>') +
+        row('更新通道', 'RelayHub · stable') +
+        row('检查状态', '<span class="updState ' + esc(u.status) + '">' + esc(statusText) + '</span>') +
+        (hasUpdate && u.fileName ? row('安装包', esc(u.fileName) + (sizeMb ? ' · ' + sizeMb : '')) : ''),
+    ) +
+    (u.status === 'downloading' || u.status === 'verifying'
+      ? `<div class="updBar"><i style="transform:scaleX(${Math.max(0.03, (u.progress || 0) / 100)})"></i></div>`
+      : '') +
+    (hasUpdate && u.notes ? card(label('更新说明') + '<pre>' + esc(u.notes) + '</pre>') : '') +
+    (hasUpdate
+      ? btn(
+          u.status === 'downloading'
+            ? '正在下载 ' + (u.progress || 0) + '%'
+            : u.status === 'verifying'
+              ? '正在校验完整性…'
+              : u.status === 'ready' || u.status === 'permission_required'
+                ? '立即安装 v' + esc(u.latestVersion || '')
+                : '立即下载并安装 v' + esc(u.latestVersion || ''),
+          () => {
+            if (!busy && typeof Updater !== 'undefined') Updater.downloadAndInstall();
+          },
+          'submit',
+        ) +
+        (u.downloadUrl
+          ? btn(
+              '浏览器下载（兜底）',
+              () => {
+                if (typeof Updater !== 'undefined') Updater.openBrowser();
+              },
+              'submit alt',
+            )
+          : '')
+      : btn(
+          busy ? '正在检查…' : '立即检查更新',
+          () => {
+            if (!busy && typeof Updater !== 'undefined') Updater.check(false);
+          },
+          'submit',
+        )) +
+    '<p>下载前强制拉取 SHA256SUMS.txt 校验完整性，仅信任 HTTPS 官方更新域名。</p>'
+  );
+}
+function updateSheet() {
+  openSheet('应用版本与在线更新', () => '<div id="updateSheetLive">' + renderUpdateSheetBody() + '</div>');
+}
 function settings() {
   const toggle = (name, key) =>
     line(name, book[key] ? '开启' : '关闭', () => {
@@ -705,9 +794,12 @@ function settings() {
       ) +
       card(
         line('导出当前账本', 'JSON', () => Phone.backup(true)) +
-          line('导入拾票备份', 'JSON', () => Phone.backup(false)),
+          line('导入拾票备份', 'JSON', () => Phone.backup(false)) +
+          line('应用版本与在线更新', '<span id="settingsUpdateBadge">' + esc(updateBadgeLabel()) + '</span>', updateSheet),
       ) +
-      '<p>拾票记账 1.0.0　账本保存在本机，导出文件为明文。</p>',
+      '<p>拾票记账 ' +
+      esc(typeof Updater !== 'undefined' ? Updater.version() : '1.0.0') +
+      '　账本保存在本机，导出文件为明文。</p>',
   );
 }
 function restore(raw) {

@@ -781,6 +781,54 @@ aside.closing article {
   flex: none;
 }
 
+/* ==================== RelayHub Auto-Update UI ==================== */
+.updateChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 12px;
+  margin-right: 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35), inset 0 0 0 0.8px rgba(255, 255, 255, 0.35);
+}
+.updState {
+  font-size: 13px;
+  font-weight: 600;
+}
+.updState.up_to_date {
+  color: var(--paid);
+}
+.updState.update_available,
+.updState.ready {
+  color: var(--blue);
+}
+.updState.auth_required,
+.updState.error,
+.updState.permission_required {
+  color: #e14d3d;
+}
+.updBar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--dim);
+  overflow: hidden;
+  margin: 4px 2px 12px;
+}
+.updBar i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #38bdf8);
+  transform-origin: left center;
+  transition: transform 0.2s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

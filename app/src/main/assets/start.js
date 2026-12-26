@@ -1,6 +1,26 @@
 'use strict';
 let bookId = 'personal',
-  booksList = [];
+  booksList = [],
+  appUpdate = { status: 'idle', currentVersion: '1.0.0', progress: 0, message: '' };
+function updateState(raw) {
+  try {
+    appUpdate = JSON.parse(raw);
+  } catch (e) {
+    return;
+  }
+  const slot = $('#updateSlot');
+  if (slot && typeof renderHomeUpdateBtn === 'function') {
+    slot.innerHTML = renderHomeUpdateBtn();
+  }
+  const live = $('#updateSheetLive');
+  if (live && typeof renderUpdateSheetBody === 'function') {
+    live.innerHTML = renderUpdateSheetBody();
+  }
+  const badge = $('#settingsUpdateBadge');
+  if (badge && typeof updateBadgeLabel === 'function') {
+    badge.textContent = updateBadgeLabel();
+  }
+}
 function insets() {
   let root = document.documentElement.style;
   root.setProperty('--top', Phone.top() + 'px');
@@ -50,7 +70,12 @@ function save() {
     ? Phone.saveBook(bookId, JSON.stringify(book))
     : Phone.save(demo, JSON.stringify(book));
   if (error) {
-    book = readBook(bookId);
+    try {
+      book = readBook(bookId);
+    } catch (e) {
+      toast('刷新账本失败：' + e.message);
+      return false;
+    }
     closeAll();
     render(true);
     toast(error);
@@ -61,9 +86,19 @@ function save() {
 function switchBook(idOrDemo) {
   const id = normalizeBookId(idOrDemo);
   loadBooks();
+  let nextBook;
+  try {
+    nextBook = readBook(id);
+  } catch (e) {
+    if (book) {
+      toast('切换账本失败：' + e.message);
+      return false;
+    }
+    throw e;
+  }
   bookId = id;
   demo = id === 'demo';
-  book = readBook(id);
+  book = nextBook;
   if (Phone.chooseBook) Phone.chooseBook(id);
   else Phone.choose(demo);
   active = '';
@@ -74,6 +109,7 @@ function switchBook(idOrDemo) {
   calDate = reportDate = now();
   yearView = annual = false;
   go(0);
+  return true;
 }
 let lastDay = now(),
   lastPending = -1;
@@ -105,6 +141,16 @@ function refresh(changed) {
 try {
   insets();
   loadBooks();
+  if (typeof Updater !== 'undefined') {
+    try {
+      appUpdate = JSON.parse(Updater.state());
+    } catch (ignored) {}
+    setTimeout(() => {
+      try {
+        Updater.check(true);
+      } catch (ignored) {}
+    }, 1200);
+  }
   readBook('personal');
   switchBook(Phone.currentBook ? Phone.currentBook() : Phone.demo());
 } catch (e) {

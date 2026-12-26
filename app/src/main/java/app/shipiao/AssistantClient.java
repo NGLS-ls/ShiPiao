@@ -33,6 +33,7 @@ final class AssistantClient {
     private final Consumer<String> callback;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private volatile HttpsURLConnection running;
+    private volatile boolean closed;
 
     AssistantClient(Context ctx,Consumer<String> callback){
         this(ctx.getSharedPreferences("assistant",Context.MODE_PRIVATE),url->(HttpsURLConnection)url.openConnection(),callback);
@@ -77,8 +78,10 @@ final class AssistantClient {
         return new JSONObject(m).toString();
     }
     @JavascriptInterface public String save(String id,String endpoint,String model,String secret,boolean enabled){
+        if(id==null||model==null||secret==null)return "参数无效";
         if(!BASE.containsKey(id)||model.trim().isEmpty()||model.length()>120)return "请输入模型名称";
-        endpoint=id.equals("compatible")?endpoint.trim().replaceFirst("/+$","").replaceFirst("/chat/completions$",""):BASE.get(id);
+        if(secret.indexOf('\r')>=0||secret.indexOf('\n')>=0)return "密钥不能包含换行符";
+        endpoint=id.equals("compatible")?(endpoint==null?"":endpoint.trim().replaceFirst("/+$","").replaceFirst("/chat/completions$","")):BASE.get(id);
         try{
             URI uri=new URI(endpoint);
             if(!"https".equals(uri.getScheme())||uri.getHost()==null||uri.getUserInfo()!=null||uri.getFragment()!=null||uri.getQuery()!=null)
@@ -103,16 +106,23 @@ final class AssistantClient {
         e.apply();
     }
     @JavascriptInterface public void send(String token,String input){
+        if(token==null||input==null||closed){
+            if(token!=null)reply(token,"","助手已关闭或参数无效");
+            return;
+        }
         String id=provider(),endpoint=base(id),chosen=model(id);
         if(!prefs.getBoolean("enabled",false)||input.length()>24000){
             reply(token,"","请检查联网开关或缩短问题");return;
         }
+        try{
         worker.execute(()->{
+            HttpsURLConnection conn=null;
             try{
-                if(!prefs.getBoolean("enabled",false)||!id.equals(provider()))throw new IOException();
+                if(closed||!prefs.getBoolean("enabled",false)||!id.equals(provider()))throw new IOException();
                 String apiKey=credential(id,endpoint);
-                HttpsURLConnection conn=connections.open(new URL(endpoint+"/chat/completions"));
+                conn=connections.open(new URL(endpoint+"/chat/completions"));
                 running=conn;
+                if(closed){conn.disconnect();return;}
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(12000);conn.setReadTimeout(50000);
                 conn.setDoOutput(true);conn.setRequestMethod("POST");
@@ -137,12 +147,27 @@ final class AssistantClient {
                 if(text.isEmpty()||text.equals("null"))throw new JSONException("empty");
                 reply(token,text,"");
             }catch(JSONException e){reply(token,"","服务未返回有效回答");}
-            catch(Exception e){reply(token,"","无法连接服务，请检查网络、地址或密钥");}
-            finally{if(running!=null)running.disconnect();running=null;}
+            catch(Exception e){if(!closed)reply(token,"","无法连接服务，请检查网络、地址或密钥");}
+            finally{
+                HttpsURLConnection c=conn!=null?conn:running;
+                running=null;
+                if(c!=null){try{c.disconnect();}catch(Throwable ignored){}}
+            }
         });
+        }catch(RejectedExecutionException e){
+            reply(token,"","助手已关闭，请重新打开");
+        }
     }
     private void reply(String token,String answer,String error){
         callback.accept(new JSONObject(Map.of("token",token,"answer",answer,"error",error)).toString());
     }
-    void close(){worker.shutdownNow();if(running!=null)running.disconnect();}
+    void close(){
+        closed=true;
+        worker.shutdownNow();
+        final HttpsURLConnection c=running;
+        running=null;
+        if(c!=null){
+            new Thread(()->{try{c.disconnect();}catch(Throwable ignored){}},"shipiao-ai-close").start();
+        }
+    }
 }

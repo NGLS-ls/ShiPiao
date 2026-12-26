@@ -39,6 +39,12 @@ public final class AutobkNotificationListener extends NotificationListenerServic
     }
 
     @Override
+    public void onDestroy() {
+        connected = false;
+        super.onDestroy();
+    }
+
+    @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null || sbn.isOngoing()) return;
         String pkg = sbn.getPackageName();
