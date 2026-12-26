@@ -28,15 +28,19 @@ public class Reminder extends BroadcastReceiver {
             if(book.optString("reminder").isEmpty())return;
             int count=0;
             for(LedgerBridge.LedgerMeta m:LedgerBridge.listWritableLedgers(c)){
-                java.io.File f=LedgerBridge.file(c,m.id);
-                if(!f.exists())continue;
-                JSONObject b=new JSONObject(LedgerCodec.readUtf8(f));
-                JSONArray subs=b.optJSONArray("subs");
-                if(subs==null)continue;
-                for(int n=0;n<subs.length();n++){
-                    JSONObject s=subs.getJSONObject(n);
-                    if(!s.optBoolean("paused")&&!LocalDate.parse(s.getString("date")).isAfter(LocalDate.now()))count++;
-                }
+                try{
+                    java.io.File f=LedgerBridge.file(c,m.id);
+                    if(!f.exists())continue;
+                    JSONObject b=new JSONObject(LedgerCodec.readUtf8(f));
+                    JSONArray subs=b.optJSONArray("subs");
+                    if(subs==null)continue;
+                    for(int n=0;n<subs.length();n++){
+                        try{
+                            JSONObject s=subs.getJSONObject(n);
+                            if(!s.optBoolean("paused")&&!LocalDate.parse(s.getString("date")).isAfter(LocalDate.now()))count++;
+                        }catch(Exception ignored){}
+                    }
+                }catch(Exception ignored){}
             }
             if(count==0)return;
             NotificationManager nm=c.getSystemService(NotificationManager.class);

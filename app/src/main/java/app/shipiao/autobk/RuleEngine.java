@@ -111,6 +111,12 @@ public final class RuleEngine {
     private static final Pattern ALIPAY_EXPENSE_ACTIONS = Pattern.compile(
             "(?:支付成功|付款成功|交易成功|消费成功|成功扣款|支付支出|成功支付|成功付款|已支付|已付款|消费支出|消费人民币|扣款成功|支出人民币|快捷支付支出|自动扣款|免密支付|付款给)");
 
+    private static final Pattern ALIPAY_NOTIF_NOISE = Pattern.compile(
+            "(?:账单提醒|还款提醒|本月账单|下月账单|待还款|应还|最后还款日|账单已出|信用额度|可用额度|支付红包|消费红包|立减红包|红包待领取|免息额度|借呗额度|花呗额度|瓜分红包)");
+
+    private static final Pattern ALIPAY_NOTIF_COMPLETION = Pattern.compile(
+            "(?:支付成功|付款成功|交易成功|消费成功|扣款成功|成功支付|成功付款|成功扣款|已支付|已付款|已扣款|付款给|收款成功|收钱到账|已收款|向你转账|收钱码收款|到账\\d|已到账|退款成功|退款到账|已退款|还款成功|转入成功)");
+
     private static final Set<String> CHROME_WORDS = new HashSet<String>(Arrays.asList(
             "完成", "返回商家", "返回", "确定", "知道了", "查看账单", "查看详情", "商家服务",
             "支付方式", "付款方式", "优惠", "已优惠", "微信支付", "支付宝", "支付宝支付", "财付通",
@@ -173,6 +179,15 @@ public final class RuleEngine {
 
         if (ParsedRecord.PKG_WECHAT.equals(packageName)) {
             if (!WECHAT_NOTIF_ALLOWED.contains(cleanTitle)) {
+                return null;
+            }
+        } else if (ParsedRecord.PKG_ALIPAY.equals(packageName)) {
+            String combined = cleanTitle + "\n" + cleanBody;
+            if (ALIPAY_NOTIF_NOISE.matcher(combined).find()
+                    && !ALIPAY_NOTIF_COMPLETION.matcher(combined).find()) {
+                return null;
+            }
+            if (!ALIPAY_NOTIF_COMPLETION.matcher(combined).find()) {
                 return null;
             }
         }
@@ -363,16 +378,19 @@ public final class RuleEngine {
 
     private ParsedRecord parseAlipay(CaptureEvent event, List<String> lines, String joined, boolean isOcr) {
         boolean isNotif = ParsedRecord.CH_NOTIFICATION.equals(event.channel);
+        if (isNotif && ALIPAY_NOTIF_NOISE.matcher(joined).find() && !ALIPAY_NOTIF_COMPLETION.matcher(joined).find()) {
+            return null;
+        }
         boolean isBillDetail = containsAny(joined, "账单详情", "交易详情", "订单号", "创建时间", "付款方式");
-        boolean isRefund = containsAny(joined, "退款成功", "退款到账", "已退款", "退回");
+        boolean isStrongRefund = containsAny(joined, "退款成功", "退款到账", "已退款", "已全额退款");
+        boolean isRefund = isStrongRefund || containsAny(joined, "已退回", "原路退回成功", "退款已退回");
         boolean isRepay = containsAny(joined, "花呗还款", "信用卡还款", "借呗还款", "账单还款", "还款成功", "主动还款");
         boolean isNeutralTransfer = containsAny(joined,
                 "余额宝转入", "余额宝转出", "转入余额宝", "余额宝充值", "提现到银行卡", "充值成功", "提现成功", "转入成功");
         boolean isReceipt = containsAny(joined,
-                "收款成功", "收钱到账", "已收款", "向你转账", "收钱码收款", "到账");
+                "收款成功", "收钱到账", "已收款", "向你转账", "收钱码收款", "已到账");
         boolean isExpense = ALIPAY_EXPENSE_ACTIONS.matcher(joined).find();
-        boolean isNotificationPay = isNotif
-                && containsAny(joined, "支付", "付款", "收款", "转账", "到账", "退款", "花呗", "扣款");
+        boolean isNotificationPay = isNotif && ALIPAY_NOTIF_COMPLETION.matcher(joined).find();
 
         if (!isBillDetail && !isRefund && !isRepay && !isNeutralTransfer && !isReceipt && !isExpense && !isNotificationPay) {
             return null;
@@ -393,7 +411,7 @@ public final class RuleEngine {
         } else if (isRefund) {
             type = ParsedRecord.TYPE_INCOME;
             forcedCategory = "refund";
-        } else if (isReceipt && !joined.contains("付款给") && !joined.contains("支付成功")) {
+        } else if (isReceipt && !isExpense) {
             type = ParsedRecord.TYPE_INCOME;
         }
 
@@ -404,8 +422,9 @@ public final class RuleEngine {
         }
         if (isBillDetail && amountHit.explicitSign == '+' && !isNeutralTransfer && !isRepay) {
             type = ParsedRecord.TYPE_INCOME;
-        } else if (isBillDetail && amountHit.explicitSign == '-' && !isNeutralTransfer && !isRepay && !isRefund) {
+        } else if (isBillDetail && amountHit.explicitSign == '-' && !isNeutralTransfer && !isRepay && !isStrongRefund) {
             type = ParsedRecord.TYPE_EXPENSE;
+            if ("refund".equals(forcedCategory)) forcedCategory = null;
         }
 
         String merchant = extractMerchant(lines, anchorLine, joined);

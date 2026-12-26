@@ -9,7 +9,7 @@ public final class LedgerBridge {
     public static final Object LOCK = new Object();
     public static final String ID_PERSONAL = "personal";
     public static final String ID_DEMO = "demo";
-    public static Runnable listener;
+    public static volatile Runnable listener;
 
     public static final class LedgerMeta {
         public final String id;
@@ -74,11 +74,12 @@ public final class LedgerBridge {
         return new File(dir, "ledger_" + id + ".json");
     }
 
-    private static List<LedgerMeta> loadIndexLocked(Context c) {
+    private static List<LedgerMeta> loadIndexLocked(Context c, boolean strict) throws IOException {
         List<LedgerMeta> out = new ArrayList<LedgerMeta>();
         File idx = indexFile(c);
         boolean hasPersonal = false;
         boolean hasDemo = false;
+        boolean loadFailed = false;
         if (idx.exists()) {
             try {
                 List<Object> arr = MiniJson.parseArray(LedgerCodec.readUtf8(idx));
@@ -91,7 +92,11 @@ public final class LedgerBridge {
                     if (ID_DEMO.equals(meta.id)) hasDemo = true;
                     out.add(meta);
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                loadFailed = true;
+                if (strict) {
+                    throw new IOException("账本索引文件读取或解析失败，已中止写入以保护数据", e);
+                }
             }
         }
         String nowStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
@@ -104,24 +109,33 @@ public final class LedgerBridge {
             out.add(new LedgerMeta(ID_DEMO, "示例账本", "book-open", 2, "内置演示数据", true, nowStr));
             changed = true;
         }
-        if (changed || !idx.exists()) {
-            saveIndexLocked(c, out);
+        // Never overwrite an existing index file that failed to read/parse!
+        if (!loadFailed && (changed || !idx.exists())) {
+            try {
+                saveIndexLocked(c, out);
+            } catch (IOException e) {
+                if (strict) throw e;
+            }
         }
         return out;
     }
 
-    private static void saveIndexLocked(Context c, List<LedgerMeta> list) {
-        try {
-            List<Object> arr = new ArrayList<Object>(list.size());
-            for (LedgerMeta m : list) arr.add(m.toMap());
-            LedgerCodec.writeUtf8Atomic(indexFile(c), MiniJson.stringify(arr));
-        } catch (Exception ignored) {
-        }
+    private static void saveIndexLocked(Context c, List<LedgerMeta> list) throws IOException {
+        List<Object> arr = new ArrayList<Object>(list.size());
+        for (LedgerMeta m : list) arr.add(m.toMap());
+        LedgerCodec.writeUtf8Atomic(indexFile(c), MiniJson.stringify(arr));
     }
 
     public static List<LedgerMeta> listLedgers(Context c) {
         synchronized (LOCK) {
-            return loadIndexLocked(c);
+            try {
+                return loadIndexLocked(c, false);
+            } catch (IOException e) {
+                List<LedgerMeta> fallback = new ArrayList<LedgerMeta>();
+                fallback.add(new LedgerMeta(ID_PERSONAL, "个人账本", "wallet", 0, "日常个人收支", false, ""));
+                fallback.add(new LedgerMeta(ID_DEMO, "示例账本", "book-open", 2, "内置演示数据", true, ""));
+                return fallback;
+            }
         }
     }
 
@@ -215,6 +229,13 @@ public final class LedgerBridge {
         }
     }
 
+    private static boolean hasLedgerId(List<LedgerMeta> list, String id) {
+        for (LedgerMeta m : list) {
+            if (id.equals(m.id)) return true;
+        }
+        return false;
+    }
+
     public static LedgerMeta createLedger(Context c, String name, String icon, int color, String desc) throws IOException {
         String cleanName = name == null ? "" : name.trim();
         if (cleanName.isEmpty() || cleanName.length() > 30) {
@@ -226,13 +247,17 @@ public final class LedgerBridge {
         int safeColor = Math.max(0, Math.min(7, color));
 
         synchronized (LOCK) {
-            List<LedgerMeta> list = loadIndexLocked(c);
-            String id = "b-" + Long.toString(System.currentTimeMillis(), 36)
-                    + Integer.toString(new Random().nextInt(1296), 36);
+            List<LedgerMeta> list = loadIndexLocked(c, true);
+            String id;
+            File f;
+            do {
+                id = "b-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+                f = file(c, id);
+            } while (hasLedgerId(list, id) || f.exists());
+
             String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
             LedgerMeta meta = new LedgerMeta(id, cleanName, cleanIcon, safeColor, cleanDesc, false, today);
 
-            File f = file(c, id);
             LedgerCodec.writeUtf8Atomic(f, blankLedgerJson());
 
             int insertAt = list.size();
@@ -243,7 +268,12 @@ public final class LedgerBridge {
                 }
             }
             list.add(insertAt, meta);
-            saveIndexLocked(c, list);
+            try {
+                saveIndexLocked(c, list);
+            } catch (IOException e) {
+                f.delete();
+                throw e;
+            }
             return meta;
         }
     }
@@ -258,16 +288,20 @@ public final class LedgerBridge {
         int safeColor = Math.max(0, Math.min(7, color));
 
         synchronized (LOCK) {
-            List<LedgerMeta> list = loadIndexLocked(c);
-            for (int i = 0; i < list.size(); i++) {
-                LedgerMeta cur = list.get(i);
-                if (id.equals(cur.id)) {
-                    list.set(i, new LedgerMeta(cur.id, cleanName, cleanIcon, safeColor, cleanDesc, false, cur.createdAt));
-                    saveIndexLocked(c, list);
-                    return "";
+            try {
+                List<LedgerMeta> list = loadIndexLocked(c, true);
+                for (int i = 0; i < list.size(); i++) {
+                    LedgerMeta cur = list.get(i);
+                    if (id.equals(cur.id)) {
+                        list.set(i, new LedgerMeta(cur.id, cleanName, cleanIcon, safeColor, cleanDesc, false, cur.createdAt));
+                        saveIndexLocked(c, list);
+                        return "";
+                    }
                 }
+                return "未找到该账本";
+            } catch (IOException e) {
+                return "保存账本信息失败，请重试";
             }
-            return "未找到该账本";
         }
     }
 
@@ -276,30 +310,35 @@ public final class LedgerBridge {
             return "默认个人账本和示例账本不能删除";
         }
         synchronized (LOCK) {
-            List<LedgerMeta> list = loadIndexLocked(c);
-            int idx = -1;
-            for (int i = 0; i < list.size(); i++) {
-                if (id.equals(list.get(i).id)) {
-                    idx = i;
-                    break;
+            try {
+                List<LedgerMeta> list = loadIndexLocked(c, true);
+                int idx = -1;
+                for (int i = 0; i < list.size(); i++) {
+                    if (id.equals(list.get(i).id)) {
+                        idx = i;
+                        break;
+                    }
                 }
-            }
-            if (idx < 0) return "未找到该账本";
-            list.remove(idx);
-            saveIndexLocked(c, list);
+                if (idx < 0) return "未找到该账本";
+                list.remove(idx);
+                // Persist index first so a write failure never leaves dangling index entries pointing to deleted files
+                saveIndexLocked(c, list);
 
-            File f = file(c, id);
-            if (f.exists()) f.delete();
-            File bak = new File(f.getAbsolutePath() + ".backup");
-            if (bak.exists()) bak.delete();
-            File abBak = new File(f.getAbsolutePath() + ".autobk.bak");
-            if (abBak.exists()) abBak.delete();
+                File f = file(c, id);
+                if (f.exists()) f.delete();
+                File bak = new File(f.getAbsolutePath() + ".backup");
+                if (bak.exists()) bak.delete();
+                File abBak = new File(f.getAbsolutePath() + ".autobk.bak");
+                if (abBak.exists()) abBak.delete();
 
-            AutobkConfig cfg = new AutobkConfig(c);
-            if (id.equals(cfg.getDefaultLedgerId())) {
-                cfg.setDefaultLedgerId(ID_PERSONAL);
+                AutobkConfig cfg = new AutobkConfig(c);
+                if (id.equals(cfg.getDefaultLedgerId())) {
+                    cfg.setDefaultLedgerId(ID_PERSONAL);
+                }
+                return "";
+            } catch (IOException e) {
+                return "更新账本索引失败，未删除账本";
             }
-            return "";
         }
     }
 
@@ -331,7 +370,20 @@ public final class LedgerBridge {
     public static LedgerCodec.AppendResult commitRecord(Context c, ParsedRecord record, boolean learn) {
         AutobkConfig cfg = new AutobkConfig(c);
         AutobkStore store = new AutobkStore(c);
+        LedgerCodec.AppendResult result;
+        Runnable cb = null;
         synchronized (LOCK) {
+            // Re-validate latest persisted state atomically inside LOCK to prevent TOCTOU double-booking / committing ignored rows
+            ParsedRecord existing = store.findById(record.id);
+            if (existing != null) {
+                if (ParsedRecord.STATUS_SAVED.equals(existing.status)) {
+                    return LedgerCodec.AppendResult.dup("ab-" + record.id.replaceFirst("^ab-", ""), existing.accountId);
+                }
+                if (ParsedRecord.STATUS_IGNORED.equals(existing.status)) {
+                    return LedgerCodec.AppendResult.fail("该笔记录已被忽略");
+                }
+            }
+
             String requested = (record.ledgerId != null && !record.ledgerId.isEmpty())
                     ? record.ledgerId
                     : cfg.getDefaultLedgerId();
@@ -339,7 +391,7 @@ public final class LedgerBridge {
             ensureLedgerFileExists(c, targetId);
             File targetFile = file(c, targetId);
 
-            LedgerCodec.AppendResult result = LedgerCodec.appendRecordToFile(
+            result = LedgerCodec.appendRecordToFile(
                     targetFile, record, cfg.isUpdateBalanceEnabled());
             if (!result.success) {
                 store.upsert(record.withLedgerId(targetId).withStatus(ParsedRecord.STATUS_FAILED));
@@ -357,8 +409,15 @@ public final class LedgerBridge {
                 if (learn) cfg.rememberMerchantRule(record.merchant, record.category, result.accountId, record.title);
                 else cfg.rememberMerchantCategory(record.merchant, record.category);
             }
-            if (listener != null) listener.run();
-            return result;
+            cb = listener;
         }
+        // Invoke listener outside LOCK to prevent UI-thread lock contention or deadlock
+        if (cb != null) {
+            try {
+                cb.run();
+            } catch (Throwable ignored) {
+            }
+        }
+        return result;
     }
 }

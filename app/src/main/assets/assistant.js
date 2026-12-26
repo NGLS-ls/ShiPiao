@@ -25,7 +25,12 @@ function assistantResult(raw) {
 function requestAnswer(body, fn) {
   let id = uid();
   callbacks.set(id, fn);
-  Online.send(id, JSON.stringify(body));
+  try {
+    Online.send(id, JSON.stringify(body));
+  } catch (e) {
+    callbacks.delete(id);
+    fn?.({ token: id, answer: '', error: '无法调用联网接口' });
+  }
 }
 function aiSettings() {
   let config = aiConfig(),
@@ -400,6 +405,7 @@ function assistant() {
     if (busy || !q) return;
     if (needsRefresh) {
       book = readBook(typeof bookId === 'string' ? bookId : demo);
+      needsRefresh = false;
     }
     let r = askLedger(q);
     const me = { text: q, me: true },

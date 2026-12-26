@@ -85,6 +85,10 @@ public final class ConfirmOverlayManager {
             LedgerCodec.AppendResult res = LedgerBridge.commitRecord(context, candidate, false);
             if (res.success) {
                 SharedDedup.INSTANCE.markSettled(candidate);
+            } else {
+                // Never silently drop a failed auto-commit: surface notification so user can retry
+                postConfirmNotification(context.getApplicationContext(),
+                        candidate.withStatus(ParsedRecord.STATUS_FAILED));
             }
         }
     }
@@ -148,15 +152,16 @@ public final class ConfirmOverlayManager {
             final AutobkStore store = new AutobkStore(ctx);
             View card = ConfirmUiBuilder.buildCard(ctx, record, new ConfirmUiBuilder.Listener() {
                 @Override
-                public void onConfirm(ParsedRecord edited) {
-                    dismissOverlay();
-                    SharedDedup.INSTANCE.markSettled(edited);
+                public void onConfirm(ParsedRecord edited, Runnable onFailure) {
                     LedgerCodec.AppendResult res = LedgerBridge.commitRecord(ctx, edited, true);
                     if (res.success) {
+                        SharedDedup.INSTANCE.markSettled(edited);
+                        dismissOverlay();
                         Toast.makeText(ctx,
                                 "已记账: ¥" + edited.amountYuanString() + "（" + ParsedRecord.categoryLabel(edited.category) + "）",
                                 Toast.LENGTH_SHORT).show();
                     } else {
+                        if (onFailure != null) onFailure.run();
                         Toast.makeText(ctx, "记账失败: " + res.error, Toast.LENGTH_LONG).show();
                     }
                 }
@@ -164,16 +169,18 @@ public final class ConfirmOverlayManager {
                 @Override
                 public void onIgnore(ParsedRecord r) {
                     dismissOverlay();
-                    SharedDedup.INSTANCE.markSettled(r);
-                    store.upsert(r.withStatus(ParsedRecord.STATUS_IGNORED));
-                    store.log("UI", "悬浮窗忽略: " + r.sourceName + " ¥" + r.amountYuanString());
+                    if (store.transitionPendingStatus(r.id, ParsedRecord.STATUS_IGNORED)) {
+                        SharedDedup.INSTANCE.markSettled(r);
+                        store.log("UI", "悬浮窗忽略: " + r.sourceName + " ¥" + r.amountYuanString());
+                    }
                 }
 
                 @Override
                 public void onDefer(ParsedRecord r) {
                     dismissOverlay();
-                    store.upsert(r.withStatus(ParsedRecord.STATUS_PENDING));
-                    postConfirmNotification(ctx, r);
+                    if (store.transitionPendingStatus(r.id, ParsedRecord.STATUS_PENDING)) {
+                        postConfirmNotification(ctx, r);
+                    }
                 }
             });
 
@@ -218,26 +225,31 @@ public final class ConfirmOverlayManager {
         if (nm == null) return;
         ensureChannel(nm);
 
-        int notifyId = Math.abs(record.id.hashCode());
+        int rawHash = record.id.hashCode() & 0x7FFFFFFF;
+        int notifyId = rawHash == 0 ? 1 : rawHash;
         int mutFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0;
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | mutFlag;
+        String encodedId = android.net.Uri.encode(record.id);
 
         Intent openIntent = new Intent(ctx, ConfirmDialogActivity.class);
+        openIntent.setData(android.net.Uri.parse("shipiao://confirm/" + encodedId + "/open"));
         openIntent.putExtra(ConfirmDialogActivity.EXTRA_RECORD_ID, record.id);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentPi = PendingIntent.getActivity(ctx, notifyId, openIntent, flags);
 
         Intent confirmIntent = new Intent(ctx, ConfirmActionReceiver.class);
         confirmIntent.setAction(ConfirmActionReceiver.ACTION_CONFIRM);
+        confirmIntent.setData(android.net.Uri.parse("shipiao://confirm/" + encodedId + "/confirm"));
         confirmIntent.putExtra(ConfirmActionReceiver.EXTRA_RECORD_ID, record.id);
         confirmIntent.putExtra(ConfirmActionReceiver.EXTRA_NOTIFY_ID, notifyId);
-        PendingIntent confirmPi = PendingIntent.getBroadcast(ctx, notifyId + 1, confirmIntent, flags);
+        PendingIntent confirmPi = PendingIntent.getBroadcast(ctx, notifyId, confirmIntent, flags);
 
         Intent ignoreIntent = new Intent(ctx, ConfirmActionReceiver.class);
         ignoreIntent.setAction(ConfirmActionReceiver.ACTION_IGNORE);
+        ignoreIntent.setData(android.net.Uri.parse("shipiao://confirm/" + encodedId + "/ignore"));
         ignoreIntent.putExtra(ConfirmActionReceiver.EXTRA_RECORD_ID, record.id);
         ignoreIntent.putExtra(ConfirmActionReceiver.EXTRA_NOTIFY_ID, notifyId);
-        PendingIntent ignorePi = PendingIntent.getBroadcast(ctx, notifyId + 2, ignoreIntent, flags);
+        PendingIntent ignorePi = PendingIntent.getBroadcast(ctx, notifyId, ignoreIntent, flags);
 
         String title = (record.possibleDuplicate ? "疑似重复 · " : "")
                 + record.sourceName + " " + ParsedRecord.typeLabel(record.type)

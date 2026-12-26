@@ -646,7 +646,7 @@ page.addEventListener(
       wallet: el.closest('.walletDeck'),
       drag: false,
     };
-    if (deck || ruler) {
+    if ((deck || ruler) && rail) {
       cancelAnimationFrame(rail.frame);
       gesture.p = rail.position;
     }
@@ -657,7 +657,7 @@ page.addEventListener(
   'touchmove',
   (e) => {
     let g = gesture;
-    if (!g || (!g.deck && !g.ruler)) return;
+    if (!g || (!g.deck && !g.ruler) || !rail) return;
     const t = e.touches[0],
       dx = g.x - t.clientX,
       dy = g.y - t.clientY;
@@ -680,7 +680,7 @@ function endGesture(e) {
   const t = e.changedTouches[0],
     dx = g.x - t.clientX,
     dy = g.y - t.clientY;
-  if (g.deck || g.ruler) {
+  if ((g.deck || g.ruler) && rail) {
     if (g.drag) {
       ignoreTapUntil = performance.now() + 300;
       let speed = e.timeStamp - g.time > 100 ? 0 : g.velocity;
@@ -704,6 +704,6 @@ function endGesture(e) {
 }
 page.addEventListener('touchend', endGesture);
 page.addEventListener('touchcancel', () => {
-  if (gesture?.drag) glide(nearest(rail.position));
+  if (gesture?.drag && rail) glide(nearest(rail.position));
   gesture = null;
 });

@@ -501,6 +501,54 @@ public final class AutobkUnitTest {
             dc.markSettled(tn1);
             assertEq("same tradeNo always skipped", DedupCache.Decision.SKIP_TRADE_NO,
                     dc.evaluateAndRecord(tn2, 10_000L, true, false));
+
+            // New tradeNo arriving while overlay is showing (SKIP_BURST) must NOT be permanently banned
+            ParsedRecord tn3 = new ParsedRecord("tn-3", ParsedRecord.PKG_ALIPAY, "支付宝",
+                    ParsedRecord.TYPE_EXPENSE, 990L, "CNY", "店A", "店A", "daily", "", "202612250000999999",
+                    ParsedRecord.CH_ACCESSIBILITY, "ok", t0 + 1000, 95, ParsedRecord.STATUS_PENDING);
+            assertEq("new tradeNo during overlay is burst skipped", DedupCache.Decision.SKIP_BURST,
+                    dc.evaluateAndRecord(tn3, 10_000L, true, true));
+            assertEq("new tradeNo NOT banned after overlay closes", DedupCache.Decision.POSSIBLE_DUPLICATE,
+                    dc.evaluateAndRecord(tn3, 10_000L, true, false));
+        }
+
+        // 22. Alipay false-positive & misclassification regressions
+        {
+            assertNull("alipay bill reminder notif rejected", engine.parseNotification(
+                    ParsedRecord.PKG_ALIPAY, "花呗", "花呗本月账单2500.00元，请按时还款", t0, wl));
+            assertNull("alipay promo redpacket notif rejected", engine.parseNotification(
+                    ParsedRecord.PKG_ALIPAY, "支付宝", "您有100.00元支付红包待领取", t0, wl));
+
+            ParsedRecord aliArrival = engine.parse(new CaptureEvent(ParsedRecord.PKG_ALIPAY, "PaySuccessActivity",
+                    Arrays.asList("交易成功", "麦当劳", "¥35.00", "款项预计实时到账"),
+                    ParsedRecord.CH_ACCESSIBILITY, t0), wl);
+            assertNotNull("alipay expense with arrival copy parsed", aliArrival);
+            assertEq("alipay expense not misclassified as income", ParsedRecord.TYPE_EXPENSE, aliArrival.type);
+
+            ParsedRecord aliReturnPolicy = engine.parse(new CaptureEvent(ParsedRecord.PKG_ALIPAY, "PaySuccessActivity",
+                    Arrays.asList("支付成功", "淘宝商城", "¥68.00", "支持原路退回"),
+                    ParsedRecord.CH_ACCESSIBILITY, t0), wl);
+            assertNotNull("alipay expense with return policy parsed", aliReturnPolicy);
+            assertEq("alipay return policy not misclassified as refund", ParsedRecord.TYPE_EXPENSE, aliReturnPolicy.type);
+        }
+
+        // 23. LedgerCodec adjusted flag & missing-FX safety
+        {
+            File tmpFx = Files.createTempDirectory("autobk-fx-guard").toFile();
+            File fxLedger = new File(tmpFx, "fx.json");
+            LedgerCodec.writeUtf8Atomic(fxLedger,
+                    "{\"version\":3,\"methods\":[{\"id\":\"eur\",\"currency\":\"EUR\",\"balance\":100.0,\"track\":true}],"
+                            + "\"txns\":[],\"rates\":{\"CNY\":1.0}}");
+            ParsedRecord cnyOnEur = new ParsedRecord("fx-1", ParsedRecord.PKG_WECHAT, "微信",
+                    ParsedRecord.TYPE_EXPENSE, 5000L, "CNY", "咖啡", "咖啡", "drink", "", "",
+                    ParsedRecord.CH_ACCESSIBILITY, "ok", t0, 90, ParsedRecord.STATUS_PENDING, "eur", false);
+            LedgerCodec.AppendResult fxRes = LedgerCodec.appendRecordToFile(fxLedger, cnyOnEur, true);
+            assertTrue("missing FX append succeeds", fxRes.success);
+            Map<String, Object> fxDoc = MiniJson.parseObject(LedgerCodec.readUtf8(fxLedger));
+            assertTrue("EUR balance untouched without FX rate", Math.abs(findBalance(fxDoc, "eur") - 100.0) < 0.001);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> savedTxn = (Map<String, Object>) ((List<Object>) fxDoc.get("txns")).get(0);
+            assertEq("adjusted stays false when FX missing", Boolean.FALSE, savedTxn.get("adjusted"));
         }
 
         System.out.println("RESULT: passed=" + passed + " failed=" + failed);

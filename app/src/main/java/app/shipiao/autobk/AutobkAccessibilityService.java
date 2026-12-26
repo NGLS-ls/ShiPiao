@@ -40,6 +40,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private static final long NODE_PARSE_COOLDOWN_MS = 250L;
 
     private static volatile AutobkAccessibilityService instance;
+    private volatile boolean serviceActive;
 
     private final ExecutorService ocrExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -65,6 +66,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        serviceActive = true;
         instance = this;
         applyWhitelistConfig();
         new AutobkStore(this).log("A11Y", "无障碍自动记账服务已连接");
@@ -72,6 +74,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(android.content.Intent intent) {
+        serviceActive = false;
         instance = null;
         cancelPendingOcr();
         ConfirmOverlayManager.dismissOverlay();
@@ -81,6 +84,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        serviceActive = false;
         instance = null;
         cancelPendingOcr();
         ConfirmOverlayManager.dismissOverlay();
@@ -181,7 +185,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             root = getRootInActiveWindow();
             if (root != null) {
                 CharSequence rootPkg = root.getPackageName();
-                if (rootPkg != null && !whitelist.contains(rootPkg.toString())) {
+                if (rootPkg != null && !pkg.equals(rootPkg.toString())) {
                     return;
                 }
                 collectText(root, nodeTexts, 0, new int[]{0});
@@ -234,6 +238,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void scheduleOcr(final String pkg, final String cls, long delayMs, final boolean allowRetry) {
+        if (!serviceActive) return;
         // Never cancel-starve an already scheduled OCR for the SAME activity class
         // (WeChat emits duplicate TYPE_WINDOW_STATE_CHANGED events for UIPageFragmentActivity!).
         if (pendingOcrRunnable != null && cls.equals(pendingOcrClass)) {
@@ -246,6 +251,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             public void run() {
                 pendingOcrRunnable = null;
                 pendingOcrClass = "";
+                if (!serviceActive) return;
                 AutobkConfig cfg = new AutobkConfig(AutobkAccessibilityService.this);
                 if (!cfg.isOcrCaptureEnabled() || ConfirmOverlayManager.isShowing()) return;
                 if (SystemClock.elapsedRealtime() - ConfirmOverlayManager.getLastUiInteractionMs() < SELF_UI_GUARD_MS) {
@@ -259,7 +265,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     active = getRootInActiveWindow();
                     if (active != null) {
                         CharSequence activePkg = active.getPackageName();
-                        if (activePkg != null && !whitelist.contains(activePkg.toString())) {
+                        if (activePkg != null && !pkg.equals(activePkg.toString())) {
                             return;
                         }
                     }
@@ -367,9 +373,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             takeScreenshot(Display.DEFAULT_DISPLAY, ocrExecutor, new TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(ScreenshotResult result) {
+                    if (!serviceActive) return;
                     Bitmap bmp = null;
-                    try {
-                        HardwareBuffer hb = result.getHardwareBuffer();
+                    try (HardwareBuffer hb = result.getHardwareBuffer()) {
+                        if (hb == null) return;
                         ColorSpace cs = result.getColorSpace();
                         bmp = Bitmap.wrapHardwareBuffer(hb, cs);
                         if (bmp != null) {
@@ -377,7 +384,6 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             bmp.recycle();
                             bmp = soft;
                         }
-                        hb.close();
                     } catch (Throwable t) {
                         if (bmp != null && !bmp.isRecycled()) bmp.recycle();
                         store.log("OCR_ERR", "截图转换失败: " + t.getMessage());
@@ -413,11 +419,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                             store.log("OCR_MISS", pkg + " [" + shortClass(cls) + "] 未命中规则");
                                         }
                                         // Retry once on sparse/loading payment page frames
-                                        if (allowRetry && lines.size() <= 4) {
+                                        if (allowRetry && serviceActive && lines.size() <= 4) {
                                             mainHandler.post(new Runnable() {
                                                 @Override
                                                 public void run() {
-                                                    if (cls.equals(lastClassName) && !ConfirmOverlayManager.isShowing()) {
+                                                    if (serviceActive && cls.equals(lastClassName) && !ConfirmOverlayManager.isShowing()) {
                                                         scheduleOcr(pkg, cls, OCR_RETRY_DELAY_MS, false);
                                                     }
                                                 }

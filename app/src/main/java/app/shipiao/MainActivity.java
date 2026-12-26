@@ -149,10 +149,11 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public String saveBook(String id,String body){
             synchronized(LedgerBridge.LOCK){
+                if(id==null || !id.equals(currentId)) return "账本已有新记录，已刷新，请重试";
                 File f=LedgerBridge.file(MainActivity.this,id);
                 try{
                     String prior=f.exists()?LedgerCodec.readUtf8(f):"";
-                    if(!id.equals(currentId) || !prior.equals(snapshot)) return "账本已有新记录，已刷新，请重试";
+                    if(!prior.equals(snapshot)) return "账本已有新记录，已刷新，请重试";
                     String invalid=LedgerCodec.validateSchema(MiniJson.parseObject(body));
                     if(invalid!=null)return invalid;
                     if(!prior.isEmpty())LedgerCodec.writeUtf8Atomic(new File(f+".backup"),prior);
@@ -167,10 +168,19 @@ public final class MainActivity extends Activity {
             if(Build.VERSION.SDK_INT>=33)runOnUiThread(()->requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1));
         }
         @JavascriptInterface public void backup(boolean export){
-            runOnUiThread(()->{
-                if(export) pendingBackup=snapshot;
+            final String exportSnap;
+            final String label;
+            synchronized(LedgerBridge.LOCK){
+                exportSnap=export?snapshot:null;
                 LedgerBridge.LedgerMeta meta=LedgerBridge.findLedger(MainActivity.this,currentId);
-                String label=meta!=null?meta.name:"账本";
+                label=meta!=null?meta.name:"账本";
+            }
+            if(export && exportSnap==null){
+                message("账本尚未就绪，请稍后重试导出");
+                return;
+            }
+            runOnUiThread(()->{
+                if(export) pendingBackup=exportSnap;
                 Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
                 if(export)i.putExtra(Intent.EXTRA_TITLE,"拾票-"+label+".json");
@@ -181,23 +191,36 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
-        try{
-            if(code==10 && pendingBackup!=null){
-                try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
-                    out.write(pendingBackup.getBytes(StandardCharsets.UTF_8));
-                }
-                pendingBackup=null;message("已导出账本");
-            }else if(code==11){
-                try(InputStream in=getContentResolver().openInputStream(data.getData())){
+        final android.net.Uri uri=data.getData();
+        if(code==10){
+            final String payload=pendingBackup;
+            pendingBackup=null;
+            if(payload==null){
+                message("导出失败：账本快照已失效，请重新导出");
+                return;
+            }
+            new Thread(()->{
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("无法打开输出流");
+                    out.write(payload.getBytes(StandardCharsets.UTF_8));
+                    message("已导出账本");
+                }catch(Exception e){message("文件导出失败，请检查存储权限与空间");}
+            },"shipiao-export").start();
+        }else if(code==11){
+            new Thread(()->{
+                try(InputStream in=getContentResolver().openInputStream(uri)){
+                    if(in==null)throw new IOException("无法打开输入流");
                     ByteArrayOutputStream bytes=new ByteArrayOutputStream();
                     byte[] buf=new byte[8192];
-                    for(int n;(n=in.read(buf))>0;){
+                    for(int n;(n=in.read(buf))!=-1;){
+                        if(n==0)continue;
                         bytes.write(buf,0,n);
-                        if(bytes.size()>12*1024*1024)throw new IOException();
+                        if(bytes.size()>12*1024*1024)throw new IOException("文件过大");
                     }
-                    js("restore("+JSONObject.quote(bytes.toString("UTF-8"))+")");
-                }
-            }
-        }catch(Exception e){message("文件操作失败，请检查格式和权限（最大 12 MB）");}
+                    final String json=bytes.toString("UTF-8");
+                    runOnUiThread(()->js("restore("+JSONObject.quote(json)+")"));
+                }catch(Exception e){message("文件操作失败，请检查格式和权限（最大 12 MB）");}
+            },"shipiao-import").start();
+        }
     }
 }

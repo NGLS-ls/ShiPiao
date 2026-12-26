@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.SystemClock;
 
+import com.google.android.gms.tasks.OnCanceledListener;
 import com.google.android.gms.tasks.OnFailureListener;
 import com.google.android.gms.tasks.OnSuccessListener;
 import com.google.mlkit.common.MlKit;
@@ -89,51 +90,85 @@ public final class AutobkOcrEngine {
         }
 
         final long startMs = SystemClock.elapsedRealtime();
+        final AtomicBoolean completed = new AtomicBoolean(false);
+        Bitmap safeBmpRef = null;
+        boolean ownCopyRef = recycleBitmap;
         try {
             // Ensure software ARGB_8888 bitmap for safe ML Kit input across all OEM hardware buffers
-            final Bitmap safeBmp;
-            final boolean ownCopy;
             if (bitmap.getConfig() == Bitmap.Config.HARDWARE) {
-                safeBmp = bitmap.copy(Bitmap.Config.ARGB_8888, false);
-                ownCopy = true;
+                safeBmpRef = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+                ownCopyRef = true;
                 if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
             } else {
-                safeBmp = bitmap;
-                ownCopy = recycleBitmap;
+                safeBmpRef = bitmap;
+                ownCopyRef = recycleBitmap;
             }
-            if (safeBmp == null) {
+            if (safeBmpRef == null) {
                 BUSY.set(false);
                 callback.onResult(Collections.<String>emptyList(), 0L, "HARDWARE位图转换失败");
                 return;
             }
 
+            final Bitmap safeBmp = safeBmpRef;
+            final boolean ownCopy = ownCopyRef;
             InputImage image = InputImage.fromBitmap(safeBmp, 0);
             recognizer.process(image)
                     .addOnSuccessListener(new OnSuccessListener<Text>() {
                         @Override
                         public void onSuccess(Text result) {
+                            if (!completed.compareAndSet(false, true)) return;
                             long elapsed = SystemClock.elapsedRealtime() - startMs;
-                            List<String> lines = groupByBaseline(result);
-                            if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
-                            BUSY.set(false);
-                            callback.onResult(lines, elapsed, null);
+                            List<String> lines = Collections.emptyList();
+                            String err = null;
+                            try {
+                                lines = groupByBaseline(result);
+                            } catch (Throwable t) {
+                                err = t.getClass().getSimpleName() + ": " + t.getMessage();
+                            } finally {
+                                if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
+                                BUSY.set(false);
+                            }
+                            callback.onResult(lines, elapsed, err);
                         }
                     })
                     .addOnFailureListener(new OnFailureListener() {
                         @Override
                         public void onFailure(Exception e) {
+                            if (!completed.compareAndSet(false, true)) return;
                             long elapsed = SystemClock.elapsedRealtime() - startMs;
-                            if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
-                            BUSY.set(false);
+                            try {
+                                if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
+                            } finally {
+                                BUSY.set(false);
+                            }
                             callback.onResult(Collections.<String>emptyList(), elapsed, e.getMessage());
+                        }
+                    })
+                    .addOnCanceledListener(new OnCanceledListener() {
+                        @Override
+                        public void onCanceled() {
+                            if (!completed.compareAndSet(false, true)) return;
+                            long elapsed = SystemClock.elapsedRealtime() - startMs;
+                            try {
+                                if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
+                            } finally {
+                                BUSY.set(false);
+                            }
+                            callback.onResult(Collections.<String>emptyList(), elapsed, "OCR任务已取消");
                         }
                     });
         } catch (Throwable t) {
-            if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
-            BUSY.set(false);
-            callback.onResult(Collections.<String>emptyList(),
-                    SystemClock.elapsedRealtime() - startMs,
-                    t.getClass().getSimpleName() + ": " + t.getMessage());
+            if (completed.compareAndSet(false, true)) {
+                try {
+                    if (ownCopyRef && safeBmpRef != null && !safeBmpRef.isRecycled()) safeBmpRef.recycle();
+                    if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
+                } finally {
+                    BUSY.set(false);
+                }
+                callback.onResult(Collections.<String>emptyList(),
+                        SystemClock.elapsedRealtime() - startMs,
+                        t.getClass().getSimpleName() + ": " + t.getMessage());
+            }
         }
     }
 

@@ -400,8 +400,9 @@ function adjust(a) {
       card(field(esc(a.name), 'bal', a.balance, 'number')) +
       '<p>调整余额不计入收支。</p>' +
       submit(() => {
-        if (!val('bal') || Math.abs(getMoney('bal')) >= 1e10) return warn();
-        a.balance = getMoney('bal');
+        const bal = getMoney('bal');
+        if (!val('bal') || !Number.isFinite(bal) || Math.abs(bal) >= 1e10) return warn();
+        a.balance = bal;
         finish('余额已调整');
       }),
   );
@@ -460,13 +461,14 @@ function editAccount(a = {}) {
           )}</div>`,
       ) +
       submit(() => {
-        if (!val('title') || !val('bal') || Math.abs(getMoney('bal')) >= 1e10) return warn();
+        const bal = getMoney('bal');
+        if (!val('title') || !val('bal') || !Number.isFinite(bal) || Math.abs(bal) >= 1e10) return warn();
         let id = a.id || uid();
         put(book.methods, {
           ...a,
           id,
           name: val('title'),
-          balance: getMoney('bal'),
+          balance: bal,
           color,
           icon: ic,
           currency: val('cur'),
@@ -508,21 +510,27 @@ function debtForm(d = {}) {
           field('还款日', 'date', d.date || now(), 'date'),
       ) +
       submit(() => {
+        const totalAmt = getMoney('total');
+        const bal = getMoney('bal');
+        const dueDate = val('date');
         if (
           !val('title') ||
           !val('bal') ||
-          !val('date') ||
-          !ok(getMoney('total')) ||
-          getMoney('bal') < 0 ||
-          getMoney('bal') > getMoney('total')
+          !dueDate ||
+          dueDate < '1900-01-01' ||
+          dueDate > '2200-12-31' ||
+          !ok(totalAmt) ||
+          !Number.isFinite(bal) ||
+          bal < 0 ||
+          bal > totalAmt
         )
           return warn();
         put(book.debts, {
           ...d,
           title: val('title'),
-          total: getMoney('total'),
-          balance: getMoney('bal'),
-          date: val('date'),
+          total: totalAmt,
+          balance: bal,
+          date: dueDate,
         });
         finish('已更新欠款');
       }) +
