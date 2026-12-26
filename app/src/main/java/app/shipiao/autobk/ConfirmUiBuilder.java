@@ -74,7 +74,9 @@ public final class ConfirmUiBuilder {
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView badge = new TextView(ctx);
-        badge.setText(record.sourceName + " · " + ParsedRecord.channelLabel(record.channel));
+        String timeStr = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
+                .format(new java.util.Date(record.timestampMs > 0 ? record.timestampMs : System.currentTimeMillis()));
+        badge.setText(record.sourceName + " · " + ParsedRecord.channelLabel(record.channel) + " · " + timeStr);
         badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         badge.setTextColor(Color.parseColor("#6E5A4F"));
         badge.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));

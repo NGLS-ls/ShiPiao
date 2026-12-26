@@ -11,9 +11,11 @@ const field = (label, id, val = '', type = 'text') =>
       v,
     ),
   cats = (type) =>
-    Object.keys(categories).slice(
-      ...(type === 'income' ? [14, 20] : type === 'expense' ? [0, 14] : [20, 22]),
-    ),
+    typeof visibleCats === 'function'
+      ? visibleCats(type)
+      : Object.keys(categories).slice(
+          ...(type === 'income' ? [14, 20] : type === 'expense' ? [0, 14] : [20, 22]),
+        ),
   catSelect = (v = 'daily') =>
     select(
       '分类',
@@ -54,7 +56,7 @@ function txnDetails(t) {
         row('类型', { expense: '支出', income: '收入', transfer: '转账' }[t.type]) +
           row('分类', category(t.category)[0]) +
           row('账户', esc(acc?.name) + (t.to ? ' → ' + esc(account(t.to)?.name) : '')) +
-          row('日期', esc(t.time.replace('T', ' ').slice(0, 16))) +
+          row('日期', esc(t.time.replace('T', ' ').slice(0, 19))) +
           row('来源', esc(t.source || (t.subId ? '周期账单' : '手动记账'))) +
           (t.note ? row('备注', esc(t.note)) : ''),
       ) +
@@ -66,19 +68,48 @@ function txnDetails(t) {
   );
 }
 function entry(original = {}) {
+  const normTime = (raw, fallback) => {
+    const base = String(raw || fallback || now() + 'T' + timeNow()).trim();
+    if (base.length === 10 && /^\d{4}-\d\d-\d\d$/.test(base)) {
+      const fbTime = String(fallback || '').length >= 19 ? String(fallback).slice(11, 19) : timeNow();
+      return base + 'T' + fbTime;
+    }
+    if (base.length === 16) {
+      const fbSec = String(fallback || '').length >= 19 ? String(fallback).slice(16, 19) : ':00';
+      return base + fbSec;
+    }
+    return base.slice(0, 19);
+  };
+  const entryCats = (type) => {
+    const list = cats(type).slice();
+    const keepCat = original.category;
+    if (
+      keepCat &&
+      !list.includes(keepCat) &&
+      typeof allCats === 'function' &&
+      allCats(type).includes(keepCat)
+    ) {
+      list.push(keepCat);
+    }
+    return list;
+  };
+  const fmtTimePill = (isoStr) => {
+    const t = normTime(isoStr, draft.time);
+    const dPart = t.slice(0, 10);
+    const hms = t.slice(11, 19) || timeNow();
+    return (dPart === now() ? '今天' : md(dPart)) + ' ' + hms;
+  };
   let draft = {
       type: 'expense',
       accountId: book.methods[0].id,
       time: now() + 'T' + timeNow(),
       ...original,
     },
-    expr = draft.amount ? String(draft.amount) : '';
+    expr = draft.amount ? String(draft.amount) : '',
+    pickedMerchant = '';
+  draft.time = normTime(draft.time);
   const remember = () => {
-    draft.title = val('title');
-    draft.note = val('note');
-    draft.time = val('time');
-    draft.accountId = val('acct');
-    draft.to = $('#to')?.value;
+    if ($('#note')) draft.note = val('note');
   };
   const result = () => round((expr.match(/[+-]?\d*\.?\d+/g) || []).reduce((t, x) => t + Number(x), 0));
   function tap(k) {
@@ -86,15 +117,20 @@ function entry(original = {}) {
     else if (k === '完成' || k === '再记') {
       remember();
       let n = result();
-      if (!draft.time || draft.time < '1900-01-01' || draft.time > '2200-12-31T23:59' || !ok(n))
+      if (!draft.time || draft.time < '1900-01-01' || draft.time > '2200-12-31T23:59:59' || !ok(n))
         return warn();
       if (draft.type === 'transfer' && (!draft.to || draft.to === draft.accountId))
         return toast('请选择不同的转入账户');
       if (draft.type !== 'transfer') delete draft.to;
+      let origCatDefault = original.category ? category(original.category)[0] : '';
+      let keepOrigTitle =
+        !!original.title &&
+        (original.title !== origCatDefault ||
+          (draft.category === original.category && draft.type === original.type));
       let t = {
         ...draft,
         amount: n,
-        title: draft.title || category(draft.category)[0],
+        title: pickedMerchant || (keepOrigTitle ? original.title : category(draft.category)[0]),
         currency:
           original.currency && draft.accountId === original.accountId
             ? original.currency
@@ -115,21 +151,47 @@ function entry(original = {}) {
     amount();
   }
   function amount() {
-    let acctEl = $('#acct');
     let cur =
-      original.currency && acctEl && acctEl.value === original.accountId
+      original.currency && draft.accountId === original.accountId
         ? original.currency
-        : account(acctEl ? acctEl.value : draft.accountId)?.currency || 'CNY';
+        : account(draft.accountId)?.currency || 'CNY';
+    let sym = symbols[cur] || '¥';
     let amtEl = $('#amount');
-    if (amtEl) amtEl.textContent = (symbols[cur] || '¥') + (expr || '0.00');
+    if (!amtEl) return;
+    if (!expr) {
+      amtEl.innerHTML = `<em>${esc(sym)}</em>0<em>.00</em>`;
+    } else if (/^\d+(?:\.\d*)?$/.test(expr)) {
+      const [whole, dec] = expr.split('.');
+      const wholeFmt = (whole || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      amtEl.innerHTML =
+        `<em>${esc(sym)}</em>${esc(wholeFmt)}` +
+        (dec != null ? `<em>.${esc(dec)}</em>` : '');
+    } else {
+      amtEl.innerHTML = `<em>${esc(sym)}</em>${esc(expr)}`;
+    }
+  }
+  function frequentMerchants(catKey) {
+    const defName = category(catKey)[0];
+    const counts = new Map();
+    for (const t of book.txns) {
+      if (t.category !== catKey || t.type !== draft.type || !t.title || t.title === defName) continue;
+      const prev = counts.get(t.title) || { title: t.title, icon: t.icon || catKey, n: 0 };
+      prev.n++;
+      if (t.icon && prev.icon === catKey) prev.icon = t.icon;
+      counts.set(t.title, prev);
+    }
+    return [...counts.values()].sort((a, b) => b.n - a.n).slice(0, 6);
   }
   function updateCategoryVisuals(animatePop = false) {
     let cat = category(draft.category);
     let top = $('.entryTop');
-    if (top) top.style.setProperty('--tone', cat[2]);
+    if (top) {
+      top.style.setProperty('--tone', cat[2]);
+      top.style.backgroundColor = cat[2];
+    }
     let logoWrap = $('#entryLogo');
     if (logoWrap) {
-      logoWrap.innerHTML = logo(draft.category, 46);
+      logoWrap.innerHTML = logo(draft.category, 50);
       if (animatePop && !reduced()) {
         logoWrap.animate(
           [
@@ -142,40 +204,140 @@ function entry(original = {}) {
       }
     }
     let catName = $('#entryCatName');
-    if (catName) catName.textContent = cat[0];
+    if (catName) catName.textContent = pickedMerchant ? `${cat[0]} · ${pickedMerchant}` : cat[0];
+  }
+  function renderAcctBar() {
+    let barAcct = $('#entryAcctSlot');
+    if (!barAcct) return;
+    if (draft.type === 'transfer') {
+      barAcct.innerHTML = '';
+      return;
+    }
+    let curAcc = account(draft.accountId) || book.methods[0];
+    draft.accountId = curAcc.id;
+    barAcct.innerHTML = `<button type="button" class="entryPill acctPill" id="entryAcctBtn" aria-label="切换支付账户"><span class="pillFace">${logo(curAcc.icon, 22)}<span>${esc(curAcc.name)}</span></span></button>`;
+    const acctBtn = $('#entryAcctBtn');
+    if (acctBtn) {
+      acctBtn.onclick = () => {
+        if (book?.haptic) Phone.haptic();
+        openAccountPicker(draft.accountId, (id) => {
+          draft.accountId = id;
+          renderAcctBar();
+          amount();
+        });
+      };
+    }
   }
   function renderModeArea() {
     let type = draft.type,
-      keys = cats(type);
+      keys = entryCats(type);
     if (!keys.includes(draft.category)) draft.category = keys[0];
     let host = $('#entryModeArea');
     if (!host) return;
     if (type === 'transfer') {
-      host.innerHTML =
-        accountSelect('acct', draft.accountId, '从') +
-        accountSelect('to', draft.to || book.methods.find((x) => x.id !== draft.accountId)?.id, '到');
+      let fromAcc = account(draft.accountId) || book.methods[0];
+      let toId = draft.to || book.methods.find((x) => x.id !== fromAcc.id)?.id || fromAcc.id;
+      let toAcc = account(toId) || fromAcc;
+      draft.accountId = fromAcc.id;
+      draft.to = toAcc.id;
+      const balLine = (a) =>
+        a.track === false ? '不计余额' : '余额 ' + money(a.balance, a.currency);
+      host.innerHTML = `<div class="transferCards">
+        <button type="button" class="transferCard" id="tfFromBtn">
+          <small>从</small>
+          <div class="tfAcct">${logo(fromAcc.icon, 26)}<b>${esc(fromAcc.name)}</b></div>
+          <small class="tfBal">${balLine(fromAcc)}</small>
+        </button>
+        <span class="transferArrow" aria-hidden="true">${icon('arrow-right')}</span>
+        <button type="button" class="transferCard" id="tfToBtn">
+          <small>到</small>
+          <div class="tfAcct">${logo(toAcc.icon, 26)}<b>${esc(toAcc.name)}</b></div>
+          <small class="tfBal">${balLine(toAcc)}</small>
+        </button>
+      </div>`;
+      const fromBtn = $('#tfFromBtn');
+      const toBtn = $('#tfToBtn');
+      if (fromBtn) {
+        fromBtn.onclick = () => {
+          if (book?.haptic) Phone.haptic();
+          openAccountPicker(
+            draft.accountId,
+            (id) => {
+              draft.accountId = id;
+              renderModeArea();
+            },
+            '转出账户',
+          );
+        };
+      }
+      if (toBtn) {
+        toBtn.onclick = () => {
+          if (book?.haptic) Phone.haptic();
+          openAccountPicker(
+            draft.to,
+            (id) => {
+              draft.to = id;
+              renderModeArea();
+            },
+            '转入账户',
+          );
+        };
+      }
     } else {
+      const freq = frequentMerchants(draft.category);
+      const freqHtml = freq.length
+        ? `<div class="cgFreqWrap"><small class="cgFreqTitle">常去</small><div class="cgFreqRow">${join(
+            freq,
+            (m) =>
+              `<button type="button" class="cgFreqItem ${pickedMerchant === m.title ? 'on' : ''}" data-freq="${esc(m.title)}">${logo(m.icon, 36)}<span>${esc(m.title)}</span></button>`,
+          )}</div></div>`
+        : '';
       host.innerHTML =
-        `<div class="categories">${join(keys, (k) =>
-          `<button type="button" data-cat="${k}" class="${k === draft.category ? 'on' : ''}">${logo(k, 36)}${category(k)[0]}</button>`,
-        )}</div>` + accountSelect('acct', draft.accountId);
+        `<div class="categories">${join(
+          keys,
+          (k) =>
+            `<button type="button" data-cat="${esc(k)}" class="${k === draft.category ? 'on' : ''}">${logo(k, 38)}${esc(category(k)[0])}</button>`,
+        )}<button type="button" class="catManageTile" data-manage-cat="1"><span class="manageIcon">${icon('sliders-horizontal')}</span>管理</button></div>` +
+        freqHtml;
       const grid = host.querySelector('.categories');
       if (grid) {
         grid.onclick = (e) => {
+          const mg = e.target.closest('button[data-manage-cat]');
+          if (mg) {
+            if (book.haptic) Phone.haptic();
+            remember();
+            return openCategoryManager(draft.type);
+          }
           const btnEl = e.target.closest('button[data-cat]');
           if (!btnEl) return;
           const k = btnEl.dataset.cat;
           if (!k || k === draft.category) return;
           if (book.haptic) Phone.haptic();
           draft.category = k;
-          grid.querySelector('.on')?.classList.remove('on');
-          btnEl.classList.add('on');
+          pickedMerchant = '';
+          const prevScroll = grid.scrollTop;
+          renderModeArea();
+          const nextGrid = host.querySelector('.categories');
+          if (nextGrid) nextGrid.scrollTop = prevScroll;
           updateCategoryVisuals(true);
         };
       }
+      const freqRow = host.querySelector('.cgFreqRow');
+      if (freqRow) {
+        freqRow.onclick = (e) => {
+          const item = e.target.closest('button[data-freq]');
+          if (!item) return;
+          if (book.haptic) Phone.haptic();
+          const name = item.dataset.freq;
+          pickedMerchant = pickedMerchant === name ? '' : name;
+          freqRow.querySelectorAll('.cgFreqItem').forEach((b) =>
+            b.classList.toggle('on', b.dataset.freq === pickedMerchant),
+          );
+          updateCategoryVisuals(false);
+        };
+      }
     }
-    const acctEl = $('#acct');
-    if (acctEl) acctEl.onchange = amount;
+    renderAcctBar();
     updateCategoryVisuals(false);
     amount();
   }
@@ -183,16 +345,17 @@ function entry(original = {}) {
     '',
     () => {
       let type = draft.type,
-        keys = cats(type);
+        keys = entryCats(type);
       if (!keys.includes(draft.category)) draft.category = keys[0];
       let cat = category(draft.category);
-      return `<div class="entryTop" style="--tone:${cat[2]}">${row(
+      return `<div class="entryTop" style="--tone:${esc(cat[2])}">${row(
         circ('x', back, '取消') +
           pill(['支出', '收入', '转账'], ['expense', 'income', 'transfer'].indexOf(type), (i) => {
             const nextType = ['expense', 'income', 'transfer'][i];
             if (nextType === draft.type) return;
             remember();
             draft.type = nextType;
+            pickedMerchant = '';
             const pillWrap = $('.entryTop .pill');
             if (pillWrap) {
               pillWrap.querySelectorAll('button').forEach((b, idx) => b.classList.toggle('current', idx === i));
@@ -202,15 +365,29 @@ function entry(original = {}) {
           }),
         '<i></i>',
       )}
-   <div id="entryLogo">${logo(draft.category, 46)}</div><b id="entryCatName">${cat[0]}</b><h1 id="amount"></h1></div>
+   <div id="entryLogo">${logo(draft.category, 50)}</div><b id="entryCatName">${esc(cat[0])}</b><h1 id="amount"></h1></div>
    <div class="entryBody"><div id="entryModeArea"></div>
-    <div class="fields"><input id="title" value="${esc(draft.title)}" maxlength="60" placeholder="商户或名称"><input id="note" maxlength="160" value="${esc(draft.note)}" placeholder="备注"></div>
-    ${field('时间', 'time', draft.time.slice(0, 16), 'datetime-local')}
+    <div class="entryBar">
+      <div id="entryAcctSlot"></div>
+      <button type="button" class="entryPill timePill" id="entryTimeBtn" aria-label="选择交易时间"><span class="pillFace">${icon('calendar-days')}<span id="entryTimeText">${esc(fmtTimePill(draft.time))}</span></span></button>
+      <input id="note" class="entryPill notePill" maxlength="160" value="${esc(draft.note)}" placeholder="备注" aria-label="备注">
+    </div>
     <div class="keyboard">${join(['1', '2', '3', '删除', '4', '5', '6', '+', '7', '8', '9', '-', '.', '0', original.id ? '删除' : '再记', '完成'], (k) => btn(k === '删除' ? icon('delete') : k, () => tap(k), '', k))}</div>
     </div>`;
     },
     () => {
       renderModeArea();
+      const timeBtn = $('#entryTimeBtn');
+      if (timeBtn) {
+        timeBtn.onclick = () => {
+          if (book?.haptic) Phone.haptic();
+          openDateTimePicker(draft.time, (pickedIso) => {
+            draft.time = normTime(pickedIso, draft.time);
+            const lbl = $('#entryTimeText');
+            if (lbl) lbl.textContent = fmtTimePill(draft.time);
+          });
+        };
+      }
       const pillWrap = $('.entryTop .pill');
       if (pillWrap) syncPillIndicator(pillWrap, false);
     },

@@ -1,5 +1,5 @@
 'use strict';
-let walletOpen = true,
+let walletOpen = false,
   walletSelected = '',
   rail,
   gesture,
@@ -138,6 +138,94 @@ function animateReport(dir = 0) {
         fill: 'backwards',
       },
     );
+  });
+  animateMoreData(body);
+}
+function animateMoreData(root = page) {
+  if (reduced() || !root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('.moreLine').forEach((path, idx) => {
+    let len = 360;
+    try {
+      if (typeof path.getTotalLength === 'function') len = Math.max(1, path.getTotalLength());
+    } catch {}
+    const prevDash = path.style.strokeDasharray;
+    path.style.strokeDasharray = `${len.toFixed(1)} ${len.toFixed(1)}`;
+    const anim = path.animate(
+      [
+        { strokeDashoffset: len, opacity: 0.35 },
+        { strokeDashoffset: 0, opacity: 1 },
+      ],
+      {
+        duration: 480,
+        delay: idx * 70,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'backwards',
+      },
+    );
+    const restoreDash = () => {
+      if (path.style) path.style.strokeDasharray = prevDash;
+    };
+    anim.onfinish = restoreDash;
+    anim.oncancel = restoreDash;
+  });
+  root.querySelectorAll('.moreArea').forEach((area) => {
+    area.animate(
+      [{ opacity: 0 }, { opacity: 1 }],
+      { duration: 380, delay: 90, easing: 'ease-out', fill: 'backwards' },
+    );
+  });
+  root.querySelectorAll('.moreDeltaBar').forEach((bar) => {
+    const col = Number(bar.dataset.col || 0);
+    bar.animate(
+      [
+        { transform: 'scaleY(0.04)', opacity: 0.35 },
+        { transform: 'scaleY(1)', opacity: 1 },
+      ],
+      {
+        duration: 380,
+        delay: Math.min(col * 24, 240),
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'backwards',
+      },
+    );
+  });
+}
+function animateBudgetCharge(root = page, force = true) {
+  if (!force || reduced() || !root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('.budget').forEach((el) => {
+    const fill = el.querySelector('.budgetFill');
+    const sheen = el.querySelector('.budgetSheen');
+    const ratio = Number(fill?.dataset.ratio || 0);
+    if (fill && ratio > 0.001) {
+      fill.animate(
+        [
+          { transform: 'scaleX(0.01)', opacity: 0.65 },
+          { transform: `scaleX(${Math.min(1, ratio * 1.03).toFixed(4)})`, opacity: 1, offset: 0.78 },
+          { transform: `scaleX(${ratio.toFixed(4)})`, opacity: 1 },
+        ],
+        {
+          duration: 580,
+          delay: 60,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+    }
+    if (sheen && ratio > 0.04) {
+      sheen.animate(
+        [
+          { transform: 'translate3d(-110%, 0, 0)', opacity: 0 },
+          { transform: 'translate3d(20%, 0, 0)', opacity: 0.55, offset: 0.45 },
+          { transform: 'translate3d(220%, 0, 0)', opacity: 0 },
+        ],
+        {
+          duration: 640,
+          delay: 140,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'both',
+        },
+      );
+    }
   });
 }
 
@@ -389,14 +477,21 @@ function mountHomeDrawer(keep = false, savedScroll = 0) {
 }
 
 /* ---------- Wallet Card Deck ---------- */
+function toggleWalletStack() {
+  if (book.methods.length <= 1) return;
+  walletOpen = !walletOpen;
+  layoutWallet(true);
+  if (page.scrollTop > 40) page.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
+}
 function layoutWallet(animate = false) {
   const deck = $('.walletDeck');
   if (!deck) return;
-  const selected = book.methods.findIndex((a) => a.id === active),
+  const selected = Math.max(0, book.methods.findIndex((a) => a.id === active)),
     count = book.methods.length;
-  if (count === 1) walletOpen = false;
+  if (count <= 1) walletOpen = false;
   if (!walletOpen) walletSelected = active;
   const group = $('.selectedDetails');
+  const toggleBtn = $('.walletToggle');
   const rows = records('').filter((t) => t.accountId === active || t.to === active),
     current = rows.filter((t) => month(t.time) === month(now()));
   const accountName = account(active).name;
@@ -411,32 +506,61 @@ function layoutWallet(animate = false) {
       link('全部 ' + rows.length + ' 笔', () => showList(accountName, rows)),
     ) +
     (join(rows.slice(0, 3), (t) => receipt(t)) || empty('暂无流水'));
+
+  if (toggleBtn) toggleBtn.textContent = walletOpen ? '收起卡包 ▴' : '展开卡包 ▾';
   if (animate && !reduced()) deck.classList.add('moving');
   deck.classList.toggle('unfolded', walletOpen);
   group.classList.toggle('folded', walletOpen);
   group.setAttribute('aria-hidden', String(walletOpen));
-  deck.style.height = (walletOpen ? 205 + 76 * (count - 1) : count > 1 ? 318 : 205) + 'px';
+
+  const cardH = 186;
+  const stripStep = 62;
+  const stripH = 68;
+  const collapsedHeight = count > 1 ? 286 : cardH;
+  const expandedHeight = count > 1 ? 198 + Math.max(0, count - 2) * stripStep + stripH : cardH;
+  deck.style.height = (walletOpen ? expandedHeight : collapsedHeight) + 'px';
+
   deck.querySelectorAll('.full').forEach((el, i) => {
-    let distance = (i - selected + count) % count,
-      front = distance === 0,
-      order = count - distance;
-    let y = walletOpen ? i * 76 : front ? 0 : 226 + Math.max(0, 5 - distance) * 9;
-    let scale = walletOpen || front ? 1 : 1 - 0.019 * Math.min(6, distance);
-    el.style.zIndex = walletOpen ? i + 1 : front ? count + 1 : order;
+    const distance = (i - selected + count) % count;
+    const front = distance === 0;
+    const order = count - distance;
+    let y;
+    let scale;
+    let height;
+    let zIndex;
+    if (front) {
+      // Selected card ALWAYS stays pinned at the very top in both collapsed & expanded modes
+      y = 0;
+      scale = 1;
+      height = cardH;
+      zIndex = count + 2;
+    } else if (walletOpen) {
+      // Moderate expansion: remaining cards cascade cleanly underneath with full key info exposed
+      y = 198 + (distance - 1) * stripStep;
+      scale = 1;
+      height = stripH;
+      zIndex = distance;
+    } else {
+      // Compact stack underneath the selected top card
+      y = 204 + Math.max(0, 5 - distance) * 8;
+      scale = 1 - 0.018 * Math.min(6, distance);
+      height = 58;
+      zIndex = order;
+    }
+    el.style.zIndex = zIndex;
     el.style.transform = `translateY(${y}px) scale(${scale})`;
-    el.style.height = walletOpen || front ? '205px' : '56px';
-    el.style.transitionDelay =
-      (walletOpen ? i : Math.max(0, distance - 1)) * Math.min(18, 90 / count) + 'ms';
-    el.classList.toggle('buried', !walletOpen && !front);
+    el.style.height = height + 'px';
+    el.style.transitionDelay = Math.max(0, distance - 1) * Math.min(18, 84 / Math.max(1, count)) + 'ms';
+    el.classList.toggle('buried', !front);
     el.style.pointerEvents = !walletOpen && distance > 1 ? 'none' : 'auto';
   });
   if (animate && !walletOpen && !reduced())
     group.animate(
       [
-        { opacity: 0, transform: 'translateY(28px)' },
+        { opacity: 0, transform: 'translateY(18px)' },
         { opacity: 1, transform: 'none' },
       ],
-      { duration: 360, easing: 'ease-out' },
+      { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     );
 }
 function toggleWallet(id) {
@@ -444,7 +568,9 @@ function toggleWallet(id) {
   if (walletOpen || active !== id) {
     active = id;
     walletOpen = false;
-  } else walletOpen = true;
+  } else {
+    walletOpen = true;
+  }
   layoutWallet(true);
   if (!walletOpen && page.scrollTop > $('.walletDeck').offsetTop - 40)
     page.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });

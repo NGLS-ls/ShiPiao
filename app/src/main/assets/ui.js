@@ -36,6 +36,7 @@ let actions = [],
   sheetCloseTimer,
   reportAnimDir = 0,
   calAnimDir = 0,
+  reportMoreMode = 0,
   navMounted = false;
 const act = (fn) => `data-a="${actions.push(fn) - 1}"`,
   btn = (html, fn, cl = '', name = '') =>
@@ -75,12 +76,12 @@ function syncNav(animate = true) {
         names,
         (s, i) => `<button type="button" data-tab="${i}" class="${i === tab ? 'selected' : ''}">${icon(ico[i])}<span>${s}</span></button>`,
       )}</div>` +
-      `<button type="button" data-nav="search" class="search" aria-label="搜索">${icon('search')}</button>`;
+      `<button type="button" data-nav="entry" class="search quickAdd" aria-label="记一笔">${icon('plus')}</button>`;
     nav.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
       if (book?.haptic) Phone.haptic();
-      if (b.dataset.nav === 'search') return search();
+      if (b.dataset.nav === 'entry') return entry(tab === 3 && active ? { accountId: active } : {});
       if (b.dataset.tab != null) go(+b.dataset.tab);
     });
   }
@@ -101,10 +102,11 @@ function syncNav(animate = true) {
 function logo(key, size = 38) {
   let spec = catalog.find((x) => x[0] === key),
     brand = Object.prototype.hasOwnProperty.call(icons, 'i-' + key),
+    catSpec = typeof hasCategory === 'function' && hasCategory(key) ? category(key) : null,
     color =
       spec?.[3] ||
       { alipay: '#1685ff', wechat: '#13b965', appstore: '#1d92fe' }[key] ||
-      category(key)[2],
+      (catSpec ? catSpec[2] : category(key)[2]),
     bare = [
       'googlegemini',
       'icloud',
@@ -116,7 +118,7 @@ function logo(key, size = 38) {
       'appstore',
       'apple',
     ].includes(key),
-    svg = brand ? icon('i-' + key) : icon(categories[key]?.[1] || key);
+    svg = brand ? icon('i-' + key) : icon(catSpec ? catSpec[1] : key);
   return `<span class="logo ${brand ? 'brand' : ''} ${key === 'googlegemini' ? 'gem' : ''}" style="--s:${size}px;--clr:${esc(color)}"><i style="${bare ? 'background:transparent;color:' + (key === 'openai' ? '#17181c' : color) : ''}">${svg}</i></span>`;
 }
 function tint(k) {
@@ -153,7 +155,7 @@ function receipt(t, pending = false) {
     time = pending ? t.date : t.time.slice(0, 10),
     info = pending
       ? md(time) + ' · 待扣'
-      : (time === now() ? '今天' : md(time)) + ' ' + t.time.slice(11, 16),
+      : (time === now() ? '今天' : md(time)) + ' ' + t.time.slice(11, 19),
     amt = (t.type === 'income' ? '+' : t.type === 'expense' && !isSub ? '-' : '') + money(value(t)),
     tail = t.currency !== 'CNY' ? money(t.amount, t.currency) : category(t.category)[0];
   return btn(
@@ -234,12 +236,17 @@ function paintSheet(instant = false) {
   if (view.scroll) $('article').scrollTop = view.scroll;
 }
 function closeAll(instant = false) {
+  if (typeof closeEntryModal === 'function') closeEntryModal();
   stack = [];
   paintSheet(instant);
 }
 function back() {
-  if (!stack.length && tab === 3 && walletOpen && walletSelected) {
-    toggleWallet(walletSelected);
+  if (typeof closeEntryModal === 'function' && closeEntryModal()) {
+    return true;
+  }
+  if (!stack.length && tab === 3 && walletOpen) {
+    walletOpen = false;
+    layoutWallet(true);
     return true;
   }
   if (stack.length) {
@@ -274,7 +281,13 @@ function go(i) {
     calDate = now();
     yearView = false;
   }
-  if (i === 3 && tab !== 3) walletOpen = !active;
+  if (i === tab && tab === 3 && !stack.length && typeof toggleWalletStack === 'function') {
+    toggleWalletStack();
+    return;
+  }
+  if (i === 3 && tab !== 3) {
+    walletOpen = false;
+  }
   const switched = i !== tab;
   prevTab = tab;
   tab = i;
@@ -299,9 +312,13 @@ function render(keep = false, switchedTab = false) {
   if (tab === 0) {
     mountDeck();
     if (typeof mountHomeDrawer === 'function') mountHomeDrawer(keep, bodyScroll);
+    if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, switchedTab || !keep);
   }
   if (tab === 1 && typeof animateCalendar === 'function') animateCalendar(calAnimDir);
-  if (tab === 2 && typeof animateReport === 'function') animateReport(reportAnimDir);
+  if (tab === 2 && typeof animateReport === 'function') {
+    animateReport(reportAnimDir);
+    if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, true);
+  }
   if (tab === 3) layoutWallet();
   if (typeof syncAllPills === 'function') syncAllPills(page);
   if (switchedTab && !keep && typeof animateTabEntry === 'function') animateTabEntry(page);

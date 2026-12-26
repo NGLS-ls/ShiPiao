@@ -2,12 +2,21 @@ package app.shipiao.autobk;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Paint;
 import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import com.google.android.gms.tasks.OnCanceledListener;
+import com.google.android.gms.tasks.OnCompleteListener;
 import com.google.android.gms.tasks.OnFailureListener;
 import com.google.android.gms.tasks.OnSuccessListener;
+import com.google.android.gms.tasks.Task;
 import com.google.mlkit.common.MlKit;
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.Text;
@@ -20,6 +29,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Bundled 100%-offline Google ML Kit Chinese OCR engine wrapper.
@@ -34,6 +45,23 @@ public final class AutobkOcrEngine {
     private static volatile boolean initAttempted;
     private static volatile String initError;
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
+    private static final long ROI_TIMEOUT_MS = 4000L;
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Pattern STRICT_CURRENCY_LINE = Pattern.compile(
+            "(?:[¥￥羊夫]|(?<![A-Za-z])Y)\\s*[\\dOlIS.,\\s]{1,12}|^[+−－\\-]?\\s*\\d{1,6}(?:,\\d{3})*[.,]\\d{1,2}$");
+    private static final Pattern ROI_PURE_AMOUNT = Pattern.compile(
+            "([+−－\\-]?)\\s*([¥￥]?)\\s*(\\d+(?:,\\d{3})*\\.\\d{2})(?!\\d)");
+    private static final Pattern ROI_CONFLICT_CUE = Pattern.compile(
+            "(原价|优惠|立减|满减|抵扣|余额|可用|额度|退款|总计|手续费|汇率)");
+
+    private static final class AmountCandidate {
+        final Rect box;
+        final String rawText;
+        AmountCandidate(Rect box, String rawText) {
+            this.box = box;
+            this.rawText = rawText;
+        }
+    }
 
     private AutobkOcrEngine() {}
 
@@ -109,26 +137,131 @@ public final class AutobkOcrEngine {
                 return;
             }
 
-            final Bitmap safeBmp = safeBmpRef;
-            final boolean ownCopy = ownCopyRef;
+            final Bitmap baseBmp = safeBmpRef;
+            final boolean ownBase = ownCopyRef;
+            // Crop status bar (top 4.5%) and gesture nav bar (bottom 4%) on full-screen captures
+            // to eliminate clock/battery/network-speed ("24.0 KB/s") OCR noise.
+            final Bitmap ocrBmp;
+            final boolean ownOcrBmp;
+            if (baseBmp.getHeight() >= 800 && baseBmp.getWidth() >= 400) {
+                int topCrop = Math.round(baseBmp.getHeight() * 0.045f);
+                int bottomCrop = Math.round(baseBmp.getHeight() * 0.04f);
+                int cropH = Math.max(100, baseBmp.getHeight() - topCrop - bottomCrop);
+                ocrBmp = Bitmap.createBitmap(baseBmp, 0, topCrop, baseBmp.getWidth(), cropH);
+                ownOcrBmp = true;
+                if (ownBase && !baseBmp.isRecycled()) baseBmp.recycle();
+            } else {
+                ocrBmp = baseBmp;
+                ownOcrBmp = ownBase;
+            }
+            safeBmpRef = ocrBmp;
+            ownCopyRef = ownOcrBmp;
+
+            final Bitmap safeBmp = ocrBmp;
+            final boolean ownCopy = ownOcrBmp;
             InputImage image = InputImage.fromBitmap(safeBmp, 0);
             recognizer.process(image)
                     .addOnSuccessListener(new OnSuccessListener<Text>() {
                         @Override
                         public void onSuccess(Text result) {
                             if (!completed.compareAndSet(false, true)) return;
-                            long elapsed = SystemClock.elapsedRealtime() - startMs;
-                            List<String> lines = Collections.emptyList();
-                            String err = null;
+                            List<String> linesToReturn = null;
+                            String errorToReturn = null;
+                            boolean roiHandedOff = false;
                             try {
-                                lines = groupByBaseline(result);
+                                List<String> lines = groupByBaseline(result);
+                                final AmountCandidate candidate = findSuspiciousAmountBox(result);
+                                if (candidate != null && safeBmp.getWidth() >= 400 && safeBmp.getHeight() >= 600) {
+                                    // Second-pass zoomed high-contrast ROI re-read for large/glitched WeChat/Alipay amount digits
+                                    final Bitmap roiBmp = buildEnhancedRoi(safeBmp, candidate.box);
+                                    if (roiBmp != null) {
+                                        roiHandedOff = true;
+                                        final List<String> baseLines = lines;
+                                        final AtomicBoolean roiDone = new AtomicBoolean(false);
+                                        final AtomicBoolean roiResourcesReleased = new AtomicBoolean(false);
+                                        final Runnable[] timeoutRef = new Runnable[1];
+                                        final Runnable releaseRoiResources = new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (!roiResourcesReleased.compareAndSet(false, true)) return;
+                                                if (timeoutRef[0] != null) MAIN_HANDLER.removeCallbacks(timeoutRef[0]);
+                                                if (!roiBmp.isRecycled()) roiBmp.recycle();
+                                                if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
+                                                BUSY.set(false);
+                                            }
+                                        };
+                                        // Timeout ONLY returns fallback baseLines to caller without recycling bitmaps
+                                        // while ML Kit may still read them; actual recycle & BUSY release happen in OnCompleteListener.
+                                        timeoutRef[0] = new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (!roiDone.compareAndSet(false, true)) return;
+                                                long elapsed = SystemClock.elapsedRealtime() - startMs;
+                                                callback.onResult(baseLines, elapsed, null);
+                                            }
+                                        };
+                                        try {
+                                            MAIN_HANDLER.postDelayed(timeoutRef[0], ROI_TIMEOUT_MS);
+                                            recognizer.process(InputImage.fromBitmap(roiBmp, 0))
+                                                    .addOnSuccessListener(new OnSuccessListener<Text>() {
+                                                        @Override
+                                                        public void onSuccess(Text roiText) {
+                                                            if (!roiDone.compareAndSet(false, true)) return;
+                                                            long elapsed = SystemClock.elapsedRealtime() - startMs;
+                                                            List<String> merged;
+                                                            try {
+                                                                merged = mergeRoiAmount(baseLines, candidate.rawText, groupByBaseline(roiText));
+                                                            } catch (Throwable ignored) {
+                                                                merged = baseLines;
+                                                            }
+                                                            callback.onResult(merged, elapsed, null);
+                                                        }
+                                                    })
+                                                    .addOnFailureListener(new OnFailureListener() {
+                                                        @Override
+                                                        public void onFailure(Exception e) {
+                                                            if (!roiDone.compareAndSet(false, true)) return;
+                                                            long elapsed = SystemClock.elapsedRealtime() - startMs;
+                                                            callback.onResult(baseLines, elapsed, null);
+                                                        }
+                                                    })
+                                                    .addOnCanceledListener(new OnCanceledListener() {
+                                                        @Override
+                                                        public void onCanceled() {
+                                                            if (!roiDone.compareAndSet(false, true)) return;
+                                                            long elapsed = SystemClock.elapsedRealtime() - startMs;
+                                                            callback.onResult(baseLines, elapsed, null);
+                                                        }
+                                                    })
+                                                    .addOnCompleteListener(new OnCompleteListener<Text>() {
+                                                        @Override
+                                                        public void onComplete(Task<Text> task) {
+                                                            releaseRoiResources.run();
+                                                        }
+                                                    });
+                                            return;
+                                        } catch (Throwable ignored) {
+                                            releaseRoiResources.run();
+                                            if (roiDone.compareAndSet(false, true)) {
+                                                long elapsed = SystemClock.elapsedRealtime() - startMs;
+                                                callback.onResult(baseLines, elapsed, null);
+                                            }
+                                            return;
+                                        }
+                                    }
+                                }
+                                linesToReturn = lines;
                             } catch (Throwable t) {
-                                err = t.getClass().getSimpleName() + ": " + t.getMessage();
+                                linesToReturn = Collections.emptyList();
+                                errorToReturn = t.getClass().getSimpleName() + ": " + t.getMessage();
                             } finally {
-                                if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
-                                BUSY.set(false);
+                                if (!roiHandedOff) {
+                                    if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
+                                    BUSY.set(false);
+                                }
                             }
-                            callback.onResult(lines, elapsed, err);
+                            long elapsed = SystemClock.elapsedRealtime() - startMs;
+                            callback.onResult(linesToReturn, elapsed, errorToReturn);
                         }
                     })
                     .addOnFailureListener(new OnFailureListener() {
@@ -238,6 +371,118 @@ public final class AutobkOcrEngine {
         }
         if (sb.length() > 0) out.add(sb.toString());
         group.clear();
+    }
+
+    /**
+     * Finds the bounding box of the most prominent amount line (large font or currency glyph
+     * with OCR glitch characters) so a zoomed high-contrast second OCR pass can re-read it cleanly.
+     */
+    private static AmountCandidate findSuspiciousAmountBox(Text result) {
+        if (result == null) return null;
+        AmountCandidate best = null;
+        int bestHeight = 0;
+        for (Text.TextBlock block : result.getTextBlocks()) {
+            for (Text.Line line : block.getLines()) {
+                String t = line.getText() == null ? "" : line.getText().trim();
+                Rect r = line.getBoundingBox();
+                if (r == null || r.width() <= 0 || r.height() <= 0) continue;
+                if (t.length() > 18 || !t.matches(".*\\d.*")) continue;
+                // Exclude obvious dates, timestamps, version strings, and non-amount labels
+                if (t.contains(":") || t.contains("/") || t.matches(".*20\\d\\d.*")
+                        || ROI_CONFLICT_CUE.matcher(t).find()) {
+                    continue;
+                }
+                if (!STRICT_CURRENCY_LINE.matcher(t).find()) continue;
+                boolean largeFont = r.height() >= 52;
+                boolean hasGlitch = t.matches(".*(?:(?<![A-Za-z])Y|[羊夫OlIS]|,\\d{2}$).*");
+                if ((largeFont || hasGlitch) && r.height() > bestHeight) {
+                    bestHeight = r.height();
+                    best = new AmountCandidate(new Rect(r), t);
+                }
+            }
+        }
+        return best;
+    }
+
+    private static Bitmap buildEnhancedRoi(Bitmap src, Rect box) {
+        try {
+            int padX = Math.max(24, box.width() / 5);
+            int padY = Math.max(18, box.height() / 2);
+            int left = Math.max(0, box.left - padX);
+            int top = Math.max(0, box.top - padY);
+            int right = Math.min(src.getWidth(), box.right + padX);
+            int bottom = Math.min(src.getHeight(), box.bottom + padY);
+            int w = right - left;
+            int h = bottom - top;
+            if (w < 16 || h < 12) return null;
+
+            // Upscale 2x with white margin & mild contrast boost for crisp decimal point recognition
+            int scale = 2;
+            int margin = 24;
+            Bitmap out = Bitmap.createBitmap(w * scale + margin * 2, h * scale + margin * 2, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            c.drawColor(Color.WHITE);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            ColorMatrix cm = new ColorMatrix(new float[]{
+                    1.25f, 0, 0, 0, -25,
+                    0, 1.25f, 0, 0, -25,
+                    0, 0, 1.25f, 0, -25,
+                    0, 0, 0, 1, 0
+            });
+            p.setColorFilter(new ColorMatrixColorFilter(cm));
+            c.drawBitmap(src, new Rect(left, top, right, bottom),
+                    new Rect(margin, margin, margin + w * scale, margin + h * scale), p);
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Replaces the original suspicious amount token in-place without fabricating any synthetic
+     * label ("实付") and aborts safely if the ROI captures conflicting lines (discount/balance/refund).
+     */
+    private static List<String> mergeRoiAmount(List<String> baseLines, String rawTarget, List<String> roiLines) {
+        if (baseLines == null || baseLines.isEmpty() || roiLines == null || roiLines.isEmpty()) {
+            return baseLines;
+        }
+        if (roiLines.size() > 2) return baseLines;
+        String extractedToken = null;
+        int matchCount = 0;
+        for (String l : roiLines) {
+            String t = l == null ? "" : l.trim();
+            if (t.isEmpty()) continue;
+            if (ROI_CONFLICT_CUE.matcher(t).find()) return baseLines;
+            Matcher m = ROI_PURE_AMOUNT.matcher(t);
+            while (m.find()) {
+                matchCount++;
+                if (matchCount > 1) return baseLines; // Ambiguous multiple amounts in ROI -> abort
+                String sign = m.group(1) == null ? "" : m.group(1);
+                String cur = m.group(2) == null ? "" : m.group(2);
+                String num = m.group(3);
+                // Preserve sign from rawTarget if ROI dropped leading sign
+                if (sign.isEmpty() && rawTarget != null && rawTarget.matches("^[+−－\\-].*")) {
+                    sign = rawTarget.substring(0, 1);
+                }
+                if (cur.isEmpty() && rawTarget != null && rawTarget.matches(".*[¥￥Y羊夫].*")) {
+                    cur = "¥";
+                }
+                extractedToken = sign + cur + num;
+            }
+        }
+        if (extractedToken == null || rawTarget == null || rawTarget.isEmpty()) return baseLines;
+
+        List<String> out = new ArrayList<String>(baseLines.size());
+        boolean replaced = false;
+        for (String line : baseLines) {
+            if (!replaced && line != null && line.contains(rawTarget)) {
+                out.add(line.replace(rawTarget, extractedToken));
+                replaced = true;
+            } else {
+                out.add(line);
+            }
+        }
+        return replaced ? out : baseLines;
     }
 }
 

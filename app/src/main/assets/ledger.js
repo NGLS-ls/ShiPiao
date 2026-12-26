@@ -115,7 +115,7 @@ const pad = (n) => String(n).padStart(2, '0'),
     currency,
     track: true,
   }),
-  timeNow = () => new Date().toTimeString().slice(0, 5);
+  timeNow = () => new Date().toTimeString().slice(0, 8);
 function initial(demo) {
   const d = {
     version: 3,
@@ -230,8 +230,62 @@ function initial(demo) {
   return d;
 }
 let book, demo;
-const account = (id) => book.methods.find((a) => a.id === id),
-  category = (k) => categories[k] || categories.daily,
+const defaultCatKeys = (type) =>
+    Object.keys(categories).slice(
+      ...(type === 'income' ? [14, 20] : type === 'expense' ? [0, 14] : [20, 22]),
+    ),
+  hasCategory = (k) =>
+    !!(
+      (book && book.cats && book.cats.custom && Object.prototype.hasOwnProperty.call(book.cats.custom, k)) ||
+      Object.prototype.hasOwnProperty.call(categories, k)
+    ),
+  account = (id) => book.methods.find((a) => a.id === id),
+  category = (k) =>
+    (book && book.cats && book.cats.custom && book.cats.custom[k]) ||
+    categories[k] ||
+    categories.daily,
+  ensureCats = () => {
+    if (!book.cats || typeof book.cats !== 'object') {
+      book.cats = {
+        expense: defaultCatKeys('expense'),
+        income: defaultCatKeys('income'),
+        hidden: [],
+        custom: {},
+      };
+    }
+    if (!Array.isArray(book.cats.expense)) book.cats.expense = defaultCatKeys('expense');
+    if (!Array.isArray(book.cats.income)) book.cats.income = defaultCatKeys('income');
+    if (!Array.isArray(book.cats.hidden)) book.cats.hidden = [];
+    if (!book.cats.custom || typeof book.cats.custom !== 'object') book.cats.custom = {};
+    for (const tp of ['expense', 'income']) {
+      for (const dk of defaultCatKeys(tp)) {
+        if (!book.cats[tp].includes(dk)) book.cats[tp].push(dk);
+      }
+    }
+    return book.cats;
+  },
+  allCats = (type) => {
+    if (type === 'transfer') return defaultCatKeys('transfer');
+    const c = book && book.cats;
+    if (!c || !Array.isArray(c[type])) return defaultCatKeys(type);
+    const list = c[type].filter((k) => hasCategory(k));
+    for (const dk of defaultCatKeys(type)) {
+      if (!list.includes(dk)) list.push(dk);
+    }
+    return list;
+  },
+  visibleCats = (type) => {
+    if (type === 'transfer') return defaultCatKeys('transfer');
+    const hid = new Set((book && book.cats && Array.isArray(book.cats.hidden) ? book.cats.hidden : []));
+    const list = allCats(type).filter((k) => !hid.has(k));
+    return list.length ? list : defaultCatKeys(type).slice(0, 1);
+  },
+  hiddenCats = (type) => {
+    if (type === 'transfer') return [];
+    const hid = new Set((book && book.cats && Array.isArray(book.cats.hidden) ? book.cats.hidden : []));
+    return allCats(type).filter((k) => hid.has(k));
+  },
+  catUsageCount = (key) => (book && Array.isArray(book.txns) ? book.txns.filter((t) => t.category === key).length : 0),
   fx = (cur) => book.rates[cur] || 1,
   value = (x) => round(x.amount * fx(x.currency)),
   byDate = (a, b) => b.time.localeCompare(a.time),
@@ -368,6 +422,17 @@ function validBook(b) {
         s.anchor <= 31,
     ) &&
     b.quick.every((q) => num(q.amount) && q.amount > 0 && str(q.title) && acct(q.accountId)) &&
-    b.debts.every((d) => num(d.balance) && num(d.total) && dayOK(d.date))
+    b.debts.every((d) => num(d.balance) && num(d.total) && dayOK(d.date)) &&
+    (!b.cats ||
+      (typeof b.cats === 'object' &&
+        (!b.cats.expense || (Array.isArray(b.cats.expense) && b.cats.expense.every(safe))) &&
+        (!b.cats.income || (Array.isArray(b.cats.income) && b.cats.income.every(safe))) &&
+        (!b.cats.hidden || (Array.isArray(b.cats.hidden) && b.cats.hidden.every(safe))) &&
+        (!b.cats.custom ||
+          (typeof b.cats.custom === 'object' &&
+            Object.entries(b.cats.custom).every(
+              ([k, v]) =>
+                safe(k) && Array.isArray(v) && v.length >= 3 && str(v[0]) && safe(v[1]) && str(v[2]),
+            )))))
   );
 }
