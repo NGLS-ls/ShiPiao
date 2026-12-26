@@ -593,7 +593,6 @@ function walletCard(a, mini = false) {
       if (mini) {
         active = a.id;
         walletOpen = false;
-        if (typeof walletHidden !== 'undefined') walletHidden = false;
         go(3);
       } else toggleWallet(a.id);
     },
@@ -608,7 +607,6 @@ function wallet() {
     gap = sum(upcoming(), shortage);
   let curBookName =
     typeof currentBookMeta === 'function' ? currentBookMeta().name : demo ? '示例账本' : '个人账本';
-  let hidden = typeof walletHidden !== 'undefined' && walletHidden;
   return (
     row(
       '<h1>钱包</h1>',
@@ -623,20 +621,8 @@ function wallet() {
       'CNY',
       true,
     )}</h1><small>${book.methods.length} 个账户 · 已折算人民币　缺口 ${money(gap)}</small>
- <div class="walletBar">${btn(hidden ? '展开卡包 ▾' : '隐藏卡包 ▴', () => toggleWalletHidden(), 'walletToggle', '切换卡包隐藏或适度展开')}${btn('＋ 添加账户', () => editAccount(), 'link walletAdd')}</div>
- <div class="walletMiniBar ${hidden ? 'show' : ''}" id="walletMiniBar">${join(book.methods, (x) =>
-   btn(
-     logo(x.icon, 20) +
-       `<span class="miniPillText"><b>${esc(x.name)}</b><small>${money(x.balance, x.currency)}</small></span>`,
-     () => {
-       active = x.id;
-       layoutWallet(true);
-     },
-     'walletMiniPill' + (x.id === active ? ' current' : ''),
-     x.name,
-   ),
- )}</div>
- <div class="walletDeck ${hidden ? 'isHidden' : ''}">${join(book.methods, (x) => walletCard(x))}</div>
+ <div class="walletBar">${book.methods.length > 1 ? btn(walletOpen ? '收起卡包 ▴' : '展开卡包 ▾', () => toggleWalletStack(), 'walletToggle', '切换卡包收起或适度展开') : '<i></i>'}${btn('＋ 添加账户', () => editAccount(), 'link walletAdd')}</div>
+ <div class="walletDeck">${join(book.methods, (x) => walletCard(x))}</div>
  <div class="selectedDetails">
  <div class="operations">${join(['记一笔', '转账', '调余额', '编辑'], (s, i) => btn(icon(['plus', 'arrow-left-right', 'circle-dollar-sign', 'pencil'][i]) + s, [() => entry({ accountId: active }), () => entry({ type: 'transfer', accountId: active }), () => adjust(account(active)), () => editAccount(account(active))][i]))}</div>
  <div id="accountSummary"></div></div>

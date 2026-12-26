@@ -999,7 +999,7 @@ article.entry .keyboard button {
   }
 }
 
-/* ==================== v1.0.1 Wallet Disclosure & Hide/Expand Toggle ==================== */
+/* ==================== v1.0.1 Wallet Disclosure & Toggle (Selected Card Always On Top) ==================== */
 .walletBar {
   display: flex;
   align-items: center;
@@ -1022,59 +1022,19 @@ article.entry .keyboard button {
   font-weight: 600;
   color: var(--blue);
 }
-.walletMiniBar {
-  display: none;
-}
-.walletMiniBar.show {
-  display: flex;
-  overflow-x: auto;
-  gap: 8px;
-  padding: 2px 16px 8px 0;
-  margin: 0 -16px 4px 0;
-}
-.walletMiniPill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 12px 7px 8px;
-  border-radius: 16px;
-  background: var(--card);
-  box-shadow: var(--shadow);
-  border: 1.5px solid transparent;
-  text-align: left;
-}
-.walletMiniPill.current {
-  border-color: var(--blue);
-}
-.walletMiniPill .logo {
-  box-shadow: none;
-}
-.miniPillText b {
-  display: block;
-  font-size: 13px;
-  line-height: 1.2;
-}
-.miniPillText small {
-  font-size: 11px;
-  margin-top: 1px;
-}
 .walletDeck {
   margin: 6px 0 16px;
-  transition: opacity 0.24s ease;
-}
-.walletDeck.isHidden {
-  margin: 0;
-  opacity: 0;
-  overflow: hidden;
-  pointer-events: none;
 }
 .walletDeck .plastic {
   height: 186px;
   padding: 15px 18px 16px;
 }
 .walletDeck .buried .plastic {
-  padding: 11px 16px;
+  padding: 12px 18px;
+}
+.walletDeck .buried .plastic > div:last-child {
+  opacity: 0;
+  pointer-events: none;
 }
 .cardTopRow {
   align-items: center;
@@ -1109,8 +1069,7 @@ article.entry .keyboard button {
   white-space: nowrap;
   transition: opacity 0.22s ease;
 }
-.walletDeck:not(.unfolded) .full:not(.buried) .cardPeekBal,
-.walletDeck.unfolded .full:last-child .cardPeekBal {
+.walletDeck .full:not(.buried) .cardPeekBal {
   opacity: 0;
   pointer-events: none;
 }

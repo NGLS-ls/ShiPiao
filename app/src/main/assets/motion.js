@@ -1,6 +1,5 @@
 'use strict';
-let walletOpen = true,
-  walletHidden = false,
+let walletOpen = false,
   walletSelected = '',
   rail,
   gesture,
@@ -478,19 +477,20 @@ function mountHomeDrawer(keep = false, savedScroll = 0) {
 }
 
 /* ---------- Wallet Card Deck ---------- */
-function toggleWalletHidden() {
-  walletHidden = !walletHidden;
+function toggleWalletStack() {
+  if (book.methods.length <= 1) return;
+  walletOpen = !walletOpen;
   layoutWallet(true);
+  if (page.scrollTop > 40) page.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
 }
 function layoutWallet(animate = false) {
   const deck = $('.walletDeck');
   if (!deck) return;
-  const selected = book.methods.findIndex((a) => a.id === active),
+  const selected = Math.max(0, book.methods.findIndex((a) => a.id === active)),
     count = book.methods.length;
-  if (count === 1) walletOpen = false;
+  if (count <= 1) walletOpen = false;
   if (!walletOpen) walletSelected = active;
   const group = $('.selectedDetails');
-  const miniBar = $('#walletMiniBar');
   const toggleBtn = $('.walletToggle');
   const rows = records('').filter((t) => t.accountId === active || t.to === active),
     current = rows.filter((t) => month(t.time) === month(now()));
@@ -507,42 +507,54 @@ function layoutWallet(animate = false) {
     ) +
     (join(rows.slice(0, 3), (t) => receipt(t)) || empty('暂无流水'));
 
-  if (toggleBtn) toggleBtn.textContent = walletHidden ? '展开卡包 ▾' : '隐藏卡包 ▴';
-  if (miniBar) {
-    miniBar.classList.toggle('show', walletHidden);
-    miniBar.querySelectorAll('.walletMiniPill').forEach((el, idx) => {
-      el.classList.toggle('current', book.methods[idx]?.id === active);
-    });
-  }
+  if (toggleBtn) toggleBtn.textContent = walletOpen ? '收起卡包 ▴' : '展开卡包 ▾';
   if (animate && !reduced()) deck.classList.add('moving');
-  deck.classList.toggle('isHidden', walletHidden);
-  const effectiveFoldDetails = !walletHidden && walletOpen;
-  deck.classList.toggle('unfolded', !walletHidden && walletOpen);
-  group.classList.toggle('folded', effectiveFoldDetails);
-  group.setAttribute('aria-hidden', String(effectiveFoldDetails));
+  deck.classList.toggle('unfolded', walletOpen);
+  group.classList.toggle('folded', walletOpen);
+  group.setAttribute('aria-hidden', String(walletOpen));
 
   const cardH = 186;
-  const stepY = 64;
-  if (walletHidden) {
-    deck.style.height = '0px';
-  } else {
-    deck.style.height = (walletOpen ? cardH + stepY * (count - 1) : count > 1 ? 286 : cardH) + 'px';
-  }
+  const stripStep = 62;
+  const stripH = 68;
+  const collapsedHeight = count > 1 ? 286 : cardH;
+  const expandedHeight = count > 1 ? 198 + Math.max(0, count - 2) * stripStep + stripH : cardH;
+  deck.style.height = (walletOpen ? expandedHeight : collapsedHeight) + 'px';
+
   deck.querySelectorAll('.full').forEach((el, i) => {
-    let distance = (i - selected + count) % count,
-      front = distance === 0,
-      order = count - distance;
-    let y = walletOpen ? i * stepY : front ? 0 : 204 + Math.max(0, 5 - distance) * 8;
-    let scale = walletOpen || front ? 1 : 1 - 0.018 * Math.min(6, distance);
-    el.style.zIndex = walletOpen ? i + 1 : front ? count + 1 : order;
-    el.style.transform = walletHidden ? 'translateY(-14px) scale(0.96)' : `translateY(${y}px) scale(${scale})`;
-    el.style.height = walletOpen || front ? cardH + 'px' : '58px';
-    el.style.transitionDelay =
-      (walletOpen ? i : Math.max(0, distance - 1)) * Math.min(16, 80 / count) + 'ms';
-    el.classList.toggle('buried', !walletOpen && !front);
-    el.style.pointerEvents = walletHidden || (!walletOpen && distance > 1) ? 'none' : 'auto';
+    const distance = (i - selected + count) % count;
+    const front = distance === 0;
+    const order = count - distance;
+    let y;
+    let scale;
+    let height;
+    let zIndex;
+    if (front) {
+      // Selected card ALWAYS stays pinned at the very top in both collapsed & expanded modes
+      y = 0;
+      scale = 1;
+      height = cardH;
+      zIndex = count + 2;
+    } else if (walletOpen) {
+      // Moderate expansion: remaining cards cascade cleanly underneath with full key info exposed
+      y = 198 + (distance - 1) * stripStep;
+      scale = 1;
+      height = stripH;
+      zIndex = distance;
+    } else {
+      // Compact stack underneath the selected top card
+      y = 204 + Math.max(0, 5 - distance) * 8;
+      scale = 1 - 0.018 * Math.min(6, distance);
+      height = 58;
+      zIndex = order;
+    }
+    el.style.zIndex = zIndex;
+    el.style.transform = `translateY(${y}px) scale(${scale})`;
+    el.style.height = height + 'px';
+    el.style.transitionDelay = Math.max(0, distance - 1) * Math.min(18, 84 / Math.max(1, count)) + 'ms';
+    el.classList.toggle('buried', !front);
+    el.style.pointerEvents = !walletOpen && distance > 1 ? 'none' : 'auto';
   });
-  if (animate && !effectiveFoldDetails && !reduced())
+  if (animate && !walletOpen && !reduced())
     group.animate(
       [
         { opacity: 0, transform: 'translateY(18px)' },
@@ -553,17 +565,12 @@ function layoutWallet(animate = false) {
 }
 function toggleWallet(id) {
   if (book.methods.length === 1) return showList(account(id).name, records(''));
-  if (walletHidden) {
-    walletHidden = false;
-    active = id;
-    walletOpen = false;
-    layoutWallet(true);
-    return;
-  }
   if (walletOpen || active !== id) {
     active = id;
     walletOpen = false;
-  } else walletOpen = true;
+  } else {
+    walletOpen = true;
+  }
   layoutWallet(true);
   if (!walletOpen && page.scrollTop > $('.walletDeck').offsetTop - 40)
     page.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });

@@ -244,14 +244,9 @@ function back() {
   if (typeof closeEntryModal === 'function' && closeEntryModal()) {
     return true;
   }
-  if (
-    !stack.length &&
-    tab === 3 &&
-    (typeof walletHidden === 'undefined' || !walletHidden) &&
-    walletOpen &&
-    walletSelected
-  ) {
-    toggleWallet(walletSelected);
+  if (!stack.length && tab === 3 && walletOpen) {
+    walletOpen = false;
+    layoutWallet(true);
     return true;
   }
   if (stack.length) {
@@ -286,12 +281,12 @@ function go(i) {
     calDate = now();
     yearView = false;
   }
-  if (i === tab && tab === 3 && !stack.length && typeof toggleWalletHidden === 'function') {
-    toggleWalletHidden();
+  if (i === tab && tab === 3 && !stack.length && typeof toggleWalletStack === 'function') {
+    toggleWalletStack();
     return;
   }
   if (i === 3 && tab !== 3) {
-    walletOpen = !active;
+    walletOpen = false;
   }
   const switched = i !== tab;
   prevTab = tab;
