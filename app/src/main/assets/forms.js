@@ -70,11 +70,28 @@ function txnDetails(t) {
 function entry(original = {}) {
   const normTime = (raw, fallback) => {
     const base = String(raw || fallback || now() + 'T' + timeNow()).trim();
+    if (base.length === 10 && /^\d{4}-\d\d-\d\d$/.test(base)) {
+      const fbTime = String(fallback || '').length >= 19 ? String(fallback).slice(11, 19) : timeNow();
+      return base + 'T' + fbTime;
+    }
     if (base.length === 16) {
       const fbSec = String(fallback || '').length >= 19 ? String(fallback).slice(16, 19) : ':00';
       return base + fbSec;
     }
     return base.slice(0, 19);
+  };
+  const entryCats = (type) => {
+    const list = cats(type).slice();
+    const keepCat = original.category;
+    if (
+      keepCat &&
+      !list.includes(keepCat) &&
+      typeof allCats === 'function' &&
+      allCats(type).includes(keepCat)
+    ) {
+      list.push(keepCat);
+    }
+    return list;
   };
   const fmtTimePill = (isoStr) => {
     const t = normTime(isoStr, draft.time);
@@ -213,7 +230,7 @@ function entry(original = {}) {
   }
   function renderModeArea() {
     let type = draft.type,
-      keys = cats(type);
+      keys = entryCats(type);
     if (!keys.includes(draft.category)) draft.category = keys[0];
     let host = $('#entryModeArea');
     if (!host) return;
@@ -328,7 +345,7 @@ function entry(original = {}) {
     '',
     () => {
       let type = draft.type,
-        keys = cats(type);
+        keys = entryCats(type);
       if (!keys.includes(draft.category)) draft.category = keys[0];
       let cat = category(draft.category);
       return `<div class="entryTop" style="--tone:${esc(cat[2])}">${row(

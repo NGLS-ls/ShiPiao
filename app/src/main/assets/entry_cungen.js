@@ -80,14 +80,28 @@ function openDateTimePicker(currentIso, onConfirm) {
   if (!/^\d{4}-\d\d-\d\d$/.test(selDate)) selDate = now();
   let viewYear = +selDate.slice(0, 4);
   let viewMonth = +selDate.slice(5, 7);
-  let selHour = Math.min(23, Math.max(0, +(base.slice(11, 13) || 0)));
-  let selMin = Math.min(59, Math.max(0, +(base.slice(14, 16) || 0)));
-  let selSec = Math.min(59, Math.max(0, +(base.slice(17, 19) || 0)));
+  const parseUnit = (s, max) => {
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.trunc(n))) : 0;
+  };
+  let selHour = parseUnit(base.slice(11, 13), 23);
+  let selMin = parseUnit(base.slice(14, 16), 59);
+  let selSec = parseUnit(base.slice(17, 19), 59);
   let step = 'date'; // 'date' | 'time'
   let monthPickOpen = false;
   let dateEditMode = false;
   let timeMode = 'hour'; // 'hour' | 'minute'
   let timeInputMode = false;
+  let dialDragging = false;
+  const syncTimeInputs = (box) => {
+    if (!box || !timeInputMode) return;
+    const ih = box.querySelector('#cgInHour');
+    const im = box.querySelector('#cgInMin');
+    const is = box.querySelector('#cgInSec');
+    if (ih) selHour = parseUnit(ih.value, 23);
+    if (im) selMin = parseUnit(im.value, 59);
+    if (is) selSec = parseUnit(is.value, 59);
+  };
 
   const boxHtml = () => {
     if (step === 'date') {
@@ -187,9 +201,9 @@ function openDateTimePicker(currentIso, onConfirm) {
       }
       dialBody = `<div class="cgDialWrap"><div class="cgDial" id="cgDial">
         <svg viewBox="0 0 244 244" class="cgDialSvg" aria-hidden="true">
-          <line x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" stroke="#1668e3" stroke-width="2.2"/>
+          <line id="cgDialHand" x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" stroke="#1668e3" stroke-width="2.2"/>
           <circle cx="${cx}" cy="${cy}" r="4" fill="#1668e3"/>
-          <circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="20" fill="#1668e3"/>
+          <circle id="cgDialKnob" cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="20" fill="#1668e3"/>
         </svg>
         ${numsHtml}
       </div></div>`;
@@ -198,9 +212,9 @@ function openDateTimePicker(currentIso, onConfirm) {
     return `<div class="cgDtHead">
         <small>几点 · ${esc(md(selDate))}</small>
         <div class="cgTimeBoxes">
-          <button type="button" class="cgTimeBox ${timeMode === 'hour' && !timeInputMode ? 'on' : ''}" data-tmode="hour">${pad(selHour)}</button>
+          <button type="button" id="cgHourBox" class="cgTimeBox ${timeMode === 'hour' && !timeInputMode ? 'on' : ''}" data-tmode="hour">${pad(selHour)}</button>
           <span class="cgTimeSep">:</span>
-          <button type="button" class="cgTimeBox ${timeMode === 'minute' && !timeInputMode ? 'on' : ''}" data-tmode="minute">${pad(selMin)}</button>
+          <button type="button" id="cgMinBox" class="cgTimeBox ${timeMode === 'minute' && !timeInputMode ? 'on' : ''}" data-tmode="minute">${pad(selMin)}</button>
         </div>
       </div>
       ${dialBody}
@@ -217,18 +231,53 @@ function openDateTimePicker(currentIso, onConfirm) {
   let modalWrap = null;
   const paint = () => {
     if (!modalWrap) return;
+    dialDragging = false;
     const box = modalWrap.querySelector('.cgBox');
     box.innerHTML = boxHtml();
     bindEvents(box);
   };
 
+  const updateDialVisuals = (box) => {
+    if (!box) return;
+    const cx = 122,
+      cy = 122;
+    const isHour = timeMode === 'hour';
+    const val = isHour ? selHour : selMin;
+    const isInner = isHour && val >= 12;
+    const deg = isHour ? (val % 12) * 30 : val * 6;
+    const rad = ((deg - 90) * Math.PI) / 180;
+    const handR = isInner ? 58 : 92;
+    const hx = (cx + Math.cos(rad) * handR).toFixed(1);
+    const hy = (cy + Math.sin(rad) * handR).toFixed(1);
+    const hand = box.querySelector('#cgDialHand');
+    const knob = box.querySelector('#cgDialKnob');
+    if (hand) {
+      hand.setAttribute('x2', hx);
+      hand.setAttribute('y2', hy);
+    }
+    if (knob) {
+      knob.setAttribute('cx', hx);
+      knob.setAttribute('cy', hy);
+    }
+    const hb = box.querySelector('#cgHourBox');
+    const mb = box.querySelector('#cgMinBox');
+    if (hb) hb.textContent = pad(selHour);
+    if (mb) mb.textContent = pad(selMin);
+    box.querySelectorAll('.cgDialNum').forEach((el) => {
+      const n = Number(el.textContent);
+      el.classList.toggle('on', Number.isFinite(n) && n === val);
+    });
+  };
+
   const applyDialPoint = (dialEl, clientX, clientY) => {
     const rect = dialEl.getBoundingClientRect();
+    if (!rect.width) return;
     const dx = clientX - (rect.left + rect.width / 2);
     const dy = clientY - (rect.top + rect.height / 2);
     const dist = Math.hypot(dx, dy);
     let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
     if (deg < 0) deg += 360;
+    const box = modalWrap?.querySelector('.cgBox');
     if (timeMode === 'hour') {
       const h12 = Math.round(deg / 30) % 12;
       const isInner = dist < rect.width * 0.31;
@@ -236,14 +285,28 @@ function openDateTimePicker(currentIso, onConfirm) {
       if (nextH !== selHour) {
         selHour = nextH;
         if (book?.haptic) Phone.haptic();
-        paint();
+        updateDialVisuals(box);
       }
     } else {
       const nextM = Math.round(deg / 6) % 60;
       if (nextM !== selMin) {
         selMin = nextM;
-        paint();
+        updateDialVisuals(box);
       }
+    }
+  };
+
+  const onDocMouseMove = (ev) => {
+    if (!dialDragging || !modalWrap) return;
+    const curDial = modalWrap.querySelector('#cgDial');
+    if (curDial) applyDialPoint(curDial, ev.clientX, ev.clientY);
+  };
+  const onDocMouseUp = () => {
+    if (!dialDragging) return;
+    dialDragging = false;
+    if (timeMode === 'hour') {
+      timeMode = 'minute';
+      paint();
     }
   };
 
@@ -299,8 +362,13 @@ function openDateTimePicker(currentIso, onConfirm) {
         if (dateEditMode) {
           const inp = box.querySelector('#cgManualDate');
           const v = inp ? inp.value.trim() : '';
-          if (!/^\d{4}-\d\d-\d\d$/.test(v) || iso(date(v)) !== v) {
-            return toast('请输入有效日期 YYYY-MM-DD');
+          if (
+            !/^\d{4}-\d\d-\d\d$/.test(v) ||
+            v < '1900-01-01' ||
+            v > '2200-12-31' ||
+            iso(date(v)) !== v
+          ) {
+            return toast('请输入有效日期 (1900–2200)');
           }
           selDate = v;
         }
@@ -309,35 +377,23 @@ function openDateTimePicker(currentIso, onConfirm) {
         return paint();
       }
       if (t.dataset.dtBack) {
+        syncTimeInputs(box);
         step = 'date';
         return paint();
       }
       if (t.dataset.tmode) {
+        syncTimeInputs(box);
         timeMode = t.dataset.tmode;
         timeInputMode = false;
         return paint();
       }
       if (t.dataset.toggleTinput) {
-        if (timeInputMode) {
-          const ih = box.querySelector('#cgInHour');
-          const im = box.querySelector('#cgInMin');
-          const is = box.querySelector('#cgInSec');
-          if (ih) selHour = Math.min(23, Math.max(0, +ih.value || 0));
-          if (im) selMin = Math.min(59, Math.max(0, +im.value || 0));
-          if (is) selSec = Math.min(59, Math.max(0, +is.value || 0));
-        }
+        syncTimeInputs(box);
         timeInputMode = !timeInputMode;
         return paint();
       }
       if (t.dataset.dtOk) {
-        if (timeInputMode) {
-          const ih = box.querySelector('#cgInHour');
-          const im = box.querySelector('#cgInMin');
-          const is = box.querySelector('#cgInSec');
-          if (ih) selHour = Math.min(23, Math.max(0, +ih.value || 0));
-          if (im) selMin = Math.min(59, Math.max(0, +im.value || 0));
-          if (is) selSec = Math.min(59, Math.max(0, +is.value || 0));
-        }
+        syncTimeInputs(box);
         const out = `${selDate}T${pad(selHour)}:${pad(selMin)}:${pad(selSec)}`;
         closeEntryModal();
         onConfirm(out);
@@ -346,19 +402,13 @@ function openDateTimePicker(currentIso, onConfirm) {
 
     const dial = box.querySelector('#cgDial');
     if (dial) {
-      let dragging = false;
       const startPt = (x, y) => {
-        dragging = true;
+        dialDragging = true;
         applyDialPoint(dial, x, y);
       };
-      const movePt = (x, y) => {
-        if (!dragging) return;
-        const curDial = modalWrap?.querySelector('#cgDial');
-        if (curDial) applyDialPoint(curDial, x, y);
-      };
-      const endPt = () => {
-        if (!dragging) return;
-        dragging = false;
+      const endTouch = () => {
+        if (!dialDragging) return;
+        dialDragging = false;
         if (timeMode === 'hour') {
           timeMode = 'minute';
           paint();
@@ -376,22 +426,32 @@ function openDateTimePicker(currentIso, onConfirm) {
       dial.addEventListener(
         'touchmove',
         (ev) => {
-          if (!dragging || ev.touches.length !== 1) return;
+          if (!dialDragging || ev.touches.length !== 1) return;
           if (ev.cancelable) ev.preventDefault();
-          movePt(ev.touches[0].clientX, ev.touches[0].clientY);
+          applyDialPoint(dial, ev.touches[0].clientX, ev.touches[0].clientY);
         },
         { passive: false },
       );
-      dial.addEventListener('touchend', endPt, { passive: true });
+      dial.addEventListener('touchend', endTouch, { passive: true });
+      dial.addEventListener('touchcancel', () => {
+        dialDragging = false;
+      }, { passive: true });
       dial.addEventListener('mousedown', (ev) => startPt(ev.clientX, ev.clientY));
-      dial.addEventListener('mousemove', (ev) => movePt(ev.clientX, ev.clientY));
-      dial.addEventListener('mouseup', endPt);
     }
   };
 
   modalWrap = mountEntryModal(
     boxHtml(),
-    (wrap) => bindEvents(wrap.querySelector('.cgBox')),
+    (wrap) => {
+      document.addEventListener('mousemove', onDocMouseMove);
+      document.addEventListener('mouseup', onDocMouseUp);
+      wrap._cleanup = () => {
+        dialDragging = false;
+        document.removeEventListener('mousemove', onDocMouseMove);
+        document.removeEventListener('mouseup', onDocMouseUp);
+      };
+      bindEvents(wrap.querySelector('.cgBox'));
+    },
     { center: true, boxClass: 'cgDtBox' },
   );
 }
@@ -432,14 +492,34 @@ function openCategoryEditor(type, editKey, onSaved) {
     return `<div class="cgGrab" aria-hidden="true"></div>
       <h3 class="cgModalTitle">${title}</h3>
       <div class="cgCatPreview">
-        <span class="logo" style="--s:62px;--clr:${esc(colorVal)}"><i>${icon(iconVal)}</i></span>
+        <span class="logo" id="cgPrevLogo" style="--s:62px;--clr:${esc(colorVal)}"><i>${icon(iconVal)}</i></span>
         <b id="cgPrevName">${esc(nameVal || '起个名字')}</b>
       </div>
-      <div class="cgEdSec"><small>名字</small><input id="cgCatName" class="cgNameInput" maxlength="10" value="${esc(nameVal)}" placeholder="比如：宠物、房贷、奶茶（最多 6 个字）"></div>
+      <div class="cgEdSec"><small>名字</small><input id="cgCatName" class="cgNameInput" maxlength="6" value="${esc(nameVal)}" placeholder="比如：宠物、房贷、奶茶（最多 6 个字）"></div>
       <div class="cgEdSec"><small>颜色</small><div class="cgSwatches">${swatches}</div></div>
       <div class="cgEdSec"><small>图标（左右滑看更多）</small><div class="cgIconGrid">${iconBtns}</div></div>
       ${footerHint}
       <div class="cgCatFoot">${leftAction}<button type="button" class="submit cgCatSave" data-cat-save="1">保存</button></div>`;
+  };
+
+  const syncEditorVisuals = (box) => {
+    const pvLogo = box.querySelector('#cgPrevLogo');
+    if (pvLogo) {
+      pvLogo.style.setProperty('--clr', colorVal);
+      const inner = pvLogo.querySelector('i');
+      if (inner) inner.innerHTML = icon(iconVal);
+    }
+    box.querySelectorAll('button[data-clr]').forEach((b) => {
+      const on = b.dataset.clr.toLowerCase() === colorVal.toLowerCase();
+      b.classList.toggle('on', on);
+      b.innerHTML = on ? icon('check') : '';
+    });
+    box.querySelectorAll('button[data-ic]').forEach((b) => {
+      const on = b.dataset.ic === iconVal;
+      b.classList.toggle('on', on);
+      b.style.background = on ? colorVal : '';
+      b.style.color = on ? '#fff' : '';
+    });
   };
 
   const bind = (wrap) => {
@@ -457,15 +537,15 @@ function openCategoryEditor(type, editKey, onSaved) {
       if (sw) {
         if (book?.haptic) Phone.haptic();
         colorVal = sw.dataset.clr;
-        box.innerHTML = renderHtml();
-        return bind(wrap);
+        syncEditorVisuals(box);
+        return;
       }
       const ic = e.target.closest('button[data-ic]');
       if (ic) {
         if (book?.haptic) Phone.haptic();
         iconVal = ic.dataset.ic;
-        box.innerHTML = renderHtml();
-        return bind(wrap);
+        syncEditorVisuals(box);
+        return;
       }
       if (e.target.closest('[data-cat-toggle-hide]')) {
         const c = ensureCats();
@@ -498,8 +578,11 @@ function openCategoryEditor(type, editKey, onSaved) {
         const finalName = (box.querySelector('#cgCatName')?.value || '').trim();
         if (!finalName) return toast('请先起个分类名字');
         const c = ensureCats();
-        const key = isNew ? 'cat_' + uid().slice(-6) : editKey;
-        c.custom[key] = [finalName.slice(0, 10), iconVal, colorVal];
+        let key = isNew ? 'cat_' + uid() : editKey;
+        while (isNew && (c.custom[key] || Object.prototype.hasOwnProperty.call(categories, key))) {
+          key = 'cat_' + uid();
+        }
+        c.custom[key] = [finalName.slice(0, 6), iconVal, colorVal];
         if (!c[type].includes(key)) c[type].push(key);
         if (isNew) c.hidden = c.hidden.filter((k) => k !== key);
         save();
