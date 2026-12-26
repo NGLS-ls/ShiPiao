@@ -23,8 +23,13 @@ public final class RelayHubUpdaterTest {
                 "https://sz.nglsls.site@evil.example.com/ae/dashbord/dl/apps/shipiao/1.0.1/a.apk"));
         assertTrue("path traversal rejected", !RelayHubUpdateCore.isTrustedUrl(
                 "https://sz.nglsls.site/ae/dashbord/../etc/passwd"));
+        assertTrue("encoded path traversal rejected", !RelayHubUpdateCore.isTrustedUrl(
+                "https://sz.nglsls.site/ae/dashbord/%2e%2e/other/a.apk"));
+        assertTrue("encoded slash rejected", !RelayHubUpdateCore.isTrustedUrl(
+                "https://sz.nglsls.site/ae/dashbord/a%2Fb.apk"));
         assertTrue("wrong subpath rejected", !RelayHubUpdateCore.isTrustedUrl(
                 "https://sz.nglsls.site/other/a.apk"));
+        assertEq("dot filename rejected", "", RelayHubUpdateCore.safeFileName("."));
 
         // 2. SHA256SUMS.txt parsing (UTF-8 BOM, CRLF, '*' binary prefix)
         String h1 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -34,6 +39,9 @@ public final class RelayHubUpdaterTest {
         assertEq("parse star+dot-slash lowercase", h2.toLowerCase(), RelayHubUpdateCore.parseSha256Sums(sums, "Other-1.0.1.apk"));
         assertEq("missing file returns null", null, RelayHubUpdateCore.parseSha256Sums(sums, "NotFound.apk"));
         assertEq("bad hex rejected", null, RelayHubUpdateCore.parseSha256Sums("zzzz  ShiPiao-1.0.1-release.apk", "ShiPiao-1.0.1-release.apk"));
+        String conflictSums = h1 + "  ShiPiao-1.0.1-release.apk\n" + h2 + "  ShiPiao-1.0.1-release.apk\n";
+        assertEq("conflicting duplicate hashes fail closed", null,
+                RelayHubUpdateCore.parseSha256Sums(conflictSums, "ShiPiao-1.0.1-release.apk"));
 
         // 3. SemVer comparison
         assertTrue("1.0.1 > 1.0.0", RelayHubUpdateCore.compareSemVer("1.0.1", "1.0.0") > 0);

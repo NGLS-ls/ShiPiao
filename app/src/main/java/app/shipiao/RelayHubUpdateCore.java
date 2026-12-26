@@ -38,8 +38,18 @@ public final class RelayHubUpdateCore {
             if (h == null || !TRUSTED_HOST.equalsIgnoreCase(h)) return false;
             int port = uri.getPort();
             if (port != -1 && port != 443) return false;
-            String path = uri.getRawPath();
-            if (path == null || !path.startsWith(TRUSTED_PREFIX) || path.contains("..")) return false;
+            String rawPath = uri.getRawPath();
+            String decodedPath = uri.getPath();
+            if (rawPath == null || decodedPath == null) return false;
+            String rawLower = rawPath.toLowerCase(Locale.ROOT);
+            if (rawLower.contains("%2e") || rawLower.contains("%2f") || rawLower.contains("%5c")
+                    || rawPath.contains("\\") || rawPath.contains("..")) {
+                return false;
+            }
+            if (!rawPath.startsWith(TRUSTED_PREFIX) || !decodedPath.startsWith(TRUSTED_PREFIX)
+                    || decodedPath.contains("..") || decodedPath.contains("\\")) {
+                return false;
+            }
             return true;
         } catch (Exception e) {
             return false;
@@ -82,6 +92,7 @@ public final class RelayHubUpdateCore {
             cleanContent = cleanContent.substring(1);
         }
         String want = targetFileName.trim();
+        String matched = null;
         String[] lines = cleanContent.split("\\r?\\n");
         for (String rawLine : lines) {
             String line = rawLine.trim();
@@ -100,10 +111,14 @@ public final class RelayHubUpdateCore {
             if (rest.startsWith("*")) rest = rest.substring(1).trim();
             if (rest.startsWith("./")) rest = rest.substring(2);
             if (want.equals(rest)) {
-                return hash;
+                if (matched != null && !matched.equals(hash)) {
+                    // Fail-Closed on conflicting duplicate digest entries for the same filename
+                    return null;
+                }
+                matched = hash;
             }
         }
-        return null;
+        return matched;
     }
 
     public static boolean isHex64(String s) {
@@ -134,7 +149,8 @@ public final class RelayHubUpdateCore {
         String trimmed = raw.trim();
         int slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
         if (slash >= 0) trimmed = trimmed.substring(slash + 1);
-        if (trimmed.isEmpty() || trimmed.contains("..") || !trimmed.matches("^[A-Za-z0-9._-]{1,128}$")) {
+        if (trimmed.isEmpty() || ".".equals(trimmed) || trimmed.contains("..")
+                || !trimmed.matches("^[A-Za-z0-9._-]{1,128}$")) {
             return "";
         }
         return trimmed;

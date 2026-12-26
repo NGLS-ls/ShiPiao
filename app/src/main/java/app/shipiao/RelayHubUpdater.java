@@ -104,10 +104,11 @@ public final class RelayHubUpdater {
     @JavascriptInterface
     public void check(final boolean silent) {
         if (closed) return;
-        final long mySeq = requestSeq.incrementAndGet();
         final String curVer = version();
+        final long mySeq;
         synchronized (stateLock) {
             if ("downloading".equals(status) || "verifying".equals(status)) return;
+            mySeq = requestSeq.incrementAndGet();
             silentLast = silent;
             if (!silent) {
                 status = "checking";
@@ -190,37 +191,43 @@ public final class RelayHubUpdater {
         final String fname;
         final String metaSha;
         final File existingReady;
+        final long mySeq;
         synchronized (stateLock) {
             if ("downloading".equals(status) || "verifying".equals(status)) return;
             if (("ready".equals(status) || "permission_required".equals(status))
                     && downloadedApk != null && downloadedApk.exists()) {
                 existingReady = downloadedApk;
+                dlUrl = downloadUrl;
+                sumsUrl = sha256sumsUrl;
+                fname = fileName;
+                metaSha = metadataSha256;
+                mySeq = requestSeq.get();
             } else {
                 existingReady = null;
+                dlUrl = downloadUrl;
+                sumsUrl = sha256sumsUrl;
+                fname = fileName;
+                metaSha = metadataSha256;
+                if (!RelayHubUpdateCore.isTrustedUrl(dlUrl) || !RelayHubUpdateCore.isTrustedUrl(sumsUrl) || fname.isEmpty()) {
+                    status = "error";
+                    message = "缺少可信的更新包信息，请先重新检查更新";
+                    mySeq = -1L;
+                } else {
+                    mySeq = requestSeq.incrementAndGet();
+                    status = "downloading";
+                    progress = 0;
+                    message = "正在校验 SHA256SUMS.txt…";
+                    silentLast = false;
+                }
             }
-            dlUrl = downloadUrl;
-            sumsUrl = sha256sumsUrl;
-            fname = fileName;
-            metaSha = metadataSha256;
         }
         if (existingReady != null) {
             launchInstaller(existingReady);
             return;
         }
-        if (!RelayHubUpdateCore.isTrustedUrl(dlUrl) || !RelayHubUpdateCore.isTrustedUrl(sumsUrl) || fname.isEmpty()) {
-            synchronized (stateLock) {
-                status = "error";
-                message = "缺少可信的更新包信息，请先重新检查更新";
-            }
+        if (mySeq < 0L) {
             emitState();
             return;
-        }
-        final long mySeq = requestSeq.incrementAndGet();
-        synchronized (stateLock) {
-            status = "downloading";
-            progress = 0;
-            message = "正在校验 SHA256SUMS.txt…";
-            silentLast = false;
         }
         emitState();
 
