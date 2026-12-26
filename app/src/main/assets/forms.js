@@ -106,7 +106,9 @@ function entry(original = {}) {
         return toast('请选择不同的转入账户');
       if (draft.type !== 'transfer') delete draft.to;
       let keepOrigTitle =
-        original.id && original.title && draft.category === original.category && draft.type === original.type;
+        original.title &&
+        (!original.category || draft.category === original.category) &&
+        (!original.type || draft.type === original.type);
       let t = {
         ...draft,
         amount: n,

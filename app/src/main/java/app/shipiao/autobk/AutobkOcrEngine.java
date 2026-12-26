@@ -8,6 +8,8 @@ import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import com.google.android.gms.tasks.OnCanceledListener;
@@ -25,6 +27,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Bundled 100%-offline Google ML Kit Chinese OCR engine wrapper.
@@ -39,6 +43,23 @@ public final class AutobkOcrEngine {
     private static volatile boolean initAttempted;
     private static volatile String initError;
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
+    private static final long ROI_TIMEOUT_MS = 4000L;
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Pattern STRICT_CURRENCY_LINE = Pattern.compile(
+            "(?:[¥￥羊夫]|(?<![A-Za-z])Y)\\s*[\\dOlIS.,\\s]{1,12}|^[+-−－]?\\s*\\d{1,6}(?:,\\d{3})*[.,]\\d{1,2}$");
+    private static final Pattern ROI_PURE_AMOUNT = Pattern.compile(
+            "([+-−－]?)\\s*([¥￥]?)\\s*(\\d+(?:,\\d{3})*\\.\\d{2})(?!\\d)");
+    private static final Pattern ROI_CONFLICT_CUE = Pattern.compile(
+            "(原价|优惠|立减|满减|抵扣|余额|可用|额度|退款|总计|手续费|汇率)");
+
+    private static final class AmountCandidate {
+        final Rect box;
+        final String rawText;
+        AmountCandidate(Rect box, String rawText) {
+            this.box = box;
+            this.rawText = rawText;
+        }
+    }
 
     private AutobkOcrEngine() {}
 
@@ -144,21 +165,33 @@ public final class AutobkOcrEngine {
                             if (!completed.compareAndSet(false, true)) return;
                             try {
                                 List<String> lines = groupByBaseline(result);
-                                Rect amountBox = findSuspiciousAmountBox(result);
-                                if (amountBox != null && safeBmp.getWidth() >= 400 && safeBmp.getHeight() >= 600) {
-                                    // Second-pass zoomed high-contrast ROI re-read for large WeChat/Alipay amount digits
-                                    final Bitmap roiBmp = buildEnhancedRoi(safeBmp, amountBox);
+                                final AmountCandidate candidate = findSuspiciousAmountBox(result);
+                                if (candidate != null && safeBmp.getWidth() >= 400 && safeBmp.getHeight() >= 600) {
+                                    // Second-pass zoomed high-contrast ROI re-read for large/glitched WeChat/Alipay amount digits
+                                    final Bitmap roiBmp = buildEnhancedRoi(safeBmp, candidate.box);
                                     if (roiBmp != null) {
                                         final List<String> baseLines = lines;
                                         final AtomicBoolean roiDone = new AtomicBoolean(false);
+                                        final Runnable[] timeoutRef = new Runnable[1];
                                         final Runnable finishRoi = new Runnable() {
                                             @Override
                                             public void run() {
+                                                if (timeoutRef[0] != null) MAIN_HANDLER.removeCallbacks(timeoutRef[0]);
                                                 if (!roiBmp.isRecycled()) roiBmp.recycle();
                                                 if (ownCopy && !safeBmp.isRecycled()) safeBmp.recycle();
                                                 BUSY.set(false);
                                             }
                                         };
+                                        timeoutRef[0] = new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (!roiDone.compareAndSet(false, true)) return;
+                                                long elapsed = SystemClock.elapsedRealtime() - startMs;
+                                                finishRoi.run();
+                                                callback.onResult(baseLines, elapsed, null);
+                                            }
+                                        };
+                                        MAIN_HANDLER.postDelayed(timeoutRef[0], ROI_TIMEOUT_MS);
                                         try {
                                             recognizer.process(InputImage.fromBitmap(roiBmp, 0))
                                                     .addOnSuccessListener(new OnSuccessListener<Text>() {
@@ -168,7 +201,7 @@ public final class AutobkOcrEngine {
                                                             long elapsed = SystemClock.elapsedRealtime() - startMs;
                                                             List<String> merged;
                                                             try {
-                                                                merged = mergeRoiAmount(baseLines, groupByBaseline(roiText));
+                                                                merged = mergeRoiAmount(baseLines, candidate.rawText, groupByBaseline(roiText));
                                                             } catch (Throwable ignored) {
                                                                 merged = baseLines;
                                                             } finally {
@@ -329,26 +362,30 @@ public final class AutobkOcrEngine {
     }
 
     /**
-     * Finds the bounding box of the most prominent amount line (large font or currency glyph)
-     * when it looks likely to benefit from a zoomed high-contrast second OCR pass.
+     * Finds the bounding box of the most prominent amount line (large font or currency glyph
+     * with OCR glitch characters) so a zoomed high-contrast second OCR pass can re-read it cleanly.
      */
-    private static Rect findSuspiciousAmountBox(Text result) {
+    private static AmountCandidate findSuspiciousAmountBox(Text result) {
         if (result == null) return null;
-        Rect best = null;
+        AmountCandidate best = null;
         int bestHeight = 0;
         for (Text.TextBlock block : result.getTextBlocks()) {
             for (Text.Line line : block.getLines()) {
                 String t = line.getText() == null ? "" : line.getText().trim();
                 Rect r = line.getBoundingBox();
                 if (r == null || r.width() <= 0 || r.height() <= 0) continue;
-                boolean looksAmount = t.matches(".*(?:[¥￥Y羊夫]|^[+-−－]?\\d{1,6}[.,]?\\d{0,2}$).*")
-                        && t.matches(".*\\d.*") && t.length() <= 18;
+                if (t.length() > 18 || !t.matches(".*\\d.*")) continue;
+                // Exclude obvious dates, timestamps, version strings, and non-amount labels
+                if (t.contains(":") || t.contains("/") || t.matches(".*20\\d\\d.*")
+                        || ROI_CONFLICT_CUE.matcher(t).find()) {
+                    continue;
+                }
+                if (!STRICT_CURRENCY_LINE.matcher(t).find()) continue;
                 boolean largeFont = r.height() >= 52;
-                boolean suspect = t.contains("Y") || t.contains("O") || t.contains("l")
-                        || t.contains(",") || !t.contains(".");
-                if (looksAmount && (largeFont || suspect) && r.height() > bestHeight) {
+                boolean hasGlitch = t.matches(".*(?:(?<![A-Za-z])Y|[羊夫OlI]|,\\d{2}$).*");
+                if ((largeFont || hasGlitch) && r.height() > bestHeight) {
                     bestHeight = r.height();
-                    best = new Rect(r);
+                    best = new AmountCandidate(new Rect(r), t);
                 }
             }
         }
@@ -389,22 +426,51 @@ public final class AutobkOcrEngine {
         }
     }
 
-    private static List<String> mergeRoiAmount(List<String> baseLines, List<String> roiLines) {
-        if (roiLines == null || roiLines.isEmpty()) return baseLines;
-        String cleanAmount = null;
+    /**
+     * Replaces the original suspicious amount token in-place without fabricating any synthetic
+     * label ("实付") and aborts safely if the ROI captures conflicting lines (discount/balance/refund).
+     */
+    private static List<String> mergeRoiAmount(List<String> baseLines, String rawTarget, List<String> roiLines) {
+        if (baseLines == null || baseLines.isEmpty() || roiLines == null || roiLines.isEmpty()) {
+            return baseLines;
+        }
+        if (roiLines.size() > 2) return baseLines;
+        String extractedToken = null;
+        int matchCount = 0;
         for (String l : roiLines) {
-            String t = l.trim();
-            if (t.matches(".*[¥￥+-−－]?\\s*\\d+(?:,\\d{3})*\\.\\d{2}.*")) {
-                cleanAmount = t;
-                break;
+            String t = l == null ? "" : l.trim();
+            if (t.isEmpty()) continue;
+            if (ROI_CONFLICT_CUE.matcher(t).find()) return baseLines;
+            Matcher m = ROI_PURE_AMOUNT.matcher(t);
+            while (m.find()) {
+                matchCount++;
+                if (matchCount > 1) return baseLines; // Ambiguous multiple amounts in ROI -> abort
+                String sign = m.group(1) == null ? "" : m.group(1);
+                String cur = m.group(2) == null ? "" : m.group(2);
+                String num = m.group(3);
+                // Preserve sign from rawTarget if ROI dropped leading sign
+                if (sign.isEmpty() && rawTarget != null && rawTarget.matches("^[+-−－].*")) {
+                    sign = rawTarget.substring(0, 1);
+                }
+                if (cur.isEmpty() && rawTarget != null && rawTarget.matches(".*[¥￥Y羊夫].*")) {
+                    cur = "¥";
+                }
+                extractedToken = sign + cur + num;
             }
         }
-        if (cleanAmount == null) return baseLines;
-        List<String> out = new ArrayList<String>(baseLines.size() + 1);
-        out.addAll(baseLines);
-        // Place verified decimal amount right near top so proximity & decimal bonus win cleanly
-        out.add(Math.min(1, out.size()), "实付 " + cleanAmount);
-        return out;
+        if (extractedToken == null || rawTarget == null || rawTarget.isEmpty()) return baseLines;
+
+        List<String> out = new ArrayList<String>(baseLines.size());
+        boolean replaced = false;
+        for (String line : baseLines) {
+            if (!replaced && line != null && line.contains(rawTarget)) {
+                out.add(line.replace(rawTarget, extractedToken));
+                replaced = true;
+            } else {
+                out.add(line);
+            }
+        }
+        return replaced ? out : baseLines;
     }
 }
 

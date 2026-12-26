@@ -6,7 +6,7 @@ function budget(spent) {
   let limit = book.budget,
     ratio = limit > 0 ? Math.min(1, Math.max(0, spent / limit)) : 0,
     used = limit > 0 ? Math.round((100 * spent) / limit) : 0,
-    state = !limit ? 'unset' : spent > limit || used >= 100 ? 'over' : used >= 70 ? 'warn' : 'safe',
+    state = !limit ? 'unset' : spent > limit ? 'over' : used >= 70 ? 'warn' : 'safe',
     tag = state === 'safe' ? '充足' : state === 'warn' ? '紧迫' : state === 'over' ? '超出' : '';
   let leftSmall = limit
     ? '已花 ' + (book.hide ? '' : used + '% · ') + tag
