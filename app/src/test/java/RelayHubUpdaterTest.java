@@ -55,7 +55,39 @@ public final class RelayHubUpdaterTest {
         assertEq("500 -> error", "error", RelayHubUpdateCore.evaluateCheckResponse(500, "", "1.0.0").get("status"));
         assertEq("502 -> error", "error", RelayHubUpdateCore.evaluateCheckResponse(502, "", "1.0.0").get("status"));
 
-        // 5. Fail-Closed validation on response, untrusted URL, digest mismatch, and ZIP magic
+        // 5. Fail-Closed validation on real RelayHub schema (matched_asset / assets / size_bytes / release_notes)
+        String realRelayHubJson = "{\"app\":\"shipiao\",\"channel\":\"stable\",\"current_version\":\"1.0.0\","
+                + "\"has_update\":true,\"latest_version\":\"1.0.1\",\"status\":\"update_available\","
+                + "\"title\":\"拾票记账 v1.0.1\",\"release_notes\":\"真实更新说明\","
+                + "\"sha256sums_url\":\"https://sz.nglsls.site/ae/dashbord/api/v1/updates/shipiao/1.0.1/SHA256SUMS.txt\","
+                + "\"matched_asset\":{\"filename\":\"ShiPiao-1.0.1-release.apk\",\"size_bytes\":51329658,"
+                + "\"platform\":\"android\",\"arch\":\"any\",\"install_mode\":\"apk\","
+                + "\"download_url\":\"https://sz.nglsls.site/ae/dashbord/dl/apps/shipiao/1.0.1/ShiPiao-1.0.1-release.apk\","
+                + "\"sha256\":\"" + h1 + "\"},"
+                + "\"assets\":[{\"filename\":\"ShiPiao-1.0.1-release.apk\",\"size_bytes\":51329658,"
+                + "\"platform\":\"android\",\"arch\":\"any\",\"install_mode\":\"apk\","
+                + "\"download_url\":\"https://sz.nglsls.site/ae/dashbord/dl/apps/shipiao/1.0.1/ShiPiao-1.0.1-release.apk\","
+                + "\"sha256\":\"" + h1 + "\"}]}";
+        Map<String, Object> realRes = RelayHubUpdateCore.evaluateCheckResponse(200, realRelayHubJson, "1.0.0");
+        assertEq("real RelayHub schema update_available", "update_available", realRes.get("status"));
+        assertEq("real RelayHub latestVersion", "1.0.1", realRes.get("latestVersion"));
+        assertEq("real RelayHub fileName", "ShiPiao-1.0.1-release.apk", realRes.get("fileName"));
+        assertEq("real RelayHub fileSize", Long.valueOf(51329658L), realRes.get("fileSize"));
+        assertEq("real RelayHub notes", "真实更新说明", realRes.get("notes"));
+        assertEq("real RelayHub sha256", h1, realRes.get("sha256"));
+
+        // Fallback to assets[] when matched_asset is omitted
+        String assetsOnlyJson = "{\"status\":\"update_available\",\"latest_version\":\"1.0.1\",\"title\":\"v1.0.1\","
+                + "\"release_notes\":\"assets fallback\","
+                + "\"sha256sums_url\":\"https://sz.nglsls.site/ae/dashbord/api/v1/updates/shipiao/1.0.1/SHA256SUMS.txt\","
+                + "\"assets\":[{\"filename\":\"Other-1.0.1.exe\",\"platform\":\"windows\",\"install_mode\":\"portable\","
+                + "\"download_url\":\"https://sz.nglsls.site/ae/dashbord/dl/apps/shipiao/1.0.1/Other-1.0.1.exe\",\"size_bytes\":100},"
+                + "{\"filename\":\"ShiPiao-1.0.1-release.apk\",\"platform\":\"android\",\"install_mode\":\"apk\","
+                + "\"download_url\":\"https://sz.nglsls.site/ae/dashbord/dl/apps/shipiao/1.0.1/ShiPiao-1.0.1-release.apk\",\"size_bytes\":51329658}]}";
+        Map<String, Object> assetsRes = RelayHubUpdateCore.evaluateCheckResponse(200, assetsOnlyJson, "1.0.0");
+        assertEq("assets[] fallback selects android apk", "ShiPiao-1.0.1-release.apk", assetsRes.get("fileName"));
+
+        // Legacy asset field compatibility
         String validJson = "{\"status\":\"update_available\",\"latest_version\":\"1.0.1\",\"title\":\"v1.0.1\","
                 + "\"notes_md\":\"fix bugs\",\"sha256sums_url\":\"https://sz.nglsls.site/ae/dashbord/api/v1/updates/shipiao/1.0.1/SHA256SUMS.txt\","
                 + "\"asset\":{\"filename\":\"ShiPiao-1.0.1-release.apk\",\"size\":52000000,"
@@ -65,7 +97,7 @@ public final class RelayHubUpdaterTest {
         assertEq("valid update_available", "update_available", okRes.get("status"));
         assertEq("latestVersion", "1.0.1", okRes.get("latestVersion"));
 
-        String evilJson = validJson.replace("https://sz.nglsls.site/ae/dashbord/dl/", "https://evil.invalid/ae/dashbord/dl/");
+        String evilJson = realRelayHubJson.replace("https://sz.nglsls.site/ae/dashbord/dl/", "https://evil.invalid/ae/dashbord/dl/");
         assertEq("untrusted dl url fails closed", "error",
                 RelayHubUpdateCore.evaluateCheckResponse(200, evilJson, "1.0.0").get("status"));
 
