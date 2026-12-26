@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const scripts = ['ledger', 'forms', 'pages', 'automation'].map((name) =>
+const scripts = ['ledger', 'forms', 'pages', 'automation', 'find'].map((name) =>
   fs.readFileSync(path.join(__dirname, '../app/src/main/assets', name + '.js'), 'utf8'));
 class FixedDate extends Date {
   constructor(...args) { super(...(args.length ? args : ['2026-06-15T12:00:00'])); }
@@ -12,6 +12,10 @@ vm.runInNewContext(scripts.join('\n') + '\n(' + fixture.toString() + ')()', {
 });
 function fixture() {
   book = initial(false);
+  const packet = {title:'收到微信红包', amount:18.5, accountId:'wx', category:'gift'};
+  for (const query of ['18.50', '18.5', '微信红包']) assert.ok(matchesSearch(packet, query));
+  assert.ok(!matchesSearch(packet, '18.51'));
+  assert.ok(matchesSearch({...packet, amount:88}, '88.00'));
   const cat = ensureCats();
   cat.expense.push('cat_demo');
   cat.custom.cat_demo = ['书店','tag','#ffffff'];
@@ -38,4 +42,4 @@ function fixture() {
   assert.equal(ready({...cfg, wxVersion:'8', wxTrusted:true}), false);
   assert.equal(ready({...cfg, wxVersion:'8', wxTrusted:true, connected:true}), true);
 }
-console.log('Category references, annual comparison and capture readiness passed.');
+console.log('Amount search, category references, annual comparison and capture readiness passed.');
