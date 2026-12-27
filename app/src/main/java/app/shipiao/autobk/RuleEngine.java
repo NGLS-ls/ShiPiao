@@ -46,6 +46,7 @@ public final class RuleEngine {
 
     public interface MerchantMemory {
         MerchantRule lookupRule(String merchantKey);
+        default MerchantRule lookupRule(String merchantKey, String kind) { return lookupRule(merchantKey); }
     }
 
     public static String normalizeMerchantKey(String merchant) {
@@ -53,12 +54,14 @@ public final class RuleEngine {
         return merchant.toLowerCase(Locale.ROOT).replaceAll("[\\s·•*()（）\\[\\]【】_\\-]+", "");
     }
 
+    // Consume the complete number. Never let a grouped prefix win over an ungrouped amount.
+    private static final String NUMBER = "(?:\\d{1,3}(?:,\\d{3}){1,2}|\\d{1,8})(?:\\.\\d{1,2})?(?!\\d|[.,]\\d)";
+    private static final String SIGN = "[+−－\\-]";
     private static final Pattern CURRENCY_AMOUNT = Pattern.compile(
-            "(?:[¥￥]|CNY|RMB|人民币)\\s*([+−－\\-]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+−－\\-]?\\d+(?:\\.\\d{1,2})?)");
-
-    // OCR sometimes misreads ¥ as Y / 羊 / 夫 right before XX.XX (left-bounded against letters)
+            "(" + SIGN + "?)\\s*(?:[¥￥]|CNY|RMB|人民币)\\s*(" + SIGN + "?" + NUMBER + ")");
     private static final Pattern OCR_CURRENCY_AMOUNT = Pattern.compile(
-            "(?<![A-Za-z])(?:[¥￥Y羊夫\\$€]|CNY|RMB)\\s*([+−－\\-]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})|[+−－\\-]?\\d+(?:\\.\\d{2}))");
+            "(?<![A-Za-z])(?:Y|羊|夫)\\s*(" + SIGN + "?" + NUMBER + ")");
+    private static final Pattern FOREIGN = Pattern.compile("(?:[$€£]|USD|EUR|HKD|JPY|GBP|港币|美元|日元|欧元)\\s*[+\\-]?\\s*\\d", Pattern.CASE_INSENSITIVE);
 
     private static final Pattern OCR_COMMA_DECIMAL = Pattern.compile(
             "(?<![\\d,])(\\d{1,6}),(\\d{2})(?!\\d)");
@@ -67,16 +70,19 @@ public final class RuleEngine {
             "([¥￥])\\s*([+−－\\-]?[0-9OoIlS,.]{2,12})");
 
     private static final Pattern YUAN_UNIT_AMOUNT = Pattern.compile(
-            "([+−－\\-]?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|[+−－\\-]?\\d+(?:\\.\\d{1,2})?)\\s*元");
-
-    private static final Pattern STANDALONE_AMOUNT = Pattern.compile(
-            "^([+−－\\-]?\\d{1,3}(?:,\\d{3})*\\.\\d{2}|[+−－\\-]?\\d+\\.\\d{2})$");
-
+            "(?<![\\d.,])(" + SIGN + "?" + NUMBER + ")\\s*元");
+    private static final Pattern STANDALONE_AMOUNT = Pattern.compile("^(" + SIGN + "?" + NUMBER + ")$");
     private static final Pattern INLINE_SIGNED_AMOUNT = Pattern.compile(
-            "(?<![\\d.,])([+−－\\-])\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)(?![\\d.])");
+            "(?<![\\d.,])(" + SIGN + ")\\s*[¥￥]?\\s*(" + NUMBER + ")");
+    private static final Pattern PRIMARY_FIELD = Pattern.compile("实付(?:金额)?|实际支付|实际付款|支付金额|付款金额|交易金额|到账金额|收款金额");
+    private static final Pattern REFUND_FIELD = Pattern.compile("退款金额|已退款|退款成功|退款到账|已退回");
+    private static final Pattern OTHER_FIELD = Pattern.compile("原价|优惠|立减|可用额度|余额|手续费|总计|合计|已省|抵扣|订单金额");
+    private static final Pattern STATUS_BAR = Pattern.compile("(?i)^(?:[0-9.: ]+)?(?:KB/s|MB/s|B/s|5GA?|4G|Wi-?Fi)(?:\\s.*)?$");
 
     private static final Pattern TRADE_NO_PATTERN = Pattern.compile(
-            "(?:交易单号|商户单号|订单号|流水号|单号)\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})");
+            "(?:交易单号|交易号|流水号)\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})(?![A-Za-z0-9\\-])");
+    private static final Pattern ORDER_NO_PATTERN = Pattern.compile(
+            "订单号\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})(?![A-Za-z0-9\\-])");
 
     // FlowLedger Merchants.kt patterns
     private static final Pattern MERCHANT_LABEL = Pattern.compile(
@@ -89,11 +95,11 @@ public final class RuleEngine {
 
     // FlowLedger Payment.java & Receipt.java noise / context guards
     private static final Pattern AMOUNT_NOISE_LINE = Pattern.compile(
-            "(?:余额|可用额度|剩余可用|信用额度|累计收益|昨日收益|总资产|总金额|积分抵扣|积分|立减|优惠|已省|红包抵扣|手续费|原价|合计|总计|累计|本月|月支出|月收入|满\\d|减\\d|限\\d|已记账|KB/s|MB/s|B/s|5GA|4G|5G|Wi-?Fi)",
+            "(?:余额|可用额度|剩余可用|信用额度|累计收益|昨日收益|总资产|总金额|积分抵扣|积分|立减|优惠|已省|红包抵扣|手续费|原价|合计|总计|累计|本月|月支出|月收入|满\\d|减\\d|限\\d|已记账)",
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern TIME_LABEL_PREFIX = Pattern.compile(
-            "(?:支付时间|交易时间|创建时间|转账时间|收款时间|付款时间|退款时间|扣款时间|完成时间|下单时间)\\s*[:：]?\\s*(.*)$");
+            "(?:支付时间|交易时间|创建时间|转账时间|收款时间|付款时间|退款时间|扣款时间|完成时间|下单时间|发出时间|领取时间)\\s*[:：]?\\s*(.*)$");
 
     private static final Pattern FULL_DATE_TIME = Pattern.compile(
             "(20\\d{2})\\s*[-/年.]\\s*(\\d{1,2})\\s*[-/月.]\\s*(\\d{1,2})\\s*日?\\s+(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:\\s*[:：]\\s*(\\d{2}))?");
@@ -105,7 +111,7 @@ public final class RuleEngine {
             "\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2}|\\d{1,2}:\\d{2}");
 
     private static final Pattern SELF_POLLUTION = Pattern.compile(
-            "(?:已记账[:：]|检测到一笔交易|确认入账|拾票自动记账|未找到拾票账本文件|记账失败[:：]|OCR\\s*端侧自检|已忽略该笔记录)");
+            "(?:已记账\\s*(?:[:：]|[¥￥])|检测到一笔交易|确认入账|仍要入账|拾票自动记账|未找到拾票账本文件|记账失败[:：]|OCR\\s*端侧自检|已忽略该笔记录)");
 
     private static final Pattern HARD_NEGATIVE_STATES = Pattern.compile(
             "(?:支付请求|待付款|支付中|未成功|失败后|应付|请支付|请付款|待扣款|预扣|登录码|验证码|动态码|支付失败|付款失败|交易关闭|已取消|取消支付|未支付|待支付|订单已关闭|支付超时|退款失败|输入支付密码|验证密码|请确认转账|确认付款|立即付款|请输入金额|塞钱进红包|余额不足|预授权|提醒您|请勿|测试消息)");
@@ -119,12 +125,6 @@ public final class RuleEngine {
     private static final Pattern MERCHANT_SENSITIVE = Pattern.compile(
             "(?:\\d{7}|验证码|订单号|交易号|交易单号|卡号|余额|尾号|https?://|@|支付成功|付款成功|交易成功|人民币|[¥￥])");
 
-    private static final Pattern WECHAT_NOTIF_TITLES = Pattern.compile(
-            "^(?:微信支付|微信支付凭证|微信收款助手|微信收款商业版|微信红包)$");
-
-    private static final Pattern WECHAT_EXPENSE_ACTIONS = Pattern.compile(
-            "(?:支付成功|消费成功|成功扣款|支付支出|成功支付|付款成功|成功付款|已支付|已付款|消费支出|消费人民币|扣款成功|支出人民币|快捷支付支出|微信支付凭证|自动扣费|已扣费|向你扣款|支付完成|转账已发起|待对方确认收款)");
-
     private static final Pattern ALIPAY_EXPENSE_ACTIONS = Pattern.compile(
             "(?:支付成功|付款成功|交易成功|消费成功|成功扣款|支付支出|成功支付|成功付款|已支付|已付款|消费支出|消费人民币|扣款成功|支出人民币|快捷支付支出|自动扣款|免密支付|付款给)");
 
@@ -132,7 +132,7 @@ public final class RuleEngine {
             "(?:账单提醒|还款提醒|本月账单|下月账单|待还款|应还|最后还款日|账单已出|信用额度|可用额度|支付红包|消费红包|立减红包|红包待领取|免息额度|借呗额度|花呗额度|瓜分红包)");
 
     private static final Pattern ALIPAY_NOTIF_COMPLETION = Pattern.compile(
-            "(?:支付成功|付款成功|交易成功|消费成功|扣款成功|成功支付|成功付款|成功扣款|已支付|已付款|已扣款|付款给|收款成功|收钱到账|已收款|向你转账|收钱码收款|到账\\d|已到账|退款成功|退款到账|已退款|还款成功|转入成功)");
+            "(?:支付成功|付款成功|交易成功|消费成功|扣款成功|成功支付|成功付款|成功扣款|已支付|已付款|已扣款|收款成功|收钱到账|已收款|收钱码收款|到账\\d|已到账|退款成功|退款到账|已退款|还款成功|转入成功)");
 
     private static final Set<String> CHROME_WORDS = new HashSet<String>(Arrays.asList(
             "完成", "返回商家", "返回", "确定", "知道了", "查看账单", "查看详情", "商家服务",
@@ -200,8 +200,7 @@ public final class RuleEngine {
             }
         } else if (ParsedRecord.PKG_ALIPAY.equals(packageName)) {
             String combined = cleanTitle + "\n" + cleanBody;
-            if (ALIPAY_NOTIF_NOISE.matcher(combined).find()
-                    && !ALIPAY_NOTIF_COMPLETION.matcher(combined).find()) {
+            if (ALIPAY_NOTIF_NOISE.matcher(combined).find()) {
                 return null;
             }
             if (!ALIPAY_NOTIF_COMPLETION.matcher(combined).find()) {
@@ -227,9 +226,18 @@ public final class RuleEngine {
         }
         if (event.texts.isEmpty()) return null;
 
-        boolean isOcr = ParsedRecord.CH_OCR.equals(event.channel);
+        boolean image = ParsedRecord.CH_IMAGE.equals(event.channel);
+        boolean isOcr = image || ParsedRecord.CH_OCR.equals(event.channel);
         List<String> lines = normalizeLines(event.texts, isOcr);
         if (lines.isEmpty()) return null;
+        if (isOcr && ParsedRecord.PKG_WECHAT.equals(event.packageName)
+                && (image || CapturePolicy.packetDetail(event.className))) {
+            // Correct only the two labels on a complete outgoing detail line. Never guess digits.
+            for (int i = 0; i < lines.size(); i++) {
+                Matcher receipt = OCR_PACKET_WAITING.matcher(lines.get(i).replaceAll("\\s+", ""));
+                if (receipt.matches()) lines.set(i, "红包金额" + receipt.group(1) + "元,等待对方领取");
+            }
+        }
 
         String joined = joinLines(lines);
 
@@ -247,15 +255,11 @@ public final class RuleEngine {
             return null;
         }
 
-        // 2. Hard reject failure / payment-in-progress / OTP / balance warnings (FlowLedger Payment.java).
-        if (HARD_NEGATIVE_STATES.matcher(joined).find()) {
-            boolean hasStrongDone = containsAny(joined, "支付成功", "交易成功", "收款成功", "已全额退款", "退款成功", "退款到账", "已退款");
-            boolean hasBlocking = containsAny(joined, "请输入金额", "输入支付密码", "立即付款", "确认付款",
-                    "支付失败", "付款失败", "交易关闭", "验证码", "动态码", "登录码", "支付请求", "待付款", "待支付", "待扣款");
-            if (!hasStrongDone || hasBlocking) {
-                return null;
-            }
-        }
+        if (!ParsedRecord.CH_NOTIFICATION.equals(event.channel) && CapturePolicy.excluded(event.className)) return null;
+        if (FOREIGN.matcher(joined).find() || HARD_NEGATIVE_STATES.matcher(joined).find()
+                || containsAny(joined, "立即支付", "请确认支付", "待收款", "待对方确认收款", "转账已发起",
+                    "等待收款", "待领取转账", "付款中", "交易失败", "交易取消", "交易已关闭", "退款中",
+                    "收款中", "尚未付款", "未付款", "尚未到账", "未到账", "支付密码", "还款提醒")) return null;
 
         if (ParsedRecord.PKG_WECHAT.equals(event.packageName)) {
             return parseWeChat(event, lines, joined, isOcr);
@@ -267,60 +271,47 @@ public final class RuleEngine {
 
     private ParsedRecord parseWeChat(CaptureEvent event, List<String> lines, String joined, boolean isOcr) {
         boolean isNotif = ParsedRecord.CH_NOTIFICATION.equals(event.channel);
-        boolean isBillDetail = containsAny(joined, "当前状态", "交易单号", "商户单号", "支付时间", "账单详情", "交易详情");
+        boolean isBillDetail = containsAny(joined, "当前状态", "账单详情", "交易详情");
         boolean isReceipt = containsAny(joined,
                 "收款成功", "已收款", "已收钱", "已存入零钱", "收款到账", "收到转账", "向你转账", "收款金额");
         boolean isRefund = containsAny(joined, "退款成功", "已退款", "退款到账", "已全额退款", "全额退款", "部分退款");
         boolean isRepay = containsAny(joined, "信用卡还款", "还信用卡", "微粒贷还款", "还款成功");
         boolean isNeutralTransfer = containsAny(joined,
                 "零钱通转入", "零钱通转出", "转入零钱通", "转出到零钱", "零钱充值", "充值成功", "零钱提现", "提现成功", "已发起提现");
-        boolean isRedPacketDetail = containsAny(joined,
-                "已存入对方零钱", "对方已领取", "等待对方领取", "发出的红包", "红包已发出", "发出红包",
-                "1个红包共", "个红包共", "已领取", "可领取", "已抢完", "拼手气红包", "普通红包", "群红包",
-                "红包金额", "退还的红包", "微信红包");
-        boolean isRedPacketIn = (joined.contains("已存入零钱") && !joined.contains("已存入对方零钱") && joined.contains("红包"))
-                || (joined.contains("收到的红包") && !joined.contains("发出的红包"));
-        boolean isRedPacketOut = !isRedPacketIn && (
-                containsAny(joined, "已存入对方零钱", "等待对方领取", "发出的红包", "红包已发出", "发出红包",
-                        "1个红包共", "个红包共", "拼手气红包", "群红包")
-                        || (joined.contains("红包") && containsAny(joined, "已领取", "已抢完", "对方已领取")));
-        boolean isExpense = WECHAT_EXPENSE_ACTIONS.matcher(joined).find();
-
-        // Reject red-packet compose/draft screen explicitly
-        if (containsAny(joined, "塞钱进红包", "发红包") && !isRedPacketDetail && !isRedPacketIn) {
-            return null;
+        boolean image = ParsedRecord.CH_IMAGE.equals(event.channel);
+        boolean detail = image || CapturePolicy.packetDetail(event.className);
+        // A user-selected image is never a live payment event. A bill must pass the
+        // dedicated schema; do not fall through to ordinary packet totals on failure.
+        if ((image || CapturePolicy.allowedScene(event.packageName, event.className))
+                && isBillDetail && containsAny(joined, "微信红包", "红包详情")) {
+            return parsePacketBill(event, lines, joined, isOcr);
         }
-
-        // For notifications, require a real WeChat Pay title (when not passed via parseNotification)
-        if (isNotif && !lines.isEmpty()) {
-            String first = lines.get(0);
-            if (!WECHAT_NOTIF_TITLES.matcher(first).matches()
-                    && !joined.contains("微信支付") && !joined.contains("微信收款")) {
-                return null;
+        if (isNotif && !WECHAT_NOTIF_ALLOWED.contains(lines.get(0))) return null;
+        boolean packet = detail || containsAny(joined, "你发的红包", "我发的红包", "微信红包", "发出的红包", "收到的红包", "个红包共", "群红包", "拼手气红包");
+        boolean isRedPacketIn = packet && containsAny(joined, "已存入零钱", "已存入你的零钱", "已存入我的零钱",
+                "你领取了", "你已领取", "我领取了", "已收入零钱", "已存入钱包");
+        // Bundled Chinese OCR can read 钱 as 线. Accept only this full receipt line
+        // inside a known detail window, never on a chat, draft or notification.
+        if (detail && isOcr && !isRedPacketIn) {
+            for (String line : lines) {
+                if (line.replace(" ", "").matches("^已存入零线([,，]?可直接使用)?$")) {
+                    isRedPacketIn = true;
+                    break;
+                }
             }
         }
-
-        // For OCR on WeChat, require an explicit strong payment/bill/red-packet-detail anchor.
-        if (isOcr) {
-            boolean hasStrongRedPacket = isRedPacketIn
-                    || (isRedPacketOut && containsAny(joined, "已存入对方零钱", "等待对方领取", "对方已领取",
-                    "发出的红包", "红包已发出", "1个红包共", "个红包共", "已领取"));
-            boolean hasStrongAnchor = isBillDetail || isReceipt || isRepay || isNeutralTransfer
-                    || isExpense || hasStrongRedPacket
-                    || containsAny(joined, "已退款", "退款成功", "退款到账", "已全额退款");
-            if (!hasStrongAnchor) return null;
-            // Reject chat previews that just say "微信红包" without detail/state words
-            if (isRedPacketDetail && !hasStrongRedPacket && !isBillDetail && !isExpense) {
-                return null;
-            }
-            // A pure refund mention without bill detail or explicit refund state is likely a chat/list preview.
-            if (isRefund && !isBillDetail && !containsAny(joined, "退款成功", "退款到账", "已全额退款", "已退款")) {
-                return null;
-            }
-        } else if (!isBillDetail && !isReceipt && !isRefund && !isRepay && !isNeutralTransfer
-                && !isRedPacketOut && !isRedPacketIn && !isExpense) {
-            return null;
+        boolean isRedPacketOut = packet && containsAny(joined, "已存入对方零钱", "对方已领取", "等待对方领取",
+                "发出的红包", "红包已发出", "你发的红包", "我发的红包");
+        if (detail && isRefund) return null;
+        if (packet && !isRefund) {
+            if (isRedPacketIn == isRedPacketOut || containsAny(joined, "已过期", "已退还", "已退回", "已撤回")) return null;
+            return parsePacket(event, lines, joined, isRedPacketIn, isOcr);
         }
+
+        if (!isBillDetail && !containsAny(joined, "支付成功", "付款成功", "成功支付", "成功付款", "交易成功",
+                "消费成功", "成功扣款", "扣款成功", "已支付", "已付款", "支付完成", "已扣费", "收款成功",
+                "已收款", "收款到账", "已存入零钱", "已收钱", "已到账", "还款成功", "转入成功", "转出成功",
+                "退款成功", "已退款", "退款到账", "已全额退款", "充值成功", "提现成功", "支付支出", "消费支出")) return null;
 
         if (MARKETING_NOISE.matcher(joined).find() && !isBillDetail && !isReceipt && !isRefund && !joined.contains("支付成功")) {
             return null;
@@ -337,22 +328,19 @@ public final class RuleEngine {
         } else if (isRefund) {
             type = ParsedRecord.TYPE_INCOME;
             forcedCategory = "refund";
-        } else if (isRedPacketIn) {
-            type = ParsedRecord.TYPE_INCOME;
-            forcedCategory = "redpacket";
-        } else if (isRedPacketOut) {
-            type = ParsedRecord.TYPE_EXPENSE;
-            forcedCategory = "social";
         } else if (isReceipt) {
             type = ParsedRecord.TYPE_INCOME;
             if (joined.contains("红包")) forcedCategory = "redpacket";
         }
 
         int anchorLine = findAnchorLine(lines, isBillDetail);
-        AmountHit amountHit = extractAmount(lines, isOcr, isBillDetail, isNotif, anchorLine);
+        AmountHit amountHit = extractAmount(transactionAmounts(lines, isRefund), isOcr, isBillDetail, isNotif, anchorLine);
         if (amountHit == null || amountHit.amountFen <= 0) {
             return null;
         }
+        if (isBillDetail && amountHit.explicitSign == 0 && !isRefund && !isReceipt
+                && !containsAny(joined, "支付成功", "已支付", "已付款", "交易成功", "付款成功",
+                        "成功支付", "扣款成功", "还款成功", "转入成功", "转出成功", "已到账", "消费成功")) return null;
         if (isBillDetail && amountHit.explicitSign == '+' && !isNeutralTransfer && !isRepay) {
             type = ParsedRecord.TYPE_INCOME;
         } else if (isBillDetail && amountHit.explicitSign == '-' && !isNeutralTransfer && !isRepay && !isRefund) {
@@ -360,17 +348,16 @@ public final class RuleEngine {
         }
 
         String merchant = extractMerchant(lines, anchorLine, joined);
-        String tradeNo = extractTradeNo(joined);
+        String tradeNo = isRefund ? refundNo(joined) : extractTradeNo(joined);
         long recordTimeMs = extractTransactionTimeMs(lines, event.timestampMs);
-        MerchantRule memRule = lookupMerchantRule(merchant);
+        MerchantRule memRule = lookupMerchantRule(merchant, isRefund ? "refund" : type);
         String category = resolveCategory(merchant, joined, type, forcedCategory, memRule);
         String title = (memRule != null && !memRule.titleAlias.isEmpty())
                 ? memRule.titleAlias
                 : buildTitle(merchant, type, category, joined, isRefund, isRepay, isNeutralTransfer);
-        String accountId = (memRule != null) ? memRule.accountId : "";
+        String accountId = rememberedAccount(event.packageName, memRule);
 
         int confidence = computeConfidence(isOcr, isBillDetail, amountHit.highConfidence, !merchant.isEmpty(), !tradeNo.isEmpty());
-        String summary = buildSummary(lines);
         String note = buildDefaultNote(event.channel, isRepay, isNeutralTransfer, isRefund, tradeNo);
 
         return new ParsedRecord(
@@ -386,12 +373,144 @@ public final class RuleEngine {
                 note,
                 tradeNo,
                 event.channel,
-                summary,
+                "",
                 recordTimeMs,
                 confidence,
                 ParsedRecord.STATUS_PENDING,
                 accountId,
-                false);
+                false, "", event.timestampMs, verifiedPayment(event, lines, tradeNo, recordTimeMs));
+    }
+
+    // The grey WeChat detail line can be read as 全额 or 等侍 by Chinese ML Kit.
+    private static final Pattern OCR_PACKET_WAITING = Pattern.compile(
+            "^[|丨]?红包[金全]额[:：]?[¥￥]?(" + NUMBER + ")元,?等[待侍]对方领取$");
+    private static final Pattern PACKET_TOTAL = Pattern.compile(
+            "(?:个红包共|红包总额|红包金额|发出金额|共计|共)[:：]?\\s*(?:[¥￥]?\\s*" + NUMBER + "\\s*/\\s*)?[¥￥]?\\s*(" + NUMBER + ")\\s*元?");
+    private static final Pattern PERSONAL_AMOUNT = Pattern.compile(
+            "^(?:你已领取|你领取了|我领取了|领取金额|收到金额|红包金额|已存入零钱)?[:：]?\\s*[¥￥]?\\s*(" + NUMBER + ")\\s*元?$");
+
+    private static final Pattern BILL_DEBIT = Pattern.compile(
+            "^[|丨]?[-−－][¥￥]?(" + NUMBER + ")元?$");
+    private static final Pattern SENT_PACKET = Pattern.compile("^([|丨])?微信红包[-—−]发给.*$");
+
+    private ParsedRecord parsePacketBill(CaptureEvent event, List<String> lines, String text, boolean ocr) {
+        String compact = text.replaceAll("\\s+", "");
+        boolean paymentMethod = compact.contains("支付方式") || (ocr && compact.contains("支付万式"));
+        if (!compact.contains("当前状态支付成功") || !compact.contains("红包详情")
+                || !compact.contains("支付时间") || !paymentMethod || !compact.contains("交易单号")
+                || containsAny(compact, "已退款", "退款成功", "退款到账", "已退回", "已退还", "已撤回",
+                        "已过期", "部分退款", "已存入零钱", "微信红包-来自")) return null;
+        long fen = 0;
+        boolean header = false;
+        for (String line : lines) {
+            String value = line.replaceAll("\\s+", "");
+            if (value.contains("当前状态")) break;
+            if (SENT_PACKET.matcher(value).matches()) {
+                if (header) return null;
+                header = true;
+                continue;
+            }
+            if (!header) continue;
+            Matcher debit = BILL_DEBIT.matcher(value);
+            if (!debit.matches() || fen != 0) return null;
+            fen = parseYuanToFen(debit.group(1));
+        }
+        if (fen <= 0) return null;
+        return packetRecord(event, lines, text, false, ocr, fen);
+    }
+
+    // A participant list may include the group total and dozens of other people's amounts.
+    // Read only the personal header, or an explicitly outgoing total.
+    private ParsedRecord parsePacket(CaptureEvent event, List<String> lines, String text,
+                                            boolean incoming, boolean ocr) {
+        long fen = 0;
+        boolean listStarted = false;
+        for (String line : lines) {
+            String compact = line.replaceAll("\\s+", "");
+            if (!incoming) {
+                Matcher total = PACKET_TOTAL.matcher(compact);
+                if (total.find()) {
+                    long amount = parseYuanToFen(total.group(1));
+                    if (amount <= 0 || (fen > 0 && fen != amount)) return null;
+                    fen = amount;
+                    listStarted = true;
+                    continue;
+                }
+            }
+            if (containsAny(compact, "领取记录", "手气最佳", "个红包", "共计", "红包总额", "已抢完")
+                    || compact.startsWith("已领取") || compact.startsWith("共")) listStarted = true;
+            if (listStarted) continue;
+            Matcher mine = PERSONAL_AMOUNT.matcher(compact);
+            if (!mine.matches() || !containsAny(compact, ".", "¥", "￥", "元")) continue;
+            long amount = parseYuanToFen(mine.group(1));
+            if (amount <= 0 || (fen > 0 && fen != amount)) return null;
+            fen = amount;
+        }
+        if (fen <= 0) return null;
+        return packetRecord(event, lines, text, incoming, ocr, fen);
+    }
+
+    private ParsedRecord packetRecord(CaptureEvent event, List<String> lines, String text,
+                                      boolean incoming, boolean ocr, long fen) {
+        String no = extractTradeNo(text);
+        String type = incoming ? ParsedRecord.TYPE_INCOME : ParsedRecord.TYPE_EXPENSE;
+        String merchant = "微信红包";
+        String account = rememberedAccount(event.packageName, lookupMerchantRule(merchant, type));
+        long occurred = extractTransactionTimeMs(lines, event.timestampMs);
+        Matcher time = Pattern.compile((incoming ? "(?:领取时间|收款时间)" : "(?:发出时间|支付时间)")
+                + "\\s*[:：]?\\s*([^\\n]+)").matcher(text);
+        long confirmedTime = time.find() ? parseFullDateTimeOnly(time.group(1),
+                event.timestampMs - 120_000L, event.timestampMs + 5_000L) : -1L;
+        boolean verified = CapturePolicy.packetDetail(event.className) && confirmedTime > 0
+                && !no.isEmpty() && text.replaceAll("[\\s:：]", "").contains("交易单号" + no);
+        if (confirmedTime > 0) occurred = confirmedTime;
+        String title = incoming ? "收到微信红包" : "发出微信红包";
+        return new ParsedRecord("ab-" + UUID.randomUUID(), event.packageName, "微信",
+                type, fen, "CNY", merchant, title, incoming ? "redpacket" : "social", title, no, event.channel, "",
+                occurred, ocr ? 75 : 85, ParsedRecord.STATUS_PENDING, account, false, "", event.timestampMs, verified);
+    }
+
+    private static String rememberedAccount(String pkg, MerchantRule rule) {
+        if (rule == null) return "";
+        if (ParsedRecord.PKG_ALIPAY.equals(pkg) && "wx".equals(rule.accountId)
+                || ParsedRecord.PKG_WECHAT.equals(pkg) && "ali".equals(rule.accountId)) return "";
+        return rule.accountId;
+    }
+
+    private static String refundNo(String joined) {
+        Matcher m = Pattern.compile("(?:退款单号|退款流水号)\\s*[:：]?\\s*([A-Za-z0-9-]{10,48})(?![A-Za-z0-9-])").matcher(joined);
+        return m.find() ? m.group(1) : "";
+    }
+
+    // Keep line positions for OCR proximity. A label only applies up to the next field.
+    private static List<String> transactionAmounts(List<String> lines, boolean refund) {
+        Pattern field = refund ? REFUND_FIELD : PRIMARY_FIELD;
+        List<String> selected = new ArrayList<>(java.util.Collections.nCopies(lines.size(), ""));
+        boolean found = false;
+        int priority = 0;
+        for (int i = 0; i < lines.size(); i++) {
+            Matcher m = field.matcher(lines.get(i));
+            while (m.find()) {
+                String tail = lines.get(i).substring(m.end()).replaceFirst("^[\\s:：]+", "");
+                if (tail.isEmpty() && i + 1 < lines.size()) tail = lines.get(i+1);
+                for (Pattern bound : new Pattern[]{OTHER_FIELD, PRIMARY_FIELD, REFUND_FIELD}) {
+                    Matcher end = bound.matcher(tail);
+                    if (end.find()) tail = tail.substring(0, end.start());
+                }
+                tail = tail.trim();
+                if (tail.isEmpty() || !tail.matches(".*\\d.*")) continue;
+                int rank = m.group().startsWith("实") || m.group().equals("退款金额") ? 2 : 1;
+                if (rank < priority) continue;
+                if (rank > priority) java.util.Collections.fill(selected, "");
+                if (!selected.get(i).isEmpty() && !tail.equals(selected.get(i))) return java.util.Collections.emptyList();
+                priority = rank;
+                selected.set(i, tail);
+                found = true;
+            }
+        }
+        if (found) return selected;
+        if (refund && PRIMARY_FIELD.matcher(joinLines(lines)).find()) return java.util.Collections.emptyList();
+        return lines;
     }
 
     private ParsedRecord parseAlipay(CaptureEvent event, List<String> lines, String joined, boolean isOcr) {
@@ -399,7 +518,7 @@ public final class RuleEngine {
         if (isNotif && ALIPAY_NOTIF_NOISE.matcher(joined).find() && !ALIPAY_NOTIF_COMPLETION.matcher(joined).find()) {
             return null;
         }
-        boolean isBillDetail = containsAny(joined, "账单详情", "交易详情", "订单号", "创建时间", "付款方式");
+        boolean isBillDetail = containsAny(joined, "账单详情", "交易详情");
         boolean isStrongRefund = containsAny(joined, "退款成功", "退款到账", "已退款", "已全额退款");
         boolean isRefund = isStrongRefund || containsAny(joined, "已退回", "原路退回成功", "退款已退回");
         boolean isRepay = containsAny(joined, "花呗还款", "信用卡还款", "借呗还款", "账单还款", "还款成功", "主动还款");
@@ -408,9 +527,8 @@ public final class RuleEngine {
         boolean isReceipt = containsAny(joined,
                 "收款成功", "收钱到账", "已收款", "向你转账", "收钱码收款", "已到账");
         boolean isExpense = ALIPAY_EXPENSE_ACTIONS.matcher(joined).find();
-        boolean isNotificationPay = isNotif && ALIPAY_NOTIF_COMPLETION.matcher(joined).find();
 
-        if (!isBillDetail && !isRefund && !isRepay && !isNeutralTransfer && !isReceipt && !isExpense && !isNotificationPay) {
+        if (!isBillDetail && !ALIPAY_NOTIF_COMPLETION.matcher(joined).find() && !isRefund && !containsAny(joined, "转出成功", "提现成功", "充值成功")) {
             return null;
         }
         if (MARKETING_NOISE.matcher(joined).find() && !isBillDetail && !isReceipt && !isRefund
@@ -434,10 +552,13 @@ public final class RuleEngine {
         }
 
         int anchorLine = findAnchorLine(lines, isBillDetail);
-        AmountHit amountHit = extractAmount(lines, isOcr, isBillDetail, isNotif, anchorLine);
+        AmountHit amountHit = extractAmount(transactionAmounts(lines, isRefund), isOcr, isBillDetail, isNotif, anchorLine);
         if (amountHit == null || amountHit.amountFen <= 0) {
             return null;
         }
+        if (isBillDetail && amountHit.explicitSign == 0 && !isRefund && !isReceipt
+                && !containsAny(joined, "支付成功", "已支付", "已付款", "交易成功", "付款成功",
+                        "成功支付", "扣款成功", "还款成功", "转入成功", "转出成功", "已到账", "消费成功")) return null;
         if (isBillDetail && amountHit.explicitSign == '+' && !isNeutralTransfer && !isRepay) {
             type = ParsedRecord.TYPE_INCOME;
         } else if (isBillDetail && amountHit.explicitSign == '-' && !isNeutralTransfer && !isRepay && !isStrongRefund) {
@@ -446,17 +567,16 @@ public final class RuleEngine {
         }
 
         String merchant = extractMerchant(lines, anchorLine, joined);
-        String tradeNo = extractTradeNo(joined);
+        String tradeNo = isRefund ? refundNo(joined) : extractTradeNo(joined);
         long recordTimeMs = extractTransactionTimeMs(lines, event.timestampMs);
-        MerchantRule memRule = lookupMerchantRule(merchant);
+        MerchantRule memRule = lookupMerchantRule(merchant, isRefund ? "refund" : type);
         String category = resolveCategory(merchant, joined, type, forcedCategory, memRule);
         String title = (memRule != null && !memRule.titleAlias.isEmpty())
                 ? memRule.titleAlias
                 : buildTitle(merchant, type, category, joined, isRefund, isRepay, isNeutralTransfer);
-        String accountId = (memRule != null) ? memRule.accountId : "";
+        String accountId = rememberedAccount(event.packageName, memRule);
 
         int confidence = computeConfidence(isOcr, isBillDetail, amountHit.highConfidence, !merchant.isEmpty(), !tradeNo.isEmpty());
-        String summary = buildSummary(lines);
         String note = buildDefaultNote(event.channel, isRepay, isNeutralTransfer, isRefund, tradeNo);
 
         return new ParsedRecord(
@@ -472,12 +592,12 @@ public final class RuleEngine {
                 note,
                 tradeNo,
                 event.channel,
-                summary,
+                "",
                 recordTimeMs,
                 confidence,
                 ParsedRecord.STATUS_PENDING,
                 accountId,
-                false);
+                false, "", event.timestampMs, verifiedPayment(event, lines, tradeNo, recordTimeMs));
     }
 
     private static String normalizeOne(String raw) {
@@ -539,20 +659,22 @@ public final class RuleEngine {
         long minValid = refMs - 5L * 366L * 24L * 60L * 60L * 1000L;
         long maxValid = refMs + 15L * 60L * 1000L;
 
-        // Pass 1: explicit time labels (same line or next line)
+        boolean refund = REFUND_FIELD.matcher(joinLines(lines)).find();
+        long best = -1;
+        int priority = -1;
         for (int i = 0; i < lines.size(); i++) {
-            String line = lines.get(i);
-            Matcher lm = TIME_LABEL_PREFIX.matcher(line);
-            if (lm.find()) {
-                String tail = lm.group(1).trim();
-                long ts = parseDateTimeCandidate(tail, refMs, minValid, maxValid);
-                if (ts > 0) return ts;
-                if (i + 1 < lines.size()) {
-                    ts = parseDateTimeCandidate(lines.get(i + 1), refMs, minValid, maxValid);
-                    if (ts > 0) return ts;
-                }
-            }
+            Matcher lm = TIME_LABEL_PREFIX.matcher(lines.get(i));
+            if (!lm.find()) continue;
+            String label = lm.group();
+            int rank = label.startsWith("退款时间") ? (refund ? 4 : 0)
+                    : label.startsWith("创建时间") || label.startsWith("下单时间") ? 0
+                    : label.startsWith("交易时间") ? 1 : 2;
+            long ts = parseDateTimeCandidate(lm.group(1), refMs, minValid, maxValid);
+            if (ts <= 0 && lm.group(1).trim().isEmpty() && i + 1 < lines.size())
+                ts = parseDateTimeCandidate(lines.get(i + 1), refMs, minValid, maxValid);
+            if (ts > 0 && rank > priority) { priority = rank; best = ts; }
         }
+        if (best > 0) return best;
 
         // Pass 2: unlabeled full date-time (YYYY-MM-DD HH:mm[:ss] or YYYY年MM月DD日 HH:mm)
         for (String line : lines) {
@@ -668,7 +790,9 @@ public final class RuleEngine {
             boolean isNoiseLine = AMOUNT_NOISE_LINE.matcher(line).find()
                     && !line.contains("实付") && !line.contains("交易金额")
                     && !line.contains("支付金额") && !line.contains("付款金额");
-            if (isNoiseLine) continue;
+            if (isNoiseLine || STATUS_BAR.matcher(line).matches()) continue;
+            Matcher currencies = CURRENCY_AMOUNT.matcher(line);
+            if (currencies.find() && currencies.find()) return null;
 
             if (DATE_LIKE.matcher(line).find() && !line.contains("¥") && !line.contains("￥") && !line.contains("元")) {
                 continue;
@@ -684,8 +808,9 @@ public final class RuleEngine {
             // 1. Currency symbol prefixed (¥ / ￥ / CNY / RMB / 人民币)
             Matcher m = CURRENCY_AMOUNT.matcher(line);
             while (m.find()) {
-                String token = m.group(1);
-                char sign = leadingSign(token);
+                String token = m.group(2);
+                if (!m.group(1).isEmpty() && leadingSign(token) != 0) return null;
+                char sign = leadingSign(m.group(1) + token);
                 long fen = parseYuanToFen(token);
                 if (fen > 0 && fen <= 99_999_999_99L) {
                     int score = 100 + proxBonus;
@@ -694,6 +819,7 @@ public final class RuleEngine {
                         score += 18;
                     }
                     if (token.indexOf('.') >= 0) score += 10;
+                    if (best != null && fen != best.amountFen) return null;
                     if (score > bestScore) {
                         bestScore = score;
                         best = new AmountHit(fen, sign, true);
@@ -710,6 +836,7 @@ public final class RuleEngine {
                     long fen = parseYuanToFen(token);
                     if (fen > 0 && fen <= 99_999_999_99L) {
                         int score = 92 + proxBonus;
+                        if (best != null && fen != best.amountFen) return null;
                         if (score > bestScore) {
                             bestScore = score;
                             best = new AmountHit(fen, sign, true);
@@ -730,6 +857,7 @@ public final class RuleEngine {
                             || line.contains("退款") || line.contains("到账") || line.contains("转账")) {
                         score += 18;
                     }
+                    if (best != null && fen != best.amountFen) return null;
                     if (score > bestScore) {
                         bestScore = score;
                         best = new AmountHit(fen, sign, true);
@@ -745,6 +873,7 @@ public final class RuleEngine {
                     long fen = parseYuanToFen(im.group(2));
                     if (fen > 0 && fen <= 99_999_999_99L) {
                         int score = 95 + proxBonus;
+                        if (best != null && fen != best.amountFen) return null;
                         if (score > bestScore) {
                             bestScore = score;
                             best = new AmountHit(fen, sign, true);
@@ -755,7 +884,7 @@ public final class RuleEngine {
 
             // 5. Standalone prominent decimal line (e.g. "-38.50" or "128.00")
             Matcher sm = STANDALONE_AMOUNT.matcher(line);
-            if (sm.matches()) {
+            if (sm.matches() && line.contains(".")) {
                 String token = sm.group(1);
                 char sign = leadingSign(token);
                 long fen = parseYuanToFen(token);
@@ -765,6 +894,7 @@ public final class RuleEngine {
                     if (i > 0 && (lines.get(i - 1).equals("¥") || lines.get(i - 1).equals("￥"))) {
                         score += 35;
                     }
+                    if (best != null && fen != best.amountFen) return null;
                     if (score > bestScore) {
                         bestScore = score;
                         best = new AmountHit(fen, sign, score >= 85);
@@ -788,7 +918,9 @@ public final class RuleEngine {
 
     static long parseYuanToFen(String raw) {
         if (raw == null) return -1;
-        String s = normalizeOne(raw).replace(",", "");
+        String s = normalizeOne(raw);
+        if (!s.matches(SIGN + "?" + NUMBER)) return -1;
+        s = s.replace(",", "");
         if (s.startsWith("+") || s.startsWith("-") || s.startsWith("−") || s.startsWith("－")) {
             s = s.substring(1).trim();
         }
@@ -802,10 +934,9 @@ public final class RuleEngine {
 
     private static String extractTradeNo(String joined) {
         Matcher m = TRADE_NO_PATTERN.matcher(joined);
-        if (m.find()) {
-            return m.group(1).trim();
-        }
-        return "";
+        if (m.find()) return m.group(1);
+        Matcher order = ORDER_NO_PATTERN.matcher(joined);
+        return order.find() ? order.group(1) : "";
     }
 
     private static String extractMerchant(List<String> lines, int anchorIdx, String joined) {
@@ -874,12 +1005,12 @@ public final class RuleEngine {
         return c;
     }
 
-    private MerchantRule lookupMerchantRule(String merchant) {
+    private MerchantRule lookupMerchantRule(String merchant, String kind) {
         if (merchant == null || merchant.isEmpty()) return null;
         String key = normalizeMerchantKey(merchant);
         if (key.isEmpty()) return null;
         if (merchantMemory != null) {
-            return merchantMemory.lookupRule(key);
+            return merchantMemory.lookupRule(key, kind);
         }
         if (categoryMemory != null) {
             String cat = categoryMemory.lookup(key);
@@ -892,7 +1023,7 @@ public final class RuleEngine {
         if (forcedCategory != null && !forcedCategory.isEmpty()) {
             return forcedCategory;
         }
-        if (memRule != null && !memRule.category.isEmpty() && ParsedRecord.isValidCategoryForType(type, memRule.category)) {
+        if (memRule != null && !memRule.category.isEmpty() && (ParsedRecord.isValidCategoryForType(type, memRule.category) || memRule.category.startsWith("cat_"))) {
             return memRule.category;
         }
         String text = ((merchant == null ? "" : merchant) + " " + joined).toLowerCase(Locale.ROOT);
@@ -951,16 +1082,19 @@ public final class RuleEngine {
         return sb.toString();
     }
 
-    private static String buildSummary(List<String> lines) {
-        StringBuilder sb = new StringBuilder();
-        int max = Math.min(lines.size(), 8);
-        for (int i = 0; i < max; i++) {
-            if (i > 0) sb.append(" | ");
-            String l = lines.get(i);
-            if (l.length() > 36) l = l.substring(0, 36) + "…";
-            sb.append(l);
-        }
-        return sb.toString();
+    private static boolean verifiedPayment(CaptureEvent event, List<String> lines, String tradeNo, long occurred) {
+        if (!ParsedRecord.CH_ACCESSIBILITY.equals(event.channel)
+                || !CapturePolicy.allowedScene(event.packageName, event.className)
+                || !event.className.matches(".*(?:WalletPayUI|WalletOrderInfoUI|PaySuccessActivity|PayResultActivity)$")
+                || tradeNo.isEmpty() || !lines.contains("支付成功")) return false;
+        String joined = joinLines(lines);
+        if (containsAny(joined, "账单详情", "交易详情", "红包", "退款", "还款", "转账", "优惠", "原价")) return false;
+        if (!joined.replaceAll("[\\s:：]", "").contains("交易单号" + tradeNo)) return false;
+        Matcher time = Pattern.compile("支付时间\\s*[:：]?\\s*([^\\n]+)").matcher(joined);
+        if (!time.find() || parseFullDateTimeOnly(time.group(1), event.timestampMs - 120_000L,
+                event.timestampMs + 5_000L) != occurred) return false;
+        Matcher amount = CURRENCY_AMOUNT.matcher(joined);
+        return amount.find() && !amount.find();
     }
 
     private static int computeConfidence(boolean isOcr, boolean isBillDetail, boolean highAmount,

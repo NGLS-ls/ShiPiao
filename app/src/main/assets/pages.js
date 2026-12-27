@@ -325,13 +325,24 @@ function renderMoreDataBody(d, isAnnual, mode) {
   // Annual View
   const y = d.slice(0, 4);
   const prevY = String(+y - 1);
-  const expM = Array.from({ length: 12 }, (_, i) => total(records(y + '-' + pad(i + 1))));
-  const incM = Array.from({ length: 12 }, (_, i) => total(records(y + '-' + pad(i + 1)), 'income'));
-  const prevExpM = Array.from({ length: 12 }, (_, i) => total(records(prevY + '-' + pad(i + 1))));
+  const today = now();
+  const thisYear = today.slice(0, 4);
+  const elapsedM = y === thisYear ? +today.slice(5, 7) : y < thisYear ? 12 : 0;
+  const monthly = (year, type = 'expense') =>
+    Array.from({ length: elapsedM }, (_, i) => {
+      const prefix = year + '-' + pad(i + 1);
+      const cutoff = y === thisYear && i + 1 === elapsedM
+        ? prefix + '-' + pad(Math.min(day(today), day(end(prefix + '-01'))))
+        : end(prefix + '-01');
+      return total(records(prefix).filter((t) => t.time.slice(0, 10) <= cutoff), type);
+    });
+  if (!elapsedM) return '<p class="center">本年尚未开始</p>';
+  const expM = monthly(y);
+  const incM = monthly(y, 'income');
+  const prevExpM = monthly(prevY);
   const curSp = sum(expM, (x) => x);
   const curInc = sum(incM, (x) => x);
   const prevSp = sum(prevExpM, (x) => x);
-  const elapsedM = y === now().slice(0, 4) ? Math.max(1, +now().slice(5, 7)) : 12;
   const yoyPct = prevSp > 0 ? ((curSp - prevSp) / prevSp) * 100 : null;
   const avgMonth = curSp / elapsedM;
   const saveRate = curInc > 0 ? Math.round(((curInc - curSp) / curInc) * 100) : null;
@@ -347,7 +358,7 @@ function renderMoreDataBody(d, isAnnual, mode) {
   const kpis = `<div class="moreKpis">
     <div class="moreKpi"><small>同比去年</small><b class="${yoyPct == null ? '' : yoyPct > 0 ? 'up' : 'down'}">${yoyPct == null ? '暂无去年' : fmtPct(yoyPct)}</b></div>
     <div class="moreKpi"><small>月均支出</small><b>${money(avgMonth)}</b></div>
-    <div class="moreKpi"><small>全年结余率</small><b class="${saveRate != null && saveRate >= 0 ? 'down' : saveRate != null ? 'up' : ''}">${saveRate == null ? '—' : saveRate + '%'}</b></div>
+    <div class="moreKpi"><small>累计结余率</small><b class="${saveRate != null && saveRate >= 0 ? 'down' : saveRate != null ? 'up' : ''}">${saveRate == null ? '—' : saveRate + '%'}</b></div>
   </div>`;
 
   if (mode === 0) {
@@ -361,7 +372,7 @@ function renderMoreDataBody(d, isAnnual, mode) {
           `<text x="${L - 6}" y="${(toY(val, maxV) + 3.5).toFixed(1)}" text-anchor="end" class="svgTick">${esc(axisMoney(val))}</text>`,
       )
       .join('');
-    const xTicks = [1, 4, 7, 10, 12]
+    const xTicks = [1, 4, 7, 10, 12].filter((m) => m <= elapsedM)
       .map(
         (mm) =>
           `<text x="${toX(mm - 1, 12).toFixed(1)}" y="${H - 10}" text-anchor="middle" class="svgTick">${mm}月</text>`,
@@ -383,13 +394,14 @@ function renderMoreDataBody(d, isAnnual, mode) {
       kpis +
       `<div class="moreLegend"><span><i class="dot exp"></i>月度支出</span><span><i class="dot inc"></i>月度收入</span></div>` +
       `<div class="moreChartWrap">${svg}</div>` +
-      `<div class="moreFoot"><span>${peakMVal > 0 ? '最高支出 ' + peakM + '月 ' + money(peakMVal) : '本年暂无支出'}</span><span>全年净结余 ${money(curInc - curSp)}</span></div>`
+      `<div class="moreFoot"><span>${peakMVal > 0 ? '最高支出 ' + peakM + '月 ' + money(peakMVal) : '本年暂无支出'}</span><span>累计净结余 ${money(curInc - curSp)}</span></div>`
     );
   }
 
   // Annual Mode 1: Month-over-Month (MoM) diverging bar chart + YoY reference dots
   const momArr = expM.map((v, i) => {
-    const base = i === 0 ? prevExpM[11] : expM[i - 1];
+    if (y === thisYear && i === elapsedM - 1) return null;
+    const base = i === 0 ? total(records(prevY + '-12')) : expM[i - 1];
     if (base <= 0) return null;
     return ((v - base) / base) * 100;
   });

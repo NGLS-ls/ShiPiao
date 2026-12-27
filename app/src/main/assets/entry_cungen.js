@@ -482,7 +482,7 @@ function openCategoryEditor(type, editKey, onSaved) {
     );
     const footerHint =
       !isNew && (usedCount > 0 || isBuiltIn)
-        ? `<p class="cgCatHint">${usedCount > 0 ? `记过 ${usedCount} 笔，不能删；` : '内置分类不能删；'}不想再用就藏起来，以前的账照常显示</p>`
+        ? `<p class="cgCatHint">${usedCount > 0 ? `已有 ${usedCount} 处引用，不能删除。` : '内置分类不能删；'}不想再用就藏起来，以前的账照常显示</p>`
         : '';
     const leftAction = isNew
       ? ''
@@ -563,6 +563,7 @@ function openCategoryEditor(type, editKey, onSaved) {
         return;
       }
       if (e.target.closest('[data-cat-del]')) {
+        if (isBuiltIn || catUsageCount(editKey)) return toast('分类仍在使用，可选择隐藏');
         const c = ensureCats();
         if (visibleCats(type).length <= 1 && !isHidden) return toast('至少保留一个可见分类');
         c[type] = c[type].filter((k) => k !== editKey);

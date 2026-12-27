@@ -502,13 +502,13 @@ public final class AutobkUnitTest {
             assertEq("same tradeNo always skipped", DedupCache.Decision.SKIP_TRADE_NO,
                     dc.evaluateAndRecord(tn2, 10_000L, true, false));
 
-            // New tradeNo arriving while overlay is showing (SKIP_BURST) must NOT be permanently banned
+            // A distinct ID must be delivered immediately, then suppressed on replay.
             ParsedRecord tn3 = new ParsedRecord("tn-3", ParsedRecord.PKG_ALIPAY, "支付宝",
                     ParsedRecord.TYPE_EXPENSE, 990L, "CNY", "店A", "店A", "daily", "", "202612250000999999",
                     ParsedRecord.CH_ACCESSIBILITY, "ok", t0 + 1000, 95, ParsedRecord.STATUS_PENDING);
-            assertEq("new tradeNo during overlay is burst skipped", DedupCache.Decision.SKIP_BURST,
+            assertEq("new tradeNo during overlay is retained", DedupCache.Decision.ACCEPT,
                     dc.evaluateAndRecord(tn3, 10_000L, true, true));
-            assertEq("new tradeNo NOT banned after overlay closes", DedupCache.Decision.POSSIBLE_DUPLICATE,
+            assertEq("same tradeNo replay after overlay closes", DedupCache.Decision.SKIP_TRADE_NO,
                     dc.evaluateAndRecord(tn3, 10_000L, true, false));
         }
 

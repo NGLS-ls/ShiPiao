@@ -1,28 +1,35 @@
 package app.shipiao.autobk;
 
 import android.content.Context;
-import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
-/**
- * Builds the confirmation popup card UI shared between ConfirmOverlayManager and ConfirmDialogActivity.
- * Pure programmatic Android Views (zero R.* dependency, works cleanly inside repackaged Flutter APK).
- */
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
+/** Shared receipt for the accessibility overlay and the pending-record dialog. */
 public final class ConfirmUiBuilder {
     public interface Listener {
         void onConfirm(ParsedRecord edited, Runnable onFailure);
@@ -30,422 +37,392 @@ public final class ConfirmUiBuilder {
         void onDefer(ParsedRecord record);
     }
 
-    private ConfirmUiBuilder() {}
+    private static final int INK = 0xff211f22, MUTED = 0xff69656a, PAPER = 0xfffffdfb,
+            FIELD = 0xfff2efed, ACCENT = 0xffaa4327, GREEN = 0xff087152, BLUE = 0xff315a99;
+    private final Context ctx;
+    private final ParsedRecord record;
+    private final Listener listener;
+    private final List<LedgerBridge.LedgerMeta> ledgers;
+    private final boolean pickLedger;
+    private final LinearLayout card, editor, selectors;
+    private final ScrollView scroll;
+    private final EditText amount, title, note;
+    private final TextView sign, summary, error;
+    private final Button edit, ignore, later, confirm;
+    private String ledgerId, accountId, type, category;
+    private List<LedgerCodec.AccountOption> accounts;
+    private Map<String, Object> document;
+    private boolean submitted;
 
     public static int dp(Context ctx, int value) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, value, ctx.getResources().getDisplayMetrics()));
     }
 
-    public static GradientDrawable roundBg(int color, int radiusDp, Context ctx) {
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(color);
-        gd.setCornerRadius(dp(ctx, radiusDp));
-        return gd;
+    public static View buildCard(Context ctx, ParsedRecord record, Listener listener) {
+        return new ConfirmUiBuilder(ctx, record, listener).card;
     }
 
-    public static GradientDrawable roundStrokeBg(int fillColor, int strokeColor, int strokeDp, int radiusDp, Context ctx) {
-        GradientDrawable gd = roundBg(fillColor, radiusDp, ctx);
-        gd.setStroke(dp(ctx, strokeDp), strokeColor);
-        return gd;
-    }
+    private ConfirmUiBuilder(Context ctx, ParsedRecord record, Listener listener) {
+        this.ctx = ctx;
+        this.record = record;
+        this.listener = listener;
+        AutobkConfig cfg = new AutobkConfig(ctx);
+        ledgers = LedgerBridge.listWritableLedgers(ctx);
+        String target = record.ledgerId.isEmpty() ? cfg.getDefaultLedgerId() : record.ledgerId;
+        boolean missing = !target.equals(LedgerBridge.resolveWritableLedgerId(ctx, target));
+        pickLedger = missing || cfg.isPickLedgerOnConfirmEnabled();
+        type = record.type;
+        category = record.category;
+        loadLedger(missing ? "" : target);
 
-    public static View buildCard(final Context ctx, final ParsedRecord record, final Listener listener) {
-        final AutobkConfig cfg = new AutobkConfig(ctx);
-        final List<LedgerBridge.LedgerMeta> writableLedgers = LedgerBridge.listWritableLedgers(ctx);
-        final boolean showLedgerPicker = cfg.isPickLedgerOnConfirmEnabled() && !writableLedgers.isEmpty();
-        final String[] currentLedgerId = {LedgerBridge.resolveWritableLedgerId(ctx,
-                (record.ledgerId != null && !record.ledgerId.isEmpty()) ? record.ledgerId : cfg.getDefaultLedgerId())};
-        final String[] currentType = {record.type};
-        final String[] currentCategory = {record.category};
-        final List<LedgerCodec.AccountOption> accounts = new java.util.ArrayList<LedgerCodec.AccountOption>(
-                LedgerBridge.listAccounts(ctx, currentLedgerId[0]));
-        final String[] currentAccountId = {resolveInitialAccountId(record, accounts)};
-
-        LinearLayout card = new LinearLayout(ctx);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(ctx, 18), dp(ctx, 16), dp(ctx, 18), dp(ctx, 16));
-        card.setBackground(roundStrokeBg(Color.parseColor("#FFFBF5"), Color.parseColor("#E6DDD1"), 1, 20, ctx));
-        card.setElevation(dp(ctx, 12));
-
-        // Header row
-        LinearLayout header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView badge = new TextView(ctx);
-        String timeStr = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
+        card = column();
+        card.setBackground(background(PAPER, 24));
+        card.setElevation(px(8));
+        card.setPadding(px(16), px(6), px(16), px(16));
+        card.setFocusableInTouchMode(true);
+        card.setClickable(true);
+        LinearLayout header = row();
+        ImageView icon = new ImageView(ctx);
+        icon.setImageResource(app.shipiao.R.drawable.ticket);
+        header.addView(icon, new LinearLayout.LayoutParams(px(30), px(30)));
+        LinearLayout source = column();
+        source.setPadding(px(9), 0, 0, 0);
+        source.addView(label("拾票记账", 14, INK, true));
+        String time = new java.text.SimpleDateFormat("MM/dd HH:mm", Locale.CHINA)
                 .format(new java.util.Date(record.timestampMs > 0 ? record.timestampMs : System.currentTimeMillis()));
-        badge.setText(record.sourceName + " · " + ParsedRecord.channelLabel(record.channel) + " · " + timeStr);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        badge.setTextColor(Color.parseColor("#6E5A4F"));
-        badge.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));
-        badge.setBackground(roundBg(Color.parseColor("#F1E7DA"), 12, ctx));
-        header.addView(badge);
+        source.addView(label(record.sourceName + " · " + ParsedRecord.channelLabel(record.channel)
+                + " · " + time, 12, MUTED, false));
+        header.addView(source, weight(1));
+        edit = button("编辑", 0x00000000, ACCENT);
+        edit.setOnClickListener(v -> expand(editorHidden()));
+        header.addView(edit);
+        card.addView(header, full(2));
 
-        View spacer = new View(ctx);
-        header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
-        TextView conf = new TextView(ctx);
-        conf.setText("置信 " + record.confidence + "%");
-        conf.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        conf.setTextColor(Color.parseColor("#8A7A6F"));
-        header.addView(conf);
-        card.addView(header);
-
-        // Title
-        TextView heading = new TextView(ctx);
-        heading.setText(record.possibleDuplicate ? "疑似重复交易，仍要入账？" : "检测到一笔交易，确认记账？");
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.setTextColor(Color.parseColor("#2B211B"));
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        hp.topMargin = dp(ctx, 10);
-        card.addView(heading, hp);
-
-        if (record.possibleDuplicate) {
-            TextView dupWarn = new TextView(ctx);
-            dupWarn.setText("近期已有同金额记录。如果是连发红包或连续两笔消费，请点「仍要入账」；否则点「忽略」。");
-            dupWarn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            dupWarn.setTextColor(Color.parseColor("#9A4A1C"));
-            dupWarn.setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7));
-            dupWarn.setBackground(roundStrokeBg(Color.parseColor("#FDEFE3"), Color.parseColor("#F0C5A2"), 1, 10, ctx));
-            LinearLayout.LayoutParams dwp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            dwp.topMargin = dp(ctx, 8);
-            card.addView(dupWarn, dwp);
-        }
-
-        // Type selector row
-        final LinearLayout typeRow = new LinearLayout(ctx);
-        typeRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        trp.topMargin = dp(ctx, 10);
-        card.addView(typeRow, trp);
-
-        // Category pills container
-        HorizontalScrollView catScroll = new HorizontalScrollView(ctx);
-        catScroll.setHorizontalScrollBarEnabled(false);
-        final LinearLayout catRow = new LinearLayout(ctx);
-        catRow.setOrientation(LinearLayout.HORIZONTAL);
-        catScroll.addView(catRow);
-        LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        csp.topMargin = dp(ctx, 10);
-        card.addView(catScroll, csp);
-
-        // Ledger selector row (when enabled in auto-bookkeeping settings)
-        final LinearLayout ledgerRow = new LinearLayout(ctx);
-        ledgerRow.setOrientation(LinearLayout.HORIZONTAL);
-        if (showLedgerPicker) {
-            HorizontalScrollView ledgerScroll = new HorizontalScrollView(ctx);
-            ledgerScroll.setHorizontalScrollBarEnabled(false);
-            ledgerScroll.addView(ledgerRow);
-            LinearLayout.LayoutParams lsp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lsp.topMargin = dp(ctx, 8);
-            card.addView(ledgerScroll, lsp);
-        }
-
-        // Account selector row (loaded from selected ledger methods)
-        final LinearLayout acctRow = new LinearLayout(ctx);
-        acctRow.setOrientation(LinearLayout.HORIZONTAL);
-        final HorizontalScrollView acctScroll = new HorizontalScrollView(ctx);
-        acctScroll.setHorizontalScrollBarEnabled(false);
-        acctScroll.addView(acctRow);
-        LinearLayout.LayoutParams asp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        asp.topMargin = dp(ctx, 8);
-        card.addView(acctScroll, asp);
-        acctScroll.setVisibility(accounts.isEmpty() ? View.GONE : View.VISIBLE);
-
-        final Runnable[] renderSelectors = new Runnable[1];
-        renderSelectors[0] = new Runnable() {
-            @Override
-            public void run() {
-                typeRow.removeAllViews();
-                String[] types = {ParsedRecord.TYPE_EXPENSE, ParsedRecord.TYPE_INCOME, ParsedRecord.TYPE_TRANSFER};
-                for (final String t : types) {
-                    boolean active = t.equals(currentType[0]);
-                    TextView pill = new TextView(ctx);
-                    pill.setText(ParsedRecord.typeLabel(t));
-                    pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                    pill.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                    pill.setGravity(Gravity.CENTER);
-                    pill.setPadding(dp(ctx, 12), dp(ctx, 7), dp(ctx, 12), dp(ctx, 7));
-                    pill.setTextColor(active ? Color.WHITE : Color.parseColor("#5B4C42"));
-                    pill.setBackground(roundBg(
-                            active ? Color.parseColor(ParsedRecord.TYPE_INCOME.equals(t) ? "#2B8A5B"
-                                    : (ParsedRecord.TYPE_TRANSFER.equals(t) ? "#4A66A0" : "#C45B38"))
-                                    : Color.parseColor("#F0E9DF"),
-                            14, ctx));
-                    pill.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            currentType[0] = t;
-                            String[] cats = ParsedRecord.categoriesForType(t);
-                            boolean found = false;
-                            for (String c : cats) {
-                                if (c.equals(currentCategory[0])) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if (!found) currentCategory[0] = cats[0];
-                            renderSelectors[0].run();
-                        }
-                    });
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                    lp.rightMargin = dp(ctx, 6);
-                    typeRow.addView(pill, lp);
-                }
-
-                catRow.removeAllViews();
-                for (final String c : ParsedRecord.categoriesForType(currentType[0])) {
-                    boolean active = c.equals(currentCategory[0]);
-                    TextView chip = new TextView(ctx);
-                    chip.setText(ParsedRecord.categoryLabel(c));
-                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                    chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                    chip.setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6));
-                    chip.setTextColor(active ? Color.WHITE : Color.parseColor("#5B4C42"));
-                    chip.setBackground(roundBg(
-                            active ? Color.parseColor("#2B211B") : Color.parseColor("#EFE7DC"),
-                            12, ctx));
-                    chip.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            currentCategory[0] = c;
-                            renderSelectors[0].run();
-                        }
-                    });
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                    lp.rightMargin = dp(ctx, 6);
-                    catRow.addView(chip, lp);
-                }
-
-                if (showLedgerPicker) {
-                    ledgerRow.removeAllViews();
-                    TextView lblL = new TextView(ctx);
-                    lblL.setText("账本:");
-                    lblL.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                    lblL.setTextColor(Color.parseColor("#8A7A6F"));
-                    lblL.setGravity(Gravity.CENTER_VERTICAL);
-                    LinearLayout.LayoutParams lpLblL = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                    lpLblL.rightMargin = dp(ctx, 6);
-                    lpLblL.gravity = Gravity.CENTER_VERTICAL;
-                    ledgerRow.addView(lblL, lpLblL);
-
-                    for (final LedgerBridge.LedgerMeta lm : writableLedgers) {
-                        boolean active = lm.id.equals(currentLedgerId[0]);
-                        TextView lChip = new TextView(ctx);
-                        lChip.setText(lm.name);
-                        lChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                        lChip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                        lChip.setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5));
-                        lChip.setTextColor(active ? Color.WHITE : Color.parseColor("#5B4C42"));
-                        lChip.setBackground(roundBg(
-                                active ? Color.parseColor("#1D7A5F") : Color.parseColor("#EFE7DC"),
-                                11, ctx));
-                        lChip.setOnClickListener(new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                if (!lm.id.equals(currentLedgerId[0])) {
-                                    currentLedgerId[0] = lm.id;
-                                    accounts.clear();
-                                    accounts.addAll(LedgerBridge.listAccounts(ctx, currentLedgerId[0]));
-                                    currentAccountId[0] = resolveInitialAccountId(record.withAccountId(""), accounts);
-                                    renderSelectors[0].run();
-                                }
-                            }
-                        });
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                        lp.rightMargin = dp(ctx, 6);
-                        ledgerRow.addView(lChip, lp);
-                    }
-                }
-
-                acctScroll.setVisibility(accounts.isEmpty() ? View.GONE : View.VISIBLE);
-                if (!accounts.isEmpty()) {
-                    acctRow.removeAllViews();
-                    TextView lbl = new TextView(ctx);
-                    lbl.setText("账户:");
-                    lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                    lbl.setTextColor(Color.parseColor("#8A7A6F"));
-                    lbl.setGravity(Gravity.CENTER_VERTICAL);
-                    LinearLayout.LayoutParams lpLbl = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                    lpLbl.rightMargin = dp(ctx, 6);
-                    lpLbl.gravity = Gravity.CENTER_VERTICAL;
-                    acctRow.addView(lbl, lpLbl);
-
-                    for (final LedgerCodec.AccountOption opt : accounts) {
-                        boolean active = opt.id.equals(currentAccountId[0]);
-                        TextView aChip = new TextView(ctx);
-                        aChip.setText(opt.name);
-                        aChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                        aChip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                        aChip.setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5));
-                        aChip.setTextColor(active ? Color.WHITE : Color.parseColor("#5B4C42"));
-                        aChip.setBackground(roundBg(
-                                active ? Color.parseColor("#4A66A0") : Color.parseColor("#EFE7DC"),
-                                11, ctx));
-                        aChip.setOnClickListener(new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                currentAccountId[0] = opt.id;
-                                renderSelectors[0].run();
-                            }
-                        });
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                        lp.rightMargin = dp(ctx, 6);
-                        acctRow.addView(aChip, lp);
-                    }
-                }
-            }
-        };
-        renderSelectors[0].run();
-
-        // Amount input
-        LinearLayout amtRow = new LinearLayout(ctx);
-        amtRow.setOrientation(LinearLayout.HORIZONTAL);
-        amtRow.setGravity(Gravity.CENTER_VERTICAL);
-        amtRow.setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8));
-        amtRow.setBackground(roundBg(Color.parseColor("#F6EFE6"), 14, ctx));
-        LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        arp.topMargin = dp(ctx, 12);
-
-        TextView yen = new TextView(ctx);
-        yen.setText("¥");
-        yen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        yen.setTypeface(Typeface.DEFAULT_BOLD);
-        yen.setTextColor(Color.parseColor("#2B211B"));
-        amtRow.addView(yen);
-
-        final EditText amtInput = new EditText(ctx);
-        amtInput.setBackground(null);
-        amtInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        amtInput.setText(record.amountYuanString());
-        amtInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        amtInput.setTypeface(Typeface.DEFAULT_BOLD);
-        amtInput.setTextColor(Color.parseColor("#2B211B"));
-        amtInput.setPadding(dp(ctx, 8), 0, 0, 0);
-        amtRow.addView(amtInput, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        card.addView(amtRow, arp);
-
-        // Title / merchant input
-        final EditText titleInput = styledInput(ctx, "商户 / 标题", record.title);
-        LinearLayout.LayoutParams tip = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tip.topMargin = dp(ctx, 8);
-        card.addView(titleInput, tip);
-
-        // Note input
-        final EditText noteInput = styledInput(ctx, "备注（可选）", record.note);
-        LinearLayout.LayoutParams nip = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        nip.topMargin = dp(ctx, 8);
-        card.addView(noteInput, nip);
-
-        // Action buttons row
-        LinearLayout btnRow = new LinearLayout(ctx);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        brp.topMargin = dp(ctx, 14);
-
-        final boolean[] submitted = {false};
-        final Button ignoreBtn = makeBtn(ctx, "忽略", "#EFE7DC", "#6E5A4F");
-        final Button laterBtn = makeBtn(ctx, "稍后", "#EFE7DC", "#4A403A");
-        final Button confirmBtn = makeBtn(ctx, record.possibleDuplicate ? "仍要入账" : "确认入账",
-                record.possibleDuplicate ? "#C45B38" : "#2B211B", "#FFFFFF");
-
-        final Runnable restoreButtons = new Runnable() {
-            @Override
-            public void run() {
-                submitted[0] = false;
-                ignoreBtn.setEnabled(true);
-                laterBtn.setEnabled(true);
-                confirmBtn.setEnabled(true);
-            }
-        };
-        final Runnable lockButtons = new Runnable() {
-            @Override
-            public void run() {
-                submitted[0] = true;
-                ignoreBtn.setEnabled(false);
-                laterBtn.setEnabled(false);
-                confirmBtn.setEnabled(false);
-            }
-        };
-
-        ignoreBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (submitted[0]) return;
-                lockButtons.run();
-                listener.onIgnore(record);
-            }
-        });
-        LinearLayout.LayoutParams ibp = new LinearLayout.LayoutParams(0, dp(ctx, 44), 1f);
-        ibp.rightMargin = dp(ctx, 8);
-        btnRow.addView(ignoreBtn, ibp);
-
-        laterBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (submitted[0]) return;
-                lockButtons.run();
-                listener.onDefer(record);
-            }
-        });
-        LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(0, dp(ctx, 44), 1f);
-        lbp.rightMargin = dp(ctx, 8);
-        btnRow.addView(laterBtn, lbp);
-
-        confirmBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (submitted[0]) return;
-                long fen = RuleEngine.parseYuanToFen(amtInput.getText().toString().trim());
-                if (fen <= 0) {
-                    Toast.makeText(ctx, "请输入大于 0 的金额", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                lockButtons.run();
-                ParsedRecord edited = record.withEdits(
-                        currentType[0],
-                        fen,
-                        currentCategory[0],
-                        titleInput.getText().toString().trim(),
-                        noteInput.getText().toString().trim(),
-                        ParsedRecord.STATUS_PENDING)
-                        .withAccountId(currentAccountId[0])
-                        .withLedgerId(currentLedgerId[0]);
-                listener.onConfirm(edited, restoreButtons);
-            }
-        });
-        LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(0, dp(ctx, 44), 1.6f);
-        btnRow.addView(confirmBtn, cbp);
-
-        card.addView(btnRow, brp);
-
-        // Wrap in ScrollView so small screens or open IME never clip inputs or action buttons
-        ScrollView scroll = new ScrollView(ctx);
-        scroll.setFillViewport(false);
-        scroll.setVerticalScrollBarEnabled(false);
+        scroll = new ScrollView(ctx);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scroll.addView(card, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        return scroll;
+        LinearLayout body = column();
+        scroll.addView(body);
+        card.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1));
+
+        LinearLayout value = row();
+        sign = label("", 23, INK, true);
+        value.addView(sign);
+        amount = input("金额", record.amountYuanString());
+        amount.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        amount.setTextSize(32);
+        amount.setTypeface(Typeface.DEFAULT_BOLD);
+        amount.setSelectAllOnFocus(true);
+        amount.setPadding(px(4), 0, 0, 0);
+        amount.setBackground(null);
+        value.addView(amount, weight(1));
+        body.addView(value, full(4));
+
+        summary = label("", 15, INK, true);
+        summary.setOnClickListener(v -> expand(true));
+        summary.setMinHeight(px(48));
+        summary.setGravity(Gravity.CENTER_VERTICAL);
+        summary.setBackground(touch(0x00000000, 10));
+        body.addView(summary, full(0));
+        editor = column();
+        title = input("标题", record.title);
+        note = input("添加备注（选填）", record.note.equals(record.title) ? "" : record.note);
+        editor.addView(field("标题", title), full(4));
+        selectors = column();
+        editor.addView(selectors, full(4));
+        editor.addView(field("备注", note), full(4));
+        body.addView(editor, full(0));
+
+        TextView warning = label("疑似重复 · 近期有同金额记录，请核对后再入账", 13, 0xff8a410e, true);
+        warning.setBackground(background(0xffffefd8, 12));
+        warning.setPadding(px(12), px(10), px(12), px(10));
+        warning.setVisibility(record.possibleDuplicate ? View.VISIBLE : View.GONE);
+        card.addView(warning, full(6));
+        error = label("", 13, ACCENT, true);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        error.setVisibility(View.GONE);
+        card.addView(error, full(6));
+
+        Paint dash = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dash.setColor(0xffd7d0ca);
+        dash.setStrokeWidth(px(1));
+        dash.setPathEffect(new DashPathEffect(new float[]{px(4), px(4)}, 0));
+        card.addView(new View(ctx) {
+            @Override protected void onDraw(Canvas c) {
+                c.drawLine(0, getHeight()/2f, getWidth(), getHeight()/2f, dash);
+            }
+        }, new LinearLayout.LayoutParams(MATCH_PARENT, px(22)));
+
+        LinearLayout actions = row();
+        ignore = button("忽略", FIELD, MUTED);
+        later = button("稍后", FIELD, INK);
+        confirm = button(record.possibleDuplicate ? "仍要入账" : "确认入账",
+                record.possibleDuplicate ? ACCENT : INK, 0xffffffff);
+        ignore.setOnClickListener(v -> { if (lock()) listener.onIgnore(record); });
+        later.setOnClickListener(v -> { if (lock()) listener.onDefer(record); });
+        confirm.setOnClickListener(v -> submit());
+        for (Button b : new Button[]{ignore, later, confirm}) {
+            LinearLayout.LayoutParams lp = weight(b == confirm ? 1.8f : 1);
+            if (b != confirm) lp.rightMargin = px(8);
+            actions.addView(b, lp);
+        }
+        card.addView(actions, full(0));
+        render();
+        expand(missing || needsAccount());
+    }
+
+    private void loadLedger(String id) {
+        boolean original = ledgerId == null || id.equals(record.ledgerId);
+        ledgerId = id;
+        accounts = id.isEmpty() ? Collections.emptyList() : LedgerBridge.listAccounts(ctx, id);
+        accountId = resolveInitialAccountId(original ? record : record.withAccountId(""), accounts);
+        document = Collections.emptyMap();
+        if (!id.isEmpty()) {
+            try {
+                document = MiniJson.parseObject(LedgerCodec.readUtf8(LedgerBridge.file(ctx, id)));
+            } catch (Exception ignored) { /* The writer revalidates the document before posting. */ }
+        }
+    }
+
+    private boolean needsAccount() { return !accounts.isEmpty() && accountId.isEmpty(); }
+    private boolean editorHidden() { return editor.getVisibility() != View.VISIBLE; }
+
+    private void expand(boolean open) {
+        editor.setVisibility(open ? View.VISIBLE : View.GONE);
+        summary.setVisibility(open ? View.GONE : View.VISIBLE);
+        edit.setText(open ? "收起" : "编辑");
+        edit.setStateDescription(open ? "已展开" : "已收起");
+        if (!open) {
+            card.requestFocus();
+            if (card.isAttachedToWindow()) ctx.getSystemService(InputMethodManager.class)
+                    .hideSoftInputFromWindow(card.getWindowToken(), 0);
+            renderSummary();
+        }
+        scroll.scrollTo(0, 0);
+    }
+
+    private Map<String, String> categories() { return LedgerCodec.categoryOptions(document, type); }
+
+    private void renderSummary() {
+        String ledger = "", account = accounts.isEmpty() ? record.sourceName : "待选账户";
+        for (LedgerBridge.LedgerMeta l : ledgers) if (l.id.equals(ledgerId)) ledger = l.name;
+        for (LedgerCodec.AccountOption a : accounts) if (a.id.equals(accountId)) account = a.name;
+        String name = title.getText().toString().trim();
+        String first = (name.isEmpty() ? record.sourceName : name) + "  ·  " + ParsedRecord.typeLabel(type)
+                + "  ·  " + categories().get(category);
+        android.text.SpannableString info = new android.text.SpannableString(first + "\n"
+                + (ledger.isEmpty() ? "待选账本" : ledger) + "  /  " + account);
+        info.setSpan(new android.text.style.ForegroundColorSpan(MUTED), first.length(), info.length(), 0);
+        info.setSpan(new android.text.style.RelativeSizeSpan(.88f), first.length(), info.length(), 0);
+        summary.setText(info);
+        summary.setLineSpacing(px(3), 1);
+    }
+
+    private void render() {
+        boolean income = ParsedRecord.TYPE_INCOME.equals(type), transfer = ParsedRecord.TYPE_TRANSFER.equals(type);
+        sign.setText((income ? "+" : transfer ? "" : "−") + ("CNY".equals(record.currency) ? "¥" : record.currency));
+        int tone = income ? GREEN : transfer ? BLUE : ACCENT;
+        amount.setTextColor(tone);
+        sign.setTextColor(tone);
+        selectors.removeAllViews();
+        LinearLayout types = row();
+        for (String t : new String[]{ParsedRecord.TYPE_EXPENSE, ParsedRecord.TYPE_INCOME, ParsedRecord.TYPE_TRANSFER}) {
+            Button option = choice(ParsedRecord.typeLabel(t), type.equals(t), tone);
+            option.setOnClickListener(v -> {
+                if (type.equals(t)) return;
+                type = t;
+                if (record.type.equals(t)) category = record.category;
+                render();
+            });
+            types.addView(option, weight(1));
+        }
+        selectors.addView(types, full(0));
+        Map<String, String> choices = categories();
+        if (!choices.containsKey(category)) category = choices.keySet().iterator().next();
+        LinearLayout cats = options("分类");
+        for (Map.Entry<String, String> entry : choices.entrySet()) {
+            Button option = choice(entry.getValue(), entry.getKey().equals(category), INK);
+            option.setOnClickListener(v -> { category = entry.getKey(); render(); });
+            cats.addView(option);
+        }
+        if (pickLedger) {
+            LinearLayout books = options("账本");
+            for (LedgerBridge.LedgerMeta l : ledgers) {
+                Button option = choice(l.name, ledgerId.equals(l.id), INK);
+                option.setOnClickListener(v -> {
+                    if (!ledgerId.equals(l.id)) { loadLedger(l.id); render(); }
+                });
+                books.addView(option);
+            }
+        }
+        if (!accounts.isEmpty()) {
+            LinearLayout row = options("账户");
+            for (LedgerCodec.AccountOption a : accounts) {
+                Button option = choice(a.name, accountId.equals(a.id), INK);
+                option.setOnClickListener(v -> { accountId = a.id; render(); });
+                row.addView(option);
+            }
+        }
+        showError(ledgerId.isEmpty() ? "原账本不可用，请重新选择账本" : needsAccount() ? "请选择入账账户" : "");
+    }
+
+    private void submit() {
+        if (submitted) return;
+        if (ledgerId.isEmpty() || needsAccount()) { expand(true); render(); return; }
+        long fen = RuleEngine.parseYuanToFen(amount.getText().toString().trim());
+        if (fen <= 0) {
+            showError("请输入大于 0 的金额，最多保留两位小数");
+            amount.requestFocus();
+            return;
+        }
+        if (!lock()) return;
+        ParsedRecord edited = record.withEdits(type, fen, category, title.getText().toString().trim(),
+                note.getText().toString().trim(), ParsedRecord.STATUS_PENDING)
+                .withAccountId(accountId).withLedgerId(ledgerId);
+        listener.onConfirm(edited, () -> setSubmitted(false));
+    }
+
+    private void showError(String message) {
+        error.setText(message);
+        error.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private boolean lock() {
+        if (submitted) return false;
+        setSubmitted(true);
+        return true;
+    }
+
+    private void setSubmitted(boolean value) {
+        submitted = value;
+        for (Button b : new Button[]{confirm, later, ignore}) {
+            b.setEnabled(!value);
+            b.setAlpha(value ? .55f : 1);
+        }
+    }
+
+    private int px(int value) { return dp(ctx, value); }
+
+    private LinearLayout.LayoutParams full(int top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+        lp.topMargin = px(top);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams weight(float w) {
+        return new LinearLayout.LayoutParams(0, WRAP_CONTENT, w);
+    }
+
+    private LinearLayout row() {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    private LinearLayout column() {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        return box;
+    }
+
+    private GradientDrawable background(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(px(radius));
+        return drawable;
+    }
+
+    private RippleDrawable touch(int fill, int radius) {
+        return new RippleDrawable(ColorStateList.valueOf(fill == INK || fill == ACCENT ? 0x40ffffff : 0x22000000),
+                background(fill, radius), background(0xffffffff, radius));
+    }
+
+    private TextView label(String text, int size, int color, boolean bold) {
+        TextView v = new TextView(ctx);
+        v.setText(text);
+        v.setTextSize(size);
+        v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
+        return v;
+    }
+
+    private EditText input(String hint, String text) {
+        EditText field = new EditText(ctx);
+        field.setHint(hint);
+        field.setContentDescription(hint);
+        field.setText(text);
+        field.setTextSize(15);
+        field.setTextColor(INK);
+        field.setHintTextColor(MUTED);
+        field.setSingleLine(true);
+        field.setMinHeight(px(48));
+        field.setPadding(px(10), 0, px(10), 0);
+        field.setBackground(background(FIELD, 12));
+        return field;
+    }
+
+    private LinearLayout field(String name, View control) {
+        LinearLayout line = row();
+        TextView caption = label(name, 13, MUTED, false);
+        caption.setMinWidth(px(46));
+        line.addView(caption);
+        line.addView(control, weight(1));
+        return line;
+    }
+
+    private LinearLayout options(String name) {
+        HorizontalScrollView viewport = new HorizontalScrollView(ctx);
+        LinearLayout options = row();
+        viewport.addView(options);
+        viewport.setHorizontalScrollBarEnabled(false);
+        viewport.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            // Align a complete chip at the left edge even when the selection is near the end.
+            int width = v.getWidth(), count = options.getChildCount();
+            if (count == 0 || width == 0) return;
+            int end = options.getChildAt(count - 1).getRight();
+            int first = count - 1;
+            while (first > 0 && end - options.getChildAt(first - 1).getLeft() <= width) first--;
+            int gutter = Math.max(0, width - (end - options.getChildAt(first).getLeft()));
+            options.setPadding(0, 0, gutter, 0);
+            for (int i = 0; i < count; i++) {
+                View item = options.getChildAt(i);
+                if (item.isSelected()) {
+                    int start = i > 0 && item.getRight() - options.getChildAt(i - 1).getLeft() <= width ? i - 1 : i;
+                    int x = options.getChildAt(Math.min(first, start)).getLeft();
+                    viewport.post(() -> viewport.scrollTo(x, 0));
+                    break;
+                }
+            }
+        });
+        selectors.addView(field(name, viewport), full(0));
+        return options;
+    }
+
+    private Button button(String text, int fill, int color) {
+        Button b = new Button(ctx);
+        b.setAllCaps(false);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTextColor(color);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setStateListAnimator(null);
+        b.setBackground(touch(fill, 15));
+        b.setMinimumWidth(px(48));
+        b.setMinWidth(px(48));
+        b.setMinHeight(px(48));
+        b.setPadding(px(6), px(4), px(6), px(4));
+        return b;
+    }
+
+    private Button choice(String text, boolean active, int tone) {
+        Button b = button(text, active ? tone : 0x00000000, active ? 0xffffffff : MUTED);
+        b.setBackground(new android.graphics.drawable.InsetDrawable(b.getBackground(), px(2), px(5), px(2), px(5)));
+        b.setSelected(active);
+        b.setPadding(px(12), px(4), px(12), px(4));
+        b.setTextSize(13);
+        b.setMinimumWidth(px(56));
+        b.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        return b;
     }
 
     private static String resolveInitialAccountId(ParsedRecord record, List<LedgerCodec.AccountOption> accounts) {
@@ -469,30 +446,4 @@ public final class ConfirmUiBuilder {
         }
         return "";
     }
-
-    private static EditText styledInput(Context ctx, String hint, String value) {
-        EditText et = new EditText(ctx);
-        et.setHint(hint);
-        et.setText(value);
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        et.setTextColor(Color.parseColor("#2B211B"));
-        et.setHintTextColor(Color.parseColor("#9C8D82"));
-        et.setSingleLine(true);
-        et.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
-        et.setBackground(roundBg(Color.parseColor("#F6EFE6"), 12, ctx));
-        return et;
-    }
-
-    private static Button makeBtn(Context ctx, String text, String bgHex, String fgHex) {
-        Button b = new Button(ctx);
-        b.setAllCaps(false);
-        b.setText(text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(Color.parseColor(fgHex));
-        b.setBackground(roundBg(Color.parseColor(bgHex), 14, ctx));
-        b.setStateListAnimator(null);
-        return b;
-    }
 }
-

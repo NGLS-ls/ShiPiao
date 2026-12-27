@@ -15,7 +15,7 @@ import java.util.Map;
  * Local-only persistence for pending queue, auto-bookkeeping history, and masked diagnostic logs.
  */
 public final class AutobkStore {
-    private static final Object LOCK = new Object();
+    private static final Object LOCK = LedgerBridge.LOCK;
     private static final int MAX_RECORDS = 200;
     private static final int MAX_LOG_LINES = 120;
 
@@ -32,6 +32,14 @@ public final class AutobkStore {
         }
         this.recordsFile = new File(this.dir, "records.json");
         this.diagFile = new File(this.dir, "diag.log");
+        synchronized (LOCK) {
+            if (!config.hasSanitizedLogs()) {
+                try {
+                    if (diagFile.exists()) LedgerCodec.writeUtf8Atomic(diagFile, android.text.TextUtils.join("\n", readDiagLinesLocked()));
+                    config.markLogsSanitized();
+                } catch (IOException ignored) { /* Only sanitized lines are ever exposed. */ }
+            }
+        }
     }
 
     public List<ParsedRecord> loadAll() {
@@ -62,15 +70,15 @@ public final class AutobkStore {
         return null;
     }
 
-    public void upsert(ParsedRecord record) {
-        if (record == null) return;
+    public boolean upsert(ParsedRecord record) {
+        if (record == null) return false;
         synchronized (LOCK) {
             List<ParsedRecord> list;
             try {
                 list = loadAllStrictLocked();
             } catch (Exception e) {
-                // Never overwrite an existing unreadable/corrupt records.json with a single-item list
-                return;
+                // Preserve corrupt history for recovery.
+                return false;
             }
             int idx = -1;
             for (int i = 0; i < list.size(); i++) {
@@ -84,10 +92,13 @@ public final class AutobkStore {
             } else {
                 list.add(0, record);
             }
-            while (list.size() > MAX_RECORDS) {
-                list.remove(list.size() - 1);
+            int closed = 0;
+            for (java.util.Iterator<ParsedRecord> it = list.iterator(); it.hasNext();) {
+                String state = it.next().status;
+                if ((ParsedRecord.STATUS_SAVED.equals(state) || ParsedRecord.STATUS_IGNORED.equals(state))
+                        && ++closed > MAX_RECORDS) it.remove();
             }
-            saveAllLocked(list);
+            return saveAllLocked(list);
         }
     }
 
@@ -112,8 +123,7 @@ public final class AutobkStore {
                         return false;
                     }
                     list.set(i, cur.withStatus(targetStatus));
-                    saveAllLocked(list);
-                    return true;
+                    return saveAllLocked(list);
                 }
             }
             return false;
@@ -144,12 +154,12 @@ public final class AutobkStore {
         }
     }
 
-    public void log(String tag, String msg) {
-        if (!config.isDebugLogEnabled()) return;
+    public void log(String tag) {
+        if (!config.isDebugLogEnabled() || !tag.matches("[A-Z_]{1,32}")) return;
         synchronized (LOCK) {
             try {
                 SimpleDateFormat sdf = new SimpleDateFormat("HH:mm:ss", Locale.US);
-                String entry = sdf.format(new Date()) + " [" + tag + "] " + sanitize(msg);
+                String entry = sdf.format(new Date()) + " [" + tag + "]";
                 List<String> lines = readDiagLinesLocked();
                 lines.add(0, entry);
                 while (lines.size() > MAX_LOG_LINES) {
@@ -181,15 +191,6 @@ public final class AutobkStore {
         }
     }
 
-    private static String sanitize(String s) {
-        if (s == null) return "";
-        String cleaned = s.replace('\n', ' ').replace('\r', ' ');
-        if (cleaned.length() > 180) {
-            cleaned = cleaned.substring(0, 180) + "…";
-        }
-        return cleaned;
-    }
-
     private List<String> readDiagLinesLocked() {
         List<String> lines = new ArrayList<String>();
         if (!diagFile.exists()) return lines;
@@ -198,7 +199,7 @@ public final class AutobkStore {
             if (!raw.isEmpty()) {
                 String[] parts = raw.split("\n");
                 for (String p : parts) {
-                    if (!p.trim().isEmpty()) lines.add(p);
+                    if (p.matches("\\d\\d:\\d\\d:\\d\\d \\[[A-Z_]+\\]")) lines.add(p);
                 }
             }
         } catch (Exception ignored) {
@@ -221,14 +222,16 @@ public final class AutobkStore {
         return list;
     }
 
-    private void saveAllLocked(List<ParsedRecord> list) {
+    private boolean saveAllLocked(List<ParsedRecord> list) {
         try {
             List<Object> arr = new ArrayList<Object>(list.size());
             for (ParsedRecord r : list) {
                 arr.add(r.toMap());
             }
             LedgerCodec.writeUtf8Atomic(recordsFile, MiniJson.stringify(arr));
+            return true;
         } catch (Exception ignored) {
+            return false;
         }
     }
 }

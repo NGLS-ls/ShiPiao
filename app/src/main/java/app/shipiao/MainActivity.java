@@ -14,6 +14,7 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private WebView web;
     private AssistantClient assistant;
+    private AutomationPanel automation;
     private RelayHubUpdater updater;
     private void relay(String callback, String data){
         runOnUiThread(()->js("window."+callback+" && "+callback+"("+JSONObject.quote(data)+")"));
@@ -57,7 +58,8 @@ public final class MainActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(bridge,"Phone");
-        web.addJavascriptInterface(new AutomationPanel(this, data->relay("testResult",data)),"Automation");
+        automation=new AutomationPanel(this, data->relay("testResult",data));
+        web.addJavascriptInterface(automation,"Automation");
         assistant=new AssistantClient(this,data->relay("assistantResult",data));
         web.addJavascriptInterface(assistant,"Online");
         updater=new RelayHubUpdater(this,data->relay("updateState",data));
@@ -199,7 +201,9 @@ public final class MainActivity extends Activity {
             return;
         }
         final android.net.Uri uri=data.getData();
-        if(code==10){
+        if(code==AutomationPanel.PICK_PACKET){
+            automation.readPacketImage(uri);
+        }else if(code==10){
             final String payload=pendingBackup;
             pendingBackup=null;
             if(payload==null){

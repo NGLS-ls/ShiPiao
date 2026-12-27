@@ -1,4 +1,22 @@
 'use strict';
+function matchesSearch(t, q) {
+  const num = Number(t.amount);
+  return [
+    t.title,
+    Number.isFinite(num) ? round(num).toFixed(2) : '',
+    t.note,
+    t.currency,
+    account(t.accountId)?.name,
+    account(t.to)?.name,
+    category(t.category)[0],
+    t.time,
+    t.source,
+  ]
+    .join(' ')
+    .toLowerCase()
+    .includes(q);
+}
+
 function search() {
   let query = '',
     scroll = 0,
@@ -29,21 +47,7 @@ function search() {
         query = input.value;
         const q = query.trim().toLowerCase();
         actions.length = base;
-        const match = (t) =>
-          [
-            t.title,
-            t.amount,
-            t.note,
-            t.currency,
-            account(t.accountId)?.name,
-            account(t.to)?.name,
-            category(t.category)[0],
-            t.time,
-            t.source,
-          ]
-            .join(' ')
-            .toLowerCase()
-            .includes(q);
+        const match = (t) => matchesSearch(t, q);
         const tasks = shortcuts.filter((t) => t[1].includes(q)),
           r = q ? records('').filter(match) : [],
           subs = q ? book.subs.filter(match) : [];

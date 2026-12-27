@@ -37,8 +37,15 @@ public final class LedgerCodec {
         public final String txnId;
         public final String accountId;
         public final String error;
+        public final boolean adjusted;
 
-        private AppendResult(boolean success, boolean duplicate, String txnId, String accountId, String error) {
+        public String message(ParsedRecord record) {
+            if (duplicate) return "该笔已存在，未重复记账";
+            return "已记账 ¥" + record.amountYuanString() + (adjusted ? " · 已同步余额" : " · 未同步余额");
+        }
+
+        private AppendResult(boolean success, boolean duplicate, String txnId, String accountId, String error, boolean adjusted) {
+            this.adjusted = adjusted;
             this.success = success;
             this.duplicate = duplicate;
             this.txnId = txnId;
@@ -46,16 +53,16 @@ public final class LedgerCodec {
             this.error = error;
         }
 
-        public static AppendResult ok(String txnId, String accountId) {
-            return new AppendResult(true, false, txnId, accountId, null);
+        public static AppendResult ok(String txnId, String accountId, boolean adjusted) {
+            return new AppendResult(true, false, txnId, accountId, null, adjusted);
         }
 
         public static AppendResult dup(String txnId, String accountId) {
-            return new AppendResult(true, true, txnId, accountId, null);
+            return new AppendResult(true, true, txnId, accountId, null, false);
         }
 
         public static AppendResult fail(String error) {
-            return new AppendResult(false, false, null, null, error);
+            return new AppendResult(false, false, null, null, error, false);
         }
     }
 
@@ -110,6 +117,26 @@ public final class LedgerCodec {
     }
 
     @SuppressWarnings("unchecked")
+    public static Map<String, String> categoryOptions(Map<String, Object> doc, String type) {
+        Map<String, String> result = new LinkedHashMap<>();
+        Map<?, ?> cats = doc.get("cats") instanceof Map ? (Map<?, ?>)doc.get("cats") : java.util.Collections.emptyMap();
+        List<?> hidden = cats.get("hidden") instanceof List ? (List<?>)cats.get("hidden") : java.util.Collections.emptyList();
+        Map<?, ?> custom = cats.get("custom") instanceof Map ? (Map<?, ?>)cats.get("custom") : java.util.Collections.emptyMap();
+        List<String> defaults = java.util.Arrays.asList(ParsedRecord.categoriesForType(type));
+        List<Object> keys = new java.util.ArrayList<>();
+        if (cats.get(type) instanceof List) keys.addAll((List<?>)cats.get(type));
+        keys.addAll(defaults);
+        for (Object key : keys) {
+            if (!(key instanceof String) || hidden.contains(key)) continue;
+            Object spec = custom.get(key);
+            if (spec instanceof List && !((List<?>)spec).isEmpty() && ((List<?>)spec).get(0) instanceof String)
+                result.put((String)key, (String)((List<?>)spec).get(0));
+            else if (defaults.contains(key)) result.put((String)key, ParsedRecord.categoryLabel((String)key));
+        }
+        if (result.isEmpty()) result.put(defaults.get(0), ParsedRecord.categoryLabel(defaults.get(0)));
+        return result;
+    }
+
     public static String validateSchema(Map<String, Object> doc) {
         if (doc == null) return "账本内容为空";
         Object ver = doc.get("version");
@@ -310,8 +337,38 @@ public final class LedgerCodec {
         }
     }
 
-    @SuppressWarnings("unchecked")
     public static AppendResult appendRecordToFile(File ledgerFile, ParsedRecord record, boolean updateBalance) {
+        return appendRecordToFile(ledgerFile, record, updateBalance, false, 10_000L);
+    }
+
+    static boolean similar(Map<?, ?> txn, ParsedRecord record, long windowMs) {
+        if (!record.tradeNo.isEmpty() && !String.valueOf(txn.get("tradeNo")).isEmpty()
+                && txn.get("tradeNo") != null) return false;
+        // Packet detail pages often expose no ID. Reopening a receipt should prompt,
+        // without discarding a legitimate second gift of the same amount.
+        if (record.isPacket() && Boolean.TRUE.equals(txn.get("wechatPacket"))) windowMs = 86_400_000L;
+        Object at = txn.get("capturedAtMs");
+        Object amount = txn.get("amount");
+        return at instanceof Number && amount instanceof Number
+                && record.sourcePkg.equals(txn.get("sourcePkg"))
+                && record.eventKind().equals(txn.get("eventKind"))
+                && record.currency.equals(txn.get("currency"))
+                && Math.round(((Number) amount).doubleValue() * 100) == record.amountFen
+                && Math.abs(record.capturedAtMs - ((Number) at).longValue()) <= windowMs;
+    }
+
+    public static boolean hasSimilar(File file, ParsedRecord record, long windowMs) throws IOException {
+        if (!file.exists()) return false;
+        Object rows = MiniJson.parseObject(readUtf8(file)).get("txns");
+        if (!(rows instanceof List)) throw new IOException("账本流水无法读取");
+        for (Object row : (List<?>) rows)
+            if (row instanceof Map && similar((Map<?, ?>)row, record, windowMs)) return true;
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static AppendResult appendRecordToFile(File ledgerFile, ParsedRecord record, boolean updateBalance,
+            boolean confirmedSimilar, long windowMs) {
         if (ledgerFile == null || !ledgerFile.exists()) {
             return AppendResult.fail("未找到拾票账本文件，请先打开一次拾票初始化");
         }
@@ -333,21 +390,30 @@ public final class LedgerCodec {
 
                 for (Object item : txns) {
                     if (item instanceof Map) {
-                        Object existingId = ((Map<String, Object>) item).get("id");
-                        if (txnId.equals(String.valueOf(existingId))) {
-                            return AppendResult.dup(txnId, findMatchingAccountId(methods, record.sourcePkg));
+                        Map<?, ?> old = (Map<?, ?>) item;
+                        boolean sameSource = record.sourcePkg.equals(old.get("sourcePkg"))
+                                || (old.get("sourcePkg") == null && record.sourceName.equals(old.get("source")));
+                        Object kind = old.get("eventKind");
+                        if (kind == null) kind = "refund".equals(old.get("category")) ? "refund" : old.get("type");
+                        boolean sameTrade = sameSource && record.eventKind().equals(kind)
+                                && !record.tradeNo.isEmpty() && record.tradeNo.equals(old.get("tradeNo"));
+                        if (txnId.equals(old.get("id")) || sameTrade) {
+                            if (sameTrade && (!record.currency.equals(old.get("currency"))
+                                    || !(old.get("amount") instanceof Number)
+                                    || Math.round(((Number) old.get("amount")).doubleValue() * 100) != record.amountFen))
+                                return AppendResult.fail("同一交易单号的金额不一致，请核对原流水");
+                            return AppendResult.dup(String.valueOf(old.get("id")), String.valueOf(old.get("accountId")));
                         }
-                        if (!record.tradeNo.isEmpty()) {
-                            Object noteObj = ((Map<String, Object>) item).get("note");
-                            if (record.tradeNo.equals(((Map<?, ?>) item).get("tradeNo")) || (noteObj != null && String.valueOf(noteObj).contains(record.tradeNo))) {
-                                return AppendResult.dup(String.valueOf(existingId), findMatchingAccountId(methods, record.sourcePkg));
-                            }
-                        }
+                        if (!confirmedSimilar && similar(old, record, windowMs))
+                            return AppendResult.fail("近期存在同金额流水，请核对后再次确认");
                     }
                 }
 
+                if (!categoryOptions(doc, record.type).containsKey(record.category))
+                    return AppendResult.fail("分类已隐藏或不存在，请重新选择");
                 String accountId;
-                if (record.accountId != null && !record.accountId.isEmpty() && hasMethodId(methods, record.accountId)) {
+                if (!record.accountId.isEmpty()) {
+                    if (!hasMethodId(methods, record.accountId)) return AppendResult.fail("账户已不存在，请重新选择");
                     accountId = record.accountId;
                 } else {
                     accountId = ensureMatchingAccountId(methods, record.sourcePkg, record.currency);
@@ -374,7 +440,11 @@ public final class LedgerCodec {
                 if (record.note != null && !record.note.isEmpty()) {
                     txn.put("note", record.note);
                 }
-                txn.put("createdAt", isoTime);
+                txn.put("createdAt", formatIso(System.currentTimeMillis()));
+                txn.put("capturedAtMs", record.capturedAtMs);
+                txn.put("sourcePkg", record.sourcePkg);
+                txn.put("eventKind", record.eventKind());
+                if (record.isPacket()) txn.put("wechatPacket", true);
 
                 String txnErr = validateTxn(txn);
                 if (txnErr != null) {
@@ -419,7 +489,7 @@ public final class LedgerCodec {
                     return AppendResult.fail("写后校验失败，已自动回滚");
                 }
 
-                return AppendResult.ok(txnId, accountId);
+                return AppendResult.ok(txnId, accountId, Boolean.TRUE.equals(txn.get("adjusted")));
             } catch (Exception e) {
                 return AppendResult.fail("写入账本失败: " + e.getMessage());
             }

@@ -19,6 +19,7 @@ public final class ParsedRecord {
     public static final String CH_ACCESSIBILITY = "accessibility";
     public static final String CH_NOTIFICATION = "notification";
     public static final String CH_OCR = "ocr";
+    public static final String CH_IMAGE = "selected_image";
 
     public static final String STATUS_PENDING = "pending";
     public static final String STATUS_SAVED = "saved";
@@ -39,6 +40,9 @@ public final class ParsedRecord {
     public final String channel;
     public final String rawSummary;
     public final long timestampMs;
+    public final long capturedAtMs;
+    // Only a live parser may authorize automatic posting. Never restored from disk.
+    final boolean verifiedPayment;
     public final int confidence;
     public final String status;
     public final String accountId;
@@ -109,6 +113,31 @@ public final class ParsedRecord {
             String accountId,
             boolean possibleDuplicate,
             String ledgerId) {
+        this(id, sourcePkg, sourceName, type, amountFen, currency, merchant, title, category, note,
+                tradeNo, channel, rawSummary, timestampMs, confidence, status, accountId, possibleDuplicate, ledgerId, timestampMs, false);
+    }
+
+    public ParsedRecord(
+            String id,
+            String sourcePkg,
+            String sourceName,
+            String type,
+            long amountFen,
+            String currency,
+            String merchant,
+            String title,
+            String category,
+            String note,
+            String tradeNo,
+            String channel,
+            String rawSummary,
+            long timestampMs,
+            int confidence,
+            String status,
+            String accountId,
+            boolean possibleDuplicate,
+            String ledgerId, long capturedAtMs, boolean verifiedPayment) {
+        this.verifiedPayment = verifiedPayment;
         this.id = id;
         this.sourcePkg = sourcePkg;
         this.sourceName = sourceName;
@@ -123,6 +152,7 @@ public final class ParsedRecord {
         this.channel = channel == null ? CH_ACCESSIBILITY : channel;
         this.rawSummary = rawSummary == null ? "" : rawSummary;
         this.timestampMs = timestampMs;
+        this.capturedAtMs = capturedAtMs;
         this.confidence = confidence;
         this.status = status == null ? STATUS_PENDING : status;
         this.accountId = accountId == null ? "" : accountId;
@@ -150,7 +180,7 @@ public final class ParsedRecord {
                 status,
                 accountId,
                 possibleDuplicate,
-                ledgerId);
+                ledgerId, capturedAtMs, verifiedPayment);
     }
 
     public ParsedRecord withAccountId(String newAccountId) {
@@ -173,7 +203,7 @@ public final class ParsedRecord {
                 status,
                 newAccountId,
                 possibleDuplicate,
-                ledgerId);
+                ledgerId, capturedAtMs, verifiedPayment);
     }
 
     public ParsedRecord withLedgerId(String newLedgerId) {
@@ -196,7 +226,7 @@ public final class ParsedRecord {
                 status,
                 accountId,
                 possibleDuplicate,
-                newLedgerId);
+                newLedgerId, capturedAtMs, verifiedPayment);
     }
 
     public ParsedRecord withPossibleDuplicate(boolean flag) {
@@ -219,7 +249,7 @@ public final class ParsedRecord {
                 status,
                 accountId,
                 flag,
-                ledgerId);
+                ledgerId, capturedAtMs, verifiedPayment);
     }
 
     public ParsedRecord withStatus(String newStatus) {
@@ -240,9 +270,17 @@ public final class ParsedRecord {
         return merchant.toLowerCase(Locale.ROOT).replaceAll("[\\s·•*()（）\\[\\]【】_\\-]+", "");
     }
 
+    public boolean isPacket() {
+        return PKG_WECHAT.equals(sourcePkg) && "微信红包".equals(merchant);
+    }
+
+    public String eventKind() {
+        return "refund".equals(category) ? "refund" : type;
+    }
+
     public String dedupKey() {
         if (!tradeNo.isEmpty()) {
-            return sourcePkg + "|no:" + tradeNo;
+            return sourcePkg + "|" + eventKind() + "|no:" + tradeNo;
         }
         return sourcePkg + "|" + type + "|" + amountFen + "|" + normalizedMerchantKey();
     }
@@ -262,6 +300,7 @@ public final class ParsedRecord {
         m.put("tradeNo", tradeNo);
         m.put("channel", channel);
         // Keep raw notification and OCR text out of the history file.
+        m.put("capturedAtMs", capturedAtMs);
         m.put("timestampMs", Long.valueOf(timestampMs));
         m.put("confidence", Integer.valueOf(confidence));
         m.put("status", status);
@@ -291,7 +330,7 @@ public final class ParsedRecord {
                 asString(m.get("status")),
                 asString(m.get("accountId")),
                 Boolean.TRUE.equals(m.get("possibleDuplicate")),
-                asString(m.get("ledgerId")));
+                asString(m.get("ledgerId")), asLong(m.get("capturedAtMs"), asLong(m.get("timestampMs"), 0L)), false);
     }
 
     public static boolean isValidCategoryForType(String type, String category) {
@@ -337,6 +376,7 @@ public final class ParsedRecord {
 
     public static String channelLabel(String channel) {
         if (CH_NOTIFICATION.equals(channel)) return "通知栏";
+        if (CH_IMAGE.equals(channel)) return "手选截图";
         if (CH_OCR.equals(channel)) return "端侧OCR";
         return "无障碍节点";
     }

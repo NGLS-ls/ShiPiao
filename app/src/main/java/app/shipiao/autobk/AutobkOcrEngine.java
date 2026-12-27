@@ -44,6 +44,7 @@ public final class AutobkOcrEngine {
     private static volatile TextRecognizer recognizer;
     private static volatile boolean initAttempted;
     private static volatile String initError;
+    static final String BUSY_ERROR = "OCR正在处理中";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
     private static final long ROI_TIMEOUT_MS = 4000L;
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -107,7 +108,7 @@ public final class AutobkOcrEngine {
         }
         if (!BUSY.compareAndSet(false, true)) {
             if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
-            callback.onResult(Collections.<String>emptyList(), 0L, "OCR正在处理中");
+            callback.onResult(Collections.<String>emptyList(), 0L, BUSY_ERROR);
             return;
         }
         if (!ensureInitialized(context)) {
@@ -472,17 +473,26 @@ public final class AutobkOcrEngine {
         }
         if (extractedToken == null || rawTarget == null || rawTarget.isEmpty()) return baseLines;
 
-        List<String> out = new ArrayList<String>(baseLines.size());
-        boolean replaced = false;
-        for (String line : baseLines) {
-            if (!replaced && line != null && line.contains(rawTarget)) {
-                out.add(line.replace(rawTarget, extractedToken));
-                replaced = true;
-            } else {
-                out.add(line);
-            }
+        // Match a unique numeric span, retaining its label and surrounding text.
+        Matcher token = Pattern.compile("[+−－\\-]?[¥￥Y羊夫]?\\s*[0-9OoIlS][0-9OoIlS,.]*").matcher(rawTarget);
+        if (!token.find()) return baseLines;
+        int start = token.start(), end = token.end();
+        if (token.find()) return baseLines;
+        int found = -1, offset = -1;
+        for (int i = 0; i < baseLines.size(); i++) {
+            String line = baseLines.get(i);
+            if (line == null) continue;
+            int pos = line.indexOf(rawTarget);
+            if (pos < 0) continue;
+            if (found >= 0 || line.lastIndexOf(rawTarget) != pos) return baseLines;
+            found = i;
+            offset = pos;
         }
-        return replaced ? out : baseLines;
+        if (found < 0) return baseLines;
+        List<String> out = new ArrayList<>(baseLines);
+        String original = out.get(found);
+        out.set(found, original.substring(0, offset + start) + extractedToken + original.substring(offset + end));
+        return out;
     }
 }
 

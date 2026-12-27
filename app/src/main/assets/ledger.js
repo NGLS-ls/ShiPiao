@@ -285,7 +285,13 @@ const defaultCatKeys = (type) =>
     const hid = new Set((book && book.cats && Array.isArray(book.cats.hidden) ? book.cats.hidden : []));
     return allCats(type).filter((k) => hid.has(k));
   },
-  catUsageCount = (key) => (book && Array.isArray(book.txns) ? book.txns.filter((t) => t.category === key).length : 0),
+  catUsageCount = (key) =>
+    book
+      ? [book.txns, book.quick, book.subs].reduce(
+          (count, rows) => count + (Array.isArray(rows) ? rows : []).filter((r) => r && r.category === key).length,
+          0,
+        )
+      : 0,
   fx = (cur) => book.rates[cur] || 1,
   value = (x) => round(x.amount * fx(x.currency)),
   byDate = (a, b) => b.time.localeCompare(a.time),
@@ -358,6 +364,26 @@ function settle(s) {
   });
   s.date = next;
 }
+function healBookCats(b) {
+  if (!b || typeof b !== 'object') return 0;
+  const custom = b.cats && typeof b.cats.custom === 'object' && b.cats.custom ? b.cats.custom : {};
+  let healed = 0;
+  for (const rows of [b.txns, b.subs, b.quick]) {
+    if (!Array.isArray(rows)) continue;
+    for (const r of rows) {
+      if (
+        r &&
+        typeof r.category === 'string' &&
+        r.category.startsWith('cat_') &&
+        !Object.prototype.hasOwnProperty.call(custom, r.category)
+      ) {
+        r.category = r.type === 'income' ? 'side' : 'daily';
+        healed++;
+      }
+    }
+  }
+  return healed;
+}
 function validBook(b) {
   if (!b || typeof b !== 'object' || !b.rates || typeof b.rates !== 'object') return false;
   if (!Array.isArray(b.methods)) return false;
@@ -374,6 +400,9 @@ function validBook(b) {
     money = (x) =>
       num(x.amount) && x.amount > 0 && acct(x.accountId) && num(b.rates[x.currency]) && str(x.category);
   return (
+    [b.txns, b.subs, b.quick].every((rows) => Array.isArray(rows) && rows.every((r) =>
+      r && (typeof r.category !== 'string' || !r.category.startsWith('cat_') ||
+        Object.prototype.hasOwnProperty.call(b.cats?.custom || {}, r.category)))) &&
     b.format === 'ShiPiao/1' &&
     b.version === 3 &&
     num(b.budget) &&

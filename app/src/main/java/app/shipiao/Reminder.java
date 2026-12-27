@@ -44,7 +44,7 @@ public class Reminder extends BroadcastReceiver {
             }
             if(count==0)return;
             NotificationManager nm=c.getSystemService(NotificationManager.class);
-            nm.createNotificationChannel(new NotificationChannel("bills","到期提醒",3));
+            nm.createNotificationChannel(new NotificationChannel("bills","到期提醒",NotificationManager.IMPORTANCE_DEFAULT));
             nm.notify(7,new Notification.Builder(c,"bills").setSmallIcon(android.R.drawable.ic_menu_today)
                 .setContentTitle("拾票记账").setContentText("有 "+count+" 笔周期账单到期，请核对")
                 .setAutoCancel(true).setContentIntent(PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class),PendingIntent.FLAG_IMMUTABLE)).build());

@@ -56,7 +56,7 @@ public final class ConfirmDialogActivity extends Activity {
                 if (res.success) {
                     SharedDedup.INSTANCE.markSettled(edited);
                     Toast.makeText(ConfirmDialogActivity.this,
-                            "已记账: ¥" + edited.amountYuanString() + "（" + ParsedRecord.categoryLabel(edited.category) + "）",
+                            res.message(edited),
                             Toast.LENGTH_SHORT).show();
                     finish();
                 } else {
@@ -69,7 +69,7 @@ public final class ConfirmDialogActivity extends Activity {
             public void onIgnore(ParsedRecord r) {
                 if (store.transitionPendingStatus(r.id, ParsedRecord.STATUS_IGNORED)) {
                     SharedDedup.INSTANCE.markSettled(r);
-                    store.log("UI", "已忽略: " + r.sourceName + " ¥" + r.amountYuanString());
+                    store.log("UI");
                 }
                 finish();
             }

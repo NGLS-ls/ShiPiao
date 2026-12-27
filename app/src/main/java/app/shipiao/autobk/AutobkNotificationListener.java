@@ -29,7 +29,7 @@ public final class AutobkNotificationListener extends NotificationListenerServic
     public void onListenerConnected() {
         super.onListenerConnected();
         connected = true;
-        new AutobkStore(this).log("NOTIFY", "通知栏监听服务已连接");
+        new AutobkStore(this).log("NOTIFY");
     }
 
     @Override
@@ -53,7 +53,11 @@ public final class AutobkNotificationListener extends NotificationListenerServic
         AutobkConfig cfg = new AutobkConfig(this);
         if (!cfg.isNotifyCaptureEnabled()) return;
         Set<String> whitelist = cfg.getWhitelistPackages();
-        if (!whitelist.contains(pkg)) return;
+        if (!whitelist.contains(pkg) || !pkg.equals(sbn.getOpPkg())
+                || !android.os.Process.myUserHandle().equals(sbn.getUser()) || !cfg.trusted(pkg)) return;
+        try {
+            if (getPackageManager().getPackageUid(pkg, 0) != sbn.getUid()) return;
+        } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) { return; }
 
         Notification n = sbn.getNotification();
         if (n == null || n.extras == null) return;
@@ -72,12 +76,12 @@ public final class AutobkNotificationListener extends NotificationListenerServic
             if (SEEN_TOKENS.contains(token)) return;
         }
 
-        RuleEngine engine = new RuleEngine(cfg.getMerchantMemory());
+        RuleEngine engine = new RuleEngine(cfg.getMerchantMemory(pkg));
         ParsedRecord record = engine.parseNotification(pkg, title, body, System.currentTimeMillis(), whitelist);
         AutobkStore store = new AutobkStore(this);
         if (record == null) {
             if (cfg.isDebugLogEnabled() && (title.contains("支付") || title.contains("收款") || title.contains("支付宝"))) {
-                store.log("NOTIFY_MISS", pkg + " 未命中规则");
+                store.log("NOTIFY_MISS");
             }
             return;
         }
