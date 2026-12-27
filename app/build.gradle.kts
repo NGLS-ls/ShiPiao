@@ -4,10 +4,14 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "app.shipiao"
+        val idSuffix = project.findProperty("appIdSuffix")?.toString()?.trim()
+        if (!idSuffix.isNullOrEmpty()) {
+            applicationIdSuffix = idSuffix
+        }
         minSdk = 30
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
         testInstrumentationRunner = "app.shipiao.Checks"
     }
     signingConfigs {
@@ -28,6 +32,9 @@ android {
                 signingConfig = relSign
             }
             isMinifyEnabled = false
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
         }
     }
     compileOptions {
@@ -36,5 +43,6 @@ android {
     }
 }
 dependencies {
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("androidx.core:core:1.13.1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }
