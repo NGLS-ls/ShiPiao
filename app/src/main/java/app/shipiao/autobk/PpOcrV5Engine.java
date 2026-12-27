@@ -298,6 +298,7 @@ public final class PpOcrV5Engine {
                 int minX = x, maxX = x, minY = y, maxY = y;
                 float sum = 0f;
                 int count = 0;
+                boolean overflow = false;
 
                 while (head < tail) {
                     int cur = queue[head++];
@@ -315,6 +316,7 @@ public final class PpOcrV5Engine {
                         if (!visited[n] && prob[n] > DB_THRESH) {
                             visited[n] = true;
                             if (tail < queue.length) queue[tail++] = n;
+                            else overflow = true;
                         }
                     }
                     if (cx + 1 < w) {
@@ -322,6 +324,7 @@ public final class PpOcrV5Engine {
                         if (!visited[n] && prob[n] > DB_THRESH) {
                             visited[n] = true;
                             if (tail < queue.length) queue[tail++] = n;
+                            else overflow = true;
                         }
                     }
                     if (cy > 0) {
@@ -329,6 +332,7 @@ public final class PpOcrV5Engine {
                         if (!visited[n] && prob[n] > DB_THRESH) {
                             visited[n] = true;
                             if (tail < queue.length) queue[tail++] = n;
+                            else overflow = true;
                         }
                     }
                     if (cy + 1 < h) {
@@ -336,13 +340,14 @@ public final class PpOcrV5Engine {
                         if (!visited[n] && prob[n] > DB_THRESH) {
                             visited[n] = true;
                             if (tail < queue.length) queue[tail++] = n;
+                            else overflow = true;
                         }
                     }
                 }
 
                 int bw = maxX - minX + 1;
                 int bh = maxY - minY + 1;
-                if (count < 8 || bw < 3 || bh < 3 || (sum / count) < DB_BOX_THRESH) continue;
+                if (overflow || count < 8 || bw < 3 || bh < 3 || (sum / count) < DB_BOX_THRESH) continue;
 
                 // DBNet unclip approximation: dist = area * unclip_ratio / perimeter
                 float dist = DB_UNCLIP_RATIO * (bw * (float) bh) / (2f * (bw + bh));

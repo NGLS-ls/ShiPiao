@@ -192,19 +192,26 @@ public final class AutobkOcrEngine {
         List<PpOcrV5Engine.OcrBox> out = new ArrayList<>(boxes.size());
         int refinedCount = 0;
         for (PpOcrV5Engine.OcrBox item : boxes) {
+            if (item == null || item.text == null) continue;
             String compact = item.text.replaceAll("\\s+", "");
-            boolean missingPoint = packet && RuleEngine.MISSING_PACKET_POINT.matcher(compact).matches();
+            // Defer packet-specific missing-point and waiting-row validation strictly to verifyPacketRowsIfNeeded
+            if (packet && (RuleEngine.MISSING_PACKET_POINT.matcher(compact).matches()
+                    || RuleEngine.WAITING_ROW.matcher(compact).matches()
+                    || WAITING_UNANCHORED.matcher(compact).find())) {
+                out.add(item);
+                continue;
+            }
             boolean lowConfDigit = HAS_DIGIT.matcher(compact).find()
                     && item.minCharScore < MICRO_REREAD_MIN_CHAR_SCORE
                     && refinedCount < 3;
-            if (!missingPoint && !lowConfDigit) {
+            if (!lowConfDigit) {
                 out.add(item);
                 continue;
             }
             refinedCount++;
             PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box);
             if (reread != null && !reread.text.isEmpty()
-                    && (missingPoint || reread.score > item.score + 0.02f || reread.minCharScore > item.minCharScore + 0.04f)) {
+                    && (reread.score > item.score + 0.02f || reread.minCharScore > item.minCharScore + 0.04f)) {
                 out.add(reread);
             } else {
                 out.add(item);
@@ -269,37 +276,72 @@ public final class AutobkOcrEngine {
 
     /**
      * Preserves strict safety guards for WeChat red-packet faint rows:
-     * - If a claimed summary still missed a decimal point, validate via restorePacketPoint.
-     * - If a waiting row had borderline confidence (<0.92), run 2-pad micro verification;
-     *   if verification fails, redact the waiting amount while keeping sensitive & packet cues.
+     * - If a claimed summary missed a decimal point, validate via restorePacketPoint.
+     * - Checks both individual boxes and baseline-merged lines for WAITING_ROW / WAITING_UNANCHORED.
+     * - Only accepts a single complete waiting row (high-confidence >= 0.92 or verified by micro-rereads);
+     *   any multi-line, split-box, or unanchored waiting cue is fail-closed redacted while keeping
+     *   sensitive-screen and packet cues intact.
      */
     private static List<String> verifyPacketRowsIfNeeded(
             PpOcrV5Engine engine, Bitmap src, List<PpOcrV5Engine.OcrBox> boxes, List<String> lines) {
-        if (boxes == null || boxes.isEmpty() || lines.isEmpty()) return lines;
-        for (PpOcrV5Engine.OcrBox item : boxes) {
-            String compact = item.text.replaceAll("\\s+", "");
-            if (RuleEngine.MISSING_PACKET_POINT.matcher(compact).matches()) {
-                PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box);
-                if (reread != null && !reread.text.isEmpty()) {
-                    lines = RuleEngine.restorePacketPoint(lines, item.text, Collections.singletonList(reread.text));
+        if (lines == null || lines.isEmpty()) return Collections.emptyList();
+        int waitingBoxCount = 0;
+        PpOcrV5Engine.OcrBox singleWaitingBox = null;
+        if (boxes != null) {
+            for (PpOcrV5Engine.OcrBox item : boxes) {
+                if (item == null || item.text == null) continue;
+                String compact = item.text.replaceAll("\\s+", "");
+                if (RuleEngine.MISSING_PACKET_POINT.matcher(compact).matches()) {
+                    PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box);
+                    if (reread != null && !reread.text.isEmpty()) {
+                        lines = RuleEngine.restorePacketPoint(lines, item.text, Collections.singletonList(reread.text));
+                    }
                 }
-            } else if (RuleEngine.WAITING_ROW.matcher(compact).matches() && item.minCharScore < 0.92f) {
-                List<String> readings = new ArrayList<>(3);
-                readings.add(item.text);
-                PpOcrV5Engine.OcrBox r1 = microRereadBox(engine, src, item.box);
-                if (r1 != null && !r1.text.isEmpty()) readings.add(r1.text);
-                Rect wider = new Rect(
-                        Math.max(0, item.box.left - Math.max(14, item.box.width() / 6)),
-                        Math.max(0, item.box.top - Math.max(8, item.box.height() / 2)),
-                        Math.min(src.getWidth(), item.box.right + Math.max(14, item.box.width() / 6)),
-                        Math.min(src.getHeight(), item.box.bottom + Math.max(8, item.box.height() / 2)));
-                PpOcrV5Engine.OcrBox r2 = microRereadBox(engine, src, wider);
-                if (r2 != null && !r2.text.isEmpty()) readings.add(r2.text);
-                List<String> verified = RuleEngine.verifyWaiting(lines, item.text, readings);
-                return verified.isEmpty() ? redactWaitingAmount(lines, item.text) : verified;
+                if (RuleEngine.WAITING_ROW.matcher(compact).matches()
+                        || WAITING_UNANCHORED.matcher(compact).find()) {
+                    waitingBoxCount++;
+                    singleWaitingBox = (waitingBoxCount == 1) ? item : null;
+                }
             }
         }
-        return lines;
+
+        int waitingLineCount = 0;
+        for (String line : lines) {
+            if (line == null) continue;
+            String compact = line.replaceAll("\\s+", "");
+            if (RuleEngine.WAITING_ROW.matcher(compact).matches()
+                    || WAITING_UNANCHORED.matcher(compact).find()) {
+                waitingLineCount++;
+            }
+        }
+        if (waitingBoxCount == 0 && waitingLineCount == 0) {
+            return lines;
+        }
+
+        // Only allow a single unsplit waiting row to proceed through verification;
+        // any split-box, duplicate, or unanchored waiting line fails closed via redaction.
+        if (waitingBoxCount == 1 && waitingLineCount == 1 && singleWaitingBox != null
+                && RuleEngine.WAITING_ROW.matcher(singleWaitingBox.text.replaceAll("\\s+", "")).matches()
+                && lines.contains(singleWaitingBox.text)) {
+            if (singleWaitingBox.minCharScore >= 0.92f) {
+                return lines;
+            }
+            List<String> readings = new ArrayList<>(3);
+            readings.add(singleWaitingBox.text);
+            PpOcrV5Engine.OcrBox r1 = microRereadBox(engine, src, singleWaitingBox.box);
+            if (r1 != null && !r1.text.isEmpty()) readings.add(r1.text);
+            Rect wider = new Rect(
+                    Math.max(0, singleWaitingBox.box.left - Math.max(14, singleWaitingBox.box.width() / 6)),
+                    Math.max(0, singleWaitingBox.box.top - Math.max(8, singleWaitingBox.box.height() / 2)),
+                    Math.min(src.getWidth(), singleWaitingBox.box.right + Math.max(14, singleWaitingBox.box.width() / 6)),
+                    Math.min(src.getHeight(), singleWaitingBox.box.bottom + Math.max(8, singleWaitingBox.box.height() / 2)));
+            PpOcrV5Engine.OcrBox r2 = microRereadBox(engine, src, wider);
+            if (r2 != null && !r2.text.isEmpty()) readings.add(r2.text);
+            List<String> verified = RuleEngine.verifyWaiting(lines, singleWaitingBox.text, readings);
+            return verified.isEmpty() ? redactWaitingAmount(lines, singleWaitingBox.text) : verified;
+        }
+
+        return redactWaitingAmount(lines, singleWaitingBox == null ? null : singleWaitingBox.text);
     }
 
     private static List<String> redactWaitingAmount(List<String> baseLines, String rawTarget) {
@@ -330,7 +372,13 @@ public final class AutobkOcrEngine {
         List<String> out = new ArrayList<>();
         if (boxes == null || boxes.isEmpty()) return out;
 
-        List<PpOcrV5Engine.OcrBox> sorted = new ArrayList<>(boxes);
+        List<PpOcrV5Engine.OcrBox> sorted = new ArrayList<>(boxes.size());
+        for (PpOcrV5Engine.OcrBox item : boxes) {
+            if (item != null && item.box != null && item.text != null && !item.text.trim().isEmpty()) {
+                sorted.add(item);
+            }
+        }
+        if (sorted.isEmpty()) return out;
         Collections.sort(sorted, new Comparator<PpOcrV5Engine.OcrBox>() {
             @Override
             public int compare(PpOcrV5Engine.OcrBox a, PpOcrV5Engine.OcrBox b) {
