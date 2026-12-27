@@ -4,6 +4,12 @@ const ready = (x) =>
   !!(x.enabled && x.ready &&
     ((x.wx && x.wxVersion && x.wxTrusted) || (x.ali && x.aliVersion && x.aliTrusted)) &&
     ((x.a11y && (x.nodes || x.ocr)) || ((x.connected || x.a11y) && x.notify)));
+function captureStatus(x) {
+  if (!x.enabled) return '已暂停';
+  if (!ready(x)) return '请检查权限和来源';
+  if (!x.a11y || !(x.nodes || x.ocr)) return '仅通知可用';
+  return x.ocr ? '页面 OCR 可用' : '页面文字可用';
+}
 const autoStatus = () => {
   let x = autoState();
   return x.pending ? x.pending + ' 笔待核对' : !x.enabled ? '未启用' : ready(x) ? '已启用' : '待配置';
@@ -77,7 +83,6 @@ function autoPage() {
       ['overlay', '悬浮窗'],
       ['power', '电池优化豁免'],
     ];
-    const ok = ready(cfg);
     function pickDefaultLedger() {
       const list = cfg.ledgers || [{ id: 'personal', name: '个人账本' }];
       openSheet(
@@ -119,9 +124,14 @@ function autoPage() {
           icon('list-todo') + ' 识别记录',
           cfg.pending ? cfg.pending + ' 笔待核对' : '查看全部',
           historyPage,
-        ) + line(icon('tag') + ' 商户记忆', cfg.rules + ' 条', rulesPage),
+        ) + line(icon('tag') + ' 商户记忆', cfg.rules + ' 条', rulesPage) +
+          line(icon('upload') + ' 微信红包截图补记', '选择图片', () => Automation.pickPacketImage()),
       ) +
-      label('支付来源', ok ? '可以识别' : cfg.enabled ? '请检查权限和来源' : '已暂停') +
+      '<p>红包详情或发出红包的账单未自动识别时，可选择完整截图。本机识别，确认后入账。</p>' +
+      (cfg.enabled && (cfg.nodes || cfg.ocr) && !cfg.a11y
+        ? card(line('页面识别已暂停', '连接无障碍服务', () => Automation.permission('a11y')))
+        : '') +
+      label('支付来源', captureStatus(cfg)) +
       card(toggleSource('wx', '微信', 'wechat') + toggleSource('ali', '支付宝', 'alipay')) +
       '<p>请确认本人安装的应用及版本。首次使用、签名或版本变化后需重新确认。微信红包请打开详情页，核对本人实收或发出金额。</p>' +
       label('识别与入账') +
@@ -237,6 +247,26 @@ function rulesPage() {
     );
   });
 }
+function explainCaptureLog(entry) {
+  const reasons = {
+    PACKET_PREVIEW: '红包封面，等待详情页',
+    PACKET_OPEN: '已进入红包详情页',
+    PACKET_NO_WINDOW: '详情页没有有效的窗口编号',
+    PACKET_ROOT_UNAVAILABLE: '暂时读不到详情窗口',
+    PACKET_LEFT: '页面已切换，停止识别',
+    PACKET_OCR_BLOCKED: '当前窗口不满足安全截图条件',
+    PACKET_LATE_READ: '红包信息尚不完整，正在最后一次复查',
+    PACKET_OCR_ERROR: '本机 OCR 运行失败',
+    PACKET_OCR_EMPTY: '画面中未识别出文字',
+    PACKET_OCR_MISS: '已读到文字，尚未匹配红包信息',
+    PACKET_OCR_MATCH: '已识别红包金额和方向',
+    OCR_ERR: '系统截图失败',
+    SERVICE_CONNECTED: '无障碍服务已连接',
+    SERVICE_DISCONNECTED: '无障碍服务已断开',
+    DEDUP: '已拦截重复触发',
+  };
+  return entry.replace(/\[([A-Z_]+)\]$/, (tag, key) => reasons[key] || tag);
+}
 function logPage() {
   autoScreen('本机诊断日志', () => {
     let cfg = autoState(),
@@ -249,7 +279,7 @@ function logPage() {
         }),
       ) +
       (logs.length
-        ? card('<pre>' + esc(logs.join('\n')) + '</pre>') +
+        ? card('<pre>' + esc(logs.map(explainCaptureLog).join('\n')) + '</pre>') +
           btn('清空日志', () => cleanup('logs', '删除本机诊断日志？'), 'destruct')
         : empty('暂无日志'))
     );

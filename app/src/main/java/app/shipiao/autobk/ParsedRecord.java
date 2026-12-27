@@ -19,6 +19,7 @@ public final class ParsedRecord {
     public static final String CH_ACCESSIBILITY = "accessibility";
     public static final String CH_NOTIFICATION = "notification";
     public static final String CH_OCR = "ocr";
+    public static final String CH_IMAGE = "selected_image";
 
     public static final String STATUS_PENDING = "pending";
     public static final String STATUS_SAVED = "saved";
@@ -375,6 +376,7 @@ public final class ParsedRecord {
 
     public static String channelLabel(String channel) {
         if (CH_NOTIFICATION.equals(channel)) return "通知栏";
+        if (CH_IMAGE.equals(channel)) return "手选截图";
         if (CH_OCR.equals(channel)) return "端侧OCR";
         return "无障碍节点";
     }

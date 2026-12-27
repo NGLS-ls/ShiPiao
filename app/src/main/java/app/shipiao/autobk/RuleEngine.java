@@ -226,11 +226,12 @@ public final class RuleEngine {
         }
         if (event.texts.isEmpty()) return null;
 
-        boolean isOcr = ParsedRecord.CH_OCR.equals(event.channel);
+        boolean image = ParsedRecord.CH_IMAGE.equals(event.channel);
+        boolean isOcr = image || ParsedRecord.CH_OCR.equals(event.channel);
         List<String> lines = normalizeLines(event.texts, isOcr);
         if (lines.isEmpty()) return null;
         if (isOcr && ParsedRecord.PKG_WECHAT.equals(event.packageName)
-                && CapturePolicy.packetDetail(event.className)) {
+                && (image || CapturePolicy.packetDetail(event.className))) {
             // Correct only the two labels on a complete outgoing detail line. Never guess digits.
             for (int i = 0; i < lines.size(); i++) {
                 Matcher receipt = OCR_PACKET_WAITING.matcher(lines.get(i).replaceAll("\\s+", ""));
@@ -277,7 +278,14 @@ public final class RuleEngine {
         boolean isRepay = containsAny(joined, "信用卡还款", "还信用卡", "微粒贷还款", "还款成功");
         boolean isNeutralTransfer = containsAny(joined,
                 "零钱通转入", "零钱通转出", "转入零钱通", "转出到零钱", "零钱充值", "充值成功", "零钱提现", "提现成功", "已发起提现");
-        boolean detail = CapturePolicy.packetDetail(event.className);
+        boolean image = ParsedRecord.CH_IMAGE.equals(event.channel);
+        boolean detail = image || CapturePolicy.packetDetail(event.className);
+        // A user-selected image is never a live payment event. A bill must pass the
+        // dedicated schema; do not fall through to ordinary packet totals on failure.
+        if ((image || CapturePolicy.allowedScene(event.packageName, event.className))
+                && isBillDetail && containsAny(joined, "微信红包", "红包详情")) {
+            return parsePacketBill(event, lines, joined, isOcr);
+        }
         if (isNotif && !WECHAT_NOTIF_ALLOWED.contains(lines.get(0))) return null;
         boolean packet = detail || containsAny(joined, "你发的红包", "我发的红包", "微信红包", "发出的红包", "收到的红包", "个红包共", "群红包", "拼手气红包");
         boolean isRedPacketIn = packet && containsAny(joined, "已存入零钱", "已存入你的零钱", "已存入我的零钱",
@@ -381,6 +389,36 @@ public final class RuleEngine {
     private static final Pattern PERSONAL_AMOUNT = Pattern.compile(
             "^(?:你已领取|你领取了|我领取了|领取金额|收到金额|红包金额|已存入零钱)?[:：]?\\s*[¥￥]?\\s*(" + NUMBER + ")\\s*元?$");
 
+    private static final Pattern BILL_DEBIT = Pattern.compile(
+            "^[|丨]?[-−－][¥￥]?(" + NUMBER + ")元?$");
+    private static final Pattern SENT_PACKET = Pattern.compile("^([|丨])?微信红包[-—−]发给.*$");
+
+    private ParsedRecord parsePacketBill(CaptureEvent event, List<String> lines, String text, boolean ocr) {
+        String compact = text.replaceAll("\\s+", "");
+        boolean paymentMethod = compact.contains("支付方式") || (ocr && compact.contains("支付万式"));
+        if (!compact.contains("当前状态支付成功") || !compact.contains("红包详情")
+                || !compact.contains("支付时间") || !paymentMethod || !compact.contains("交易单号")
+                || containsAny(compact, "已退款", "退款成功", "退款到账", "已退回", "已退还", "已撤回",
+                        "已过期", "部分退款", "已存入零钱", "微信红包-来自")) return null;
+        long fen = 0;
+        boolean header = false;
+        for (String line : lines) {
+            String value = line.replaceAll("\\s+", "");
+            if (value.contains("当前状态")) break;
+            if (SENT_PACKET.matcher(value).matches()) {
+                if (header) return null;
+                header = true;
+                continue;
+            }
+            if (!header) continue;
+            Matcher debit = BILL_DEBIT.matcher(value);
+            if (!debit.matches() || fen != 0) return null;
+            fen = parseYuanToFen(debit.group(1));
+        }
+        if (fen <= 0) return null;
+        return packetRecord(event, lines, text, false, ocr, fen);
+    }
+
     // A participant list may include the group total and dozens of other people's amounts.
     // Read only the personal header, or an explicitly outgoing total.
     private ParsedRecord parsePacket(CaptureEvent event, List<String> lines, String text,
@@ -409,6 +447,11 @@ public final class RuleEngine {
             fen = amount;
         }
         if (fen <= 0) return null;
+        return packetRecord(event, lines, text, incoming, ocr, fen);
+    }
+
+    private ParsedRecord packetRecord(CaptureEvent event, List<String> lines, String text,
+                                      boolean incoming, boolean ocr, long fen) {
         String no = extractTradeNo(text);
         String type = incoming ? ParsedRecord.TYPE_INCOME : ParsedRecord.TYPE_EXPENSE;
         String merchant = "微信红包";

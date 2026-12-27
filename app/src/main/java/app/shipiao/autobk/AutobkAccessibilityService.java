@@ -26,6 +26,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     // Relative to the first detail event. The amount may appear after the open animation
     // without a final content event, including on views that draw text directly.
     private static final long[] PACKET_RECHECK_MS = {320, 850, 1650, 2800};
+    private static final long PACKET_REARM_MS = 4000L;
+    private static final long PACKET_FINAL_READ_MS = 5500L;
     private static volatile AutobkAccessibilityService instance;
     private volatile boolean serviceActive;
 
@@ -39,6 +41,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private boolean scheduled;
     private String lastHit = "";
     private boolean packetRechecks;
+    private boolean reportedWindowMiss;
+    private long packetStartedMs;
     private final Runnable trailingRead = () -> readPacket(generation);
 
     public static boolean isConnected() {
@@ -91,6 +95,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         mainHandler.removeCallbacksAndMessages(null);
         scheduled = false;
         packetRechecks = false;
+        reportedWindowMiss = false;
+        packetStartedMs = 0;
         attempts = 0;
         lastNodeParseMs = 0;
         lastHit = "";
@@ -154,12 +160,18 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (!CapturePolicy.allowedScene(pkg, cls) || event.getWindowId() < 0) {
                 if (cfg.isDebugLogEnabled() && ParsedRecord.PKG_WECHAT.equals(pkg)) {
                     if (CapturePolicy.packetDetail(cls)) new AutobkStore(this).log("PACKET_NO_WINDOW");
+                    else if (cls.endsWith(".LuckyMoneyNewReceiveUI")) new AutobkStore(this).log("PACKET_PREVIEW");
                     else if (packetRechecks && lastHit.isEmpty()) new AutobkStore(this).log("PACKET_LEFT");
                 }
                 resetWindow();
                 return;
             }
-            if (windowId != event.getWindowId() || !foreground.equals(pkg) || !scene.equals(cls)) {
+            // A reused activity can regain focus without an intervening event from
+            // another whitelisted app. Re-arm only an exhausted, unmatched detail.
+            boolean retryDetail = packetRechecks && lastHit.isEmpty() && !scheduled
+                    && SystemClock.elapsedRealtime() - packetStartedMs > PACKET_REARM_MS
+                    && CapturePolicy.packetDetail(cls);
+            if (retryDetail || windowId != event.getWindowId() || !foreground.equals(pkg) || !scene.equals(cls)) {
                 resetWindow();
                 foreground = pkg;
                 scene = cls;
@@ -171,6 +183,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean packet = CapturePolicy.packetDetail(scene);
         if (packet && !packetRechecks && lastHit.isEmpty()) {
             packetRechecks = true;
+            packetStartedMs = SystemClock.elapsedRealtime();
             if (cfg.isDebugLogEnabled()) new AutobkStore(this).log("PACKET_OPEN");
             long ticket = generation;
             for (long delay : PACKET_RECHECK_MS) {
@@ -194,7 +207,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         String pkg = foreground;
         lastNodeParseMs = SystemClock.elapsedRealtime();
         List<String> lines = new ArrayList<>();
-        if (!readWindow(cfg.isNodeCaptureEnabled() ? lines : null, refresh)) return;
+        if (!readWindow(cfg.isNodeCaptureEnabled() ? lines : null, refresh)) {
+            if (packetRechecks && !reportedWindowMiss && cfg.isDebugLogEnabled()) {
+                reportedWindowMiss = true;
+                new AutobkStore(this).log("PACKET_ROOT_UNAVAILABLE");
+            }
+            return;
+        }
         if (sensitive(lines)) {
             resetWindow();
             return;
@@ -331,6 +350,18 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                             .matches(".*(加载中|请稍候|处理中).*");
                                     if (CapturePolicy.packetDetail(cls)) schedule(ticket, 1050);
                                     else if (loading && elapsed < 1800) schedule(ticket, 750);
+                                } else if (attempts == 2 && CapturePolicy.packetDetail(cls)
+                                        && android.text.TextUtils.join("", lines).replaceAll("\\s+", "").contains("红包")) {
+                                    // A drawn amount can arrive without a final accessibility event.
+                                    // Leave scheduled=false so a fresh activity event can supersede this read.
+                                    long age = SystemClock.elapsedRealtime() - packetStartedMs;
+                                    mainHandler.postDelayed(() -> {
+                                        if (ticket != generation || scheduled || !lastHit.isEmpty() || attempts != 2) return;
+                                        if (valid(ticket)) {
+                                            new AutobkStore(AutobkAccessibilityService.this).log("PACKET_LATE_READ");
+                                            schedule(ticket, 0);
+                                        }
+                                    }, Math.max(1050L, PACKET_FINAL_READ_MS - age));
                                 }
                             }));
                     });

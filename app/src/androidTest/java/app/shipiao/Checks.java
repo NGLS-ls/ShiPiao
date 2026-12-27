@@ -167,6 +167,37 @@ public class Checks extends Instrumentation {
         check("OK".equals(result), "red packet OCR " + result);
     }
 
+    private void checkPacketBillImage() throws Exception {
+        Bitmap bmp=Bitmap.createBitmap(1080,2408,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(bmp);
+        c.drawColor(Color.WHITE);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.BLACK);
+        p.setTextSize(46);
+        c.drawText("微信红包-发给测试",310,525,p);
+        p.setTextSize(96);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        c.drawText("-0.05",425,670,p);
+        p.setTypeface(Typeface.DEFAULT);
+        p.setTextSize(40);
+        String[] keys={"当前状态","红包详情","支付时间","支付方式","交易单号","商户单号"};
+        String[] values={"支付成功","恭喜发财","2026-12-25 12:30:00","零钱","42000000112233445566","8899000011112222"};
+        for(int i=0;i<keys.length;i++){
+            p.setColor(Color.GRAY); c.drawText(keys[i],70,920+i*90,p);
+            p.setColor(Color.BLACK); c.drawText(values[i],310,920+i*90,p);
+        }
+        BlockingQueue<String> answer=new LinkedBlockingQueue<>();
+        AutobkOcrEngine.recognize(getTargetContext(),bmp,true,(lines,elapsed,error)->{
+            String pkg=ParsedRecord.PKG_WECHAT;
+            ParsedRecord r=new RuleEngine().parse(new CaptureEvent(pkg,"SelectedPacketImage",lines,
+                    ParsedRecord.CH_IMAGE,System.currentTimeMillis()),java.util.Collections.singleton(pkg));
+            answer.offer(r!=null && r.isPacket() && r.amountFen==5 && ParsedRecord.TYPE_EXPENSE.equals(r.type)
+                    && !CapturePolicy.mayAutoCommit(r) ? "OK" : "synthetic bill: "+lines);
+        });
+        String result=answer.poll(30, TimeUnit.SECONDS);
+        check("OK".equals(result),"packet bill OCR "+result);
+    }
+
     @Override public void onStart(){
         Bundle result=new Bundle();
         String space="assistant-fixture-"+System.nanoTime();
@@ -179,6 +210,7 @@ public class Checks extends Instrumentation {
             checkLedgerRouting();
             checkPacketOcr(true);
             checkPacketOcr(false);
+            checkPacketBillImage();
             client.send("0","本机");
             check(last==null&&replies.take().contains("联网开关"),"disabled");
             String key="fixture-token";
@@ -199,7 +231,7 @@ public class Checks extends Instrumentation {
             status=401;client.send("2","fixture");check(replies.take().contains("API Key"),"401");
             status=429;client.send("3","fixture");check(replies.take().contains("额度"),"429");
             client.forget("compatible");check(!prefs.contains("compatible.secret")&&!prefs.getBoolean("enabled",true),"delete");
-            result.putString("checks","PASS: window event delivery config, confirmation UI, ledger routing, merchant binding, backlog, diagnostic privacy, red packet ML Kit OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
+            result.putString("checks","PASS: window event delivery config, confirmation UI, ledger routing, merchant binding, backlog, diagnostic privacy, red packet and bill ML Kit OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
             code=Activity.RESULT_OK;
         }catch(Throwable e){result.putString("checks","FAIL "+e.toString());}
         finally{client.close();getTargetContext().deleteSharedPreferences(space);finish(code,result);}

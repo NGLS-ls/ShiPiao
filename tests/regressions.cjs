@@ -11,6 +11,8 @@ vm.runInNewContext(scripts.join('\n') + '\n(' + fixture.toString() + ')()', {
   Date: FixedDate, assert, esc: String, money: String, join: (xs, fn) => xs.map(fn).join(''),
 });
 function fixture() {
+  assert.match(explainCaptureLog('23:23:54 [PACKET_OCR_MISS]'), /已读到文字/);
+  assert.equal(explainCaptureLog('23:23:54 [OTHER_TAG]'), '23:23:54 [OTHER_TAG]');
   book = initial(false);
   const packet = {title:'收到微信红包', amount:18.5, accountId:'wx', category:'gift'};
   for (const query of ['18.50', '18.5', '微信红包']) assert.ok(matchesSearch(packet, query));
@@ -40,6 +42,11 @@ function fixture() {
   const cfg = {enabled:true, ready:true, wx:true, wxVersion:'', notify:true, listener:true};
   assert.equal(ready(cfg), false);
   assert.equal(ready({...cfg, wxVersion:'8', wxTrusted:true}), false);
-  assert.equal(ready({...cfg, wxVersion:'8', wxTrusted:true, connected:true}), true);
+  const listener = {...cfg, wxVersion:'8', wxTrusted:true, connected:true, ocr:true};
+  assert.equal(ready(listener), true);
+  assert.equal(captureStatus(listener), '仅通知可用');
+  assert.equal(captureStatus({...listener, a11y:true}), '页面 OCR 可用');
+  assert.equal(captureStatus({...listener, a11y:true, ocr:false, nodes:true}), '页面文字可用');
+  assert.equal(captureStatus({...listener, enabled:false}), '已暂停');
 }
 console.log('Amount search, category references, annual comparison and capture readiness passed.');

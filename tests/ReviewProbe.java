@@ -139,6 +139,32 @@ public class ReviewProbe {
       row("P22","toast must not trigger","none",p(W,detail,ch,T,"已记账: ¥1.00 （社交）","红包金额1.00元，等待对方领取"));
       row("P10","expired","none",p(W,detail,ch,T,"发出的红包","1个红包共8.88元","已过期"));
     }
+    String[] bill={"微信红包-发给测试用户","-0.05","当前状态","支付成功","红包详情","支付时间",
+        "2026-12-25 12:30:00","支付方式","零钱","交易单号","42000000112233445566","商户单号","9999000011112222"};
+    String selected="SelectedPacketImage";
+    ParsedRecord image=p(W,selected,CH_IMAGE,T,bill);
+    row("B01","selected payment receipt","expense/CNY/5",image);
+    row("B02","never auto-post selected receipt","false",CapturePolicy.mayAutoCommit(image));
+    row("B03","bill keeps transaction ID","42000000112233445566",image.tradeNo);
+    row("B04","bill keeps transaction time","true",image.timestampMs < T);
+    row("B05","native bill","expense/CNY/5",p(W,"WalletBillDetailUI",O,T,bill));
+    row("B06","webview remains excluded","none",p(W,"MMWebViewUI",O,T,bill));
+    row("B07","manual detail","expense/CNY/5",p(W,selected,CH_IMAGE,T,"小明的红包","红包金额0.05元,等待对方领取"));
+    row("B08","manual receipt with group amounts","income/CNY/5",p(W,selected,CH_IMAGE,T,"微信红包","0.05元","已存入零钱","3个红包共88.00元"));
+    row("B09","receipt keys","true",image.isPacket() && "social".equals(image.category));
+    String[] alt=bill.clone();
+    alt[1]="+0.05";
+    row("B10","outgoing ambiguous sign","none",p(W,selected,CH_IMAGE,T,alt));
+    alt[1]="-0.05"; alt[3]="已退款";
+    row("B11","refunded bill","none",p(W,selected,CH_IMAGE,T,alt));
+    alt[3]="支付成功"; alt[4]="红包封面";
+    row("B12","missing receipt field","none",p(W,selected,CH_IMAGE,T,alt));
+    alt[4]="红包详情"; alt[0]="微信红包-来自好友";
+    row("B13","source conflicts with sign","none",p(W,selected,CH_IMAGE,T,alt));
+    row("B14","no live WebView screenshots","false",CapturePolicy.allowScreenshot(W,"MMWebViewUI"));
+    alt=bill.clone(); alt[7]="支付万式";
+    row("B15","grey label OCR","expense/CNY/5",p(W,selected,CH_IMAGE,T,alt));
+    row("B16","typo only for OCR","none",p(W,"WalletBillDetailUI",N,T,alt));
     row("P38","same window child pane","true",CapturePolicy.paneUpdate("android.widget.FrameLayout"));
     row("P39","generic view pane","true",CapturePolicy.paneUpdate("android.view.View"));
     row("P40","pane alone cannot authorize","false",CapturePolicy.allowedScene(W,"android.widget.FrameLayout"));
