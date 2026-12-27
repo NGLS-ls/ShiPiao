@@ -37,8 +37,59 @@ public class ReviewProbe {
     String doc="{\"status\":\"update_available\",\"latest_version\":\"1.0.3\","+field+"}";
     return String.valueOf(RelayHubUpdateCore.evaluateCheckResponse(200,doc,"1.0.2").get("status"));
   }
+  static BillImageParser scan(String... lines){
+    return BillImageParser.parse(List.of(lines),e,T);
+  }
+  static void screenshots() throws Exception {
+    String month="2026年12月 支出¥23.26 收入¥20.17", day="12月26日 ";
+    BillImageParser bills=scan("账单","筛选交易 查找交易 收支统计",month,
+      "微信红包发给朋友 -1.40","12月27日 04:44","微信红包-发给朋友 -0.08","12月27日04:20",
+      "微信红包发给朋友 -0.06","12月27日04:12","微信红包-来自朋友 +0.06","12月27日 04:12",
+      "微信红包-发给朋友 -0.05",day+"23:19","微信红包-发给朋友 -0.01",day+"22:55",
+      "微信红包-发给朋友 -0.50",day+"09:32","微信红包发给朋友 -1.00",day+"09:30","微信红包-发给朋友 -0.01");
+    row("IMG01","only complete rows","8",bills.rows.size());
+    row("IMG02","incomplete item","1",bills.skipped);
+    row("IMG03","income at same minute","income/CNY/6",bills.rows.get(3));
+    row("IMG04","debit at same minute","expense/CNY/6",bills.rows.get(2));
+    row("IMG05","expense sum","310",bills.rows.stream().filter(r->r.type.equals(TYPE_EXPENSE)).mapToLong(r->r.amountFen).sum());
+    row("IMG06","date from section","2026-12-26T09:30:00.000",LedgerCodec.formatIso(bills.rows.get(7).timestampMs));
+    File f=ledger("imagebatch","[]");
+    for(ParsedRecord r:bills.rows){
+      if(CapturePolicy.mayAutoCommit(r) || !LedgerCodec.appendRecordToFile(f,r,true).success)throw new AssertionError("image write");
+    }
+    row("IMG07","batch ledger","8",list(f,"txns").size());
+    row("IMG08","balance","-3.04",((Map<?,?>)list(f,"methods").get(0)).get("balance"));
+    ParsedRecord replay=scan(month,"微信红包发给朋友 -1.00",day+"09:30").rows.get(0);
+    row("IMG09","reimport same minute","true",LedgerCodec.hasSimilar(f,replay,10000));
+    ParsedRecord separate=scan(month,"微信红包发给朋友 -1.00",day+"09:31").rows.get(0);
+    row("IMG10","two distinct same-value gifts","false",LedgerCodec.hasSimilar(f,separate,10000));
+    ParsedRecord receipt=scan("微信红包发给朋友","-1.00","当前状态 支付成功","红包详情 查看",
+        "支付时间 2026年12月26日09:30:43","支付方式 零钱","交易单号 1234567890123 456789012345678901","23456","商户单号 1234567890000").rows.get(0);
+    row("IMG11","wrapped trade ID","123456789012345678901234567890123456",receipt.tradeNo);
+    row("IMG12","receipt time","2026-12-26T09:30:43.000",LedgerCodec.formatIso(receipt.timestampMs));
+    row("IMG13","list-detail overlap","true",LedgerCodec.hasSimilar(f,receipt,10000));
+    row("IMG14","summary excluded","0",scan("账单",month,"合计 -23.26",day+"12:00").rows.size());
+    row("IMG15","not a valid time","0",scan("账单",month,"门店 -2.99",day+"09:301").rows.size());
+    row("IMG16","bad date","0",scan("账单","2026年2月","门店 -9.99","2月30日 13:00").rows.size());
+    row("IMG17","conflicting sign","0",scan("账单",month,"微信红包-来自小明 -0.01",day+"12:00").rows.size());
+    row("IMG18","failed status","0",scan("账单",month,"商家 交易失败 -50.00",day+"12:00").rows.size());
+    BillImageParser shops=scan("支付宝账单","星巴克 -28.00","12-25 16:05","工资 +1,234.56","12-25 12:08");
+    row("IMG19","ordinary merchants","2",shops.rows.size());
+    row("IMG20","account source",A,shops.rows.get(0).sourcePkg);
+    row("IMG21","merchant category","drink",shops.rows.get(0).category);
+    row("IMG22","salary","income/CNY/123456",shops.rows.get(1));
+    row("IMG23","payment detail","expense/CNY/1850",scan("微信支付","支付成功","¥18.50","商户名称：咖啡店").rows.get(0));
+    row("IMG24","alipay detail","expense/CNY/1850",scan("支付宝","付款成功","¥18.50","商家名称：咖啡店").rows.get(0));
+    row("IMG25","direct packet","income/CNY/5",scan("朋友的红包","0.05.","已存入零钱,可用于发红包").rows.get(0));
+    row("IMG26","no live list expansion","none",p(W,"WalletBillListUI",O,T,"账单",month,"门店 -1.00",day+"09:30"));
+    row("IMG27","unknown source","local.image",scan("账单","商店 -3.50","2026-12-25 12:00").rows.get(0).sourcePkg);
+    row("IMG28","no footer without amount","0",scan("账单","账户余额 ¥525.00",day+"15:21").rows.size());
+    row("IMG29","inconsistent fallback","false",bills.canReplaceWith(shops));
+    row("IMG30","ignore partial row","0",scan("账单","微信红包-来自小明 +2.00").rows.size());
+  }
   public static void main(String[] args)throws Exception {
     TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
+    screenshots();
     String pay="支付成功", money="¥18.50",ex="expense/CNY/1850",wx="WalletPayUI",ap="PaySuccessActivity";
 
     row("S01","outside whitelist","none",n("example.other","微信支付",pay+money));

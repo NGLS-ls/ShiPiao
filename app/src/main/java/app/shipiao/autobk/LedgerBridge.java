@@ -414,7 +414,7 @@ public final class LedgerBridge {
                 store.log("HISTORY_ERR");
             if (!result.duplicate) store.log("LEDGER");
             if (!result.duplicate && !record.merchant.isEmpty()) {
-                if (learn) cfg.rememberMerchantRule(targetId, record.sourcePkg, record.eventKind(), record.merchant,
+                if (learn && !ParsedRecord.CH_IMAGE.equals(record.channel)) cfg.rememberMerchantRule(targetId, record.sourcePkg, record.eventKind(), record.merchant,
                         record.category, result.accountId, record.title);
             }
             cb = listener;

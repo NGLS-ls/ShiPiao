@@ -125,9 +125,9 @@ function autoPage() {
           cfg.pending ? cfg.pending + ' 笔待核对' : '查看全部',
           historyPage,
         ) + line(icon('tag') + ' 商户记忆', cfg.rules + ' 条', rulesPage) +
-          line(icon('upload') + ' 微信红包截图补记', '选择图片', () => Automation.pickPacketImage()),
+          line(icon('upload') + ' 账单截图补记', '可多选', () => Automation.pickBillImages()),
       ) +
-      '<p>微信网页账单无法自动截图时，可选择完整的红包详情或账单截图，也可从系统截图分享至「拾票 · 红包识别」。本机识别，确认后入账。</p>' +
+      '<p>选择微信、支付宝等账单列表或详情截图，也可分享至「拾票 · 账单识别」。本机逐笔识别，核对后批量入账。</p>' +
       (cfg.enabled && (cfg.nodes || cfg.ocr) && !cfg.a11y
         ? card(line('页面识别已暂停', '连接无障碍服务', () => Automation.permission('a11y')))
         : '') +

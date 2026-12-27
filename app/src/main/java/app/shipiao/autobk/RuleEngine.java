@@ -102,7 +102,7 @@ public final class RuleEngine {
             "(?:支付时间|交易时间|创建时间|转账时间|收款时间|付款时间|退款时间|扣款时间|完成时间|下单时间|发出时间|领取时间)\\s*[:：]?\\s*(.*)$");
 
     private static final Pattern FULL_DATE_TIME = Pattern.compile(
-            "(20\\d{2})\\s*[-/年.]\\s*(\\d{1,2})\\s*[-/月.]\\s*(\\d{1,2})\\s*日?\\s+(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:\\s*[:：]\\s*(\\d{2}))?");
+            "(20\\d{2})\\s*[-/年.]\\s*(\\d{1,2})\\s*[-/月.]\\s*(\\d{1,2})\\s*(?:日\\s*|\\s+)(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:\\s*[:：]\\s*(\\d{2}))?");
 
     private static final Pattern SHORT_DATE_TIME = Pattern.compile(
             "(?<!\\d)(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日\\s+(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:\\s*[:：]\\s*(\\d{2}))?");
@@ -239,6 +239,16 @@ public final class RuleEngine {
             }
         }
 
+        if (isOcr) {
+            // Join numeric continuations only under an explicit transaction-ID label.
+            for (int i=0; i<lines.size(); i++) {
+                String line = lines.get(i).replaceAll("\\s+", "");
+                if (!line.matches("^[|丨]?(交易单号|交易号|流水号)[:：]?\\d*$")) continue;
+                if (i+1<lines.size() && lines.get(i+1).trim().matches("[0-9 ]+"))
+                    line += lines.remove(i+1).replace(" ", "");
+                lines.set(i, line);
+            }
+        }
         String joined = joinLines(lines);
 
         // 1. Block our own overlay/toast text and obvious non-payment screens (e.g. Discord/URLs).
@@ -279,7 +289,11 @@ public final class RuleEngine {
         boolean isNeutralTransfer = containsAny(joined,
                 "零钱通转入", "零钱通转出", "转入零钱通", "转出到零钱", "零钱充值", "充值成功", "零钱提现", "提现成功", "已发起提现");
         boolean image = ParsedRecord.CH_IMAGE.equals(event.channel);
-        boolean detail = image || CapturePolicy.packetDetail(event.className);
+        boolean detail = CapturePolicy.packetDetail(event.className)
+                || (image && ("SelectedPacketImage".equals(event.className)
+                    || containsAny(joined, "红包", "紅包")
+                    || (!isBillDetail && !containsAny(joined, "收款成功", "收款到账", "支付成功")
+                        && containsAny(joined, "已存入零钱", "已存入零线"))));
         // A user-selected image is never a live payment event. A bill must pass the
         // dedicated schema; do not fall through to ordinary packet totals on failure.
         if ((image || CapturePolicy.allowedScene(event.packageName, event.className))
@@ -665,7 +679,7 @@ public final class RuleEngine {
                 .trim();
     }
 
-    private static List<String> normalizeLines(List<String> raw, boolean isOcr) {
+    static List<String> normalizeLines(List<String> raw, boolean isOcr) {
         List<String> out = new ArrayList<String>();
         for (String line : raw) {
             String s = normalizeOne(line);
@@ -1072,6 +1086,17 @@ public final class RuleEngine {
             return (cat == null || cat.isEmpty()) ? null : new MerchantRule(cat, "", "");
         }
         return null;
+    }
+
+    ParsedRecord imageRow(String pkg, String title, long fen, boolean income, long at, long captured) {
+        String type = income ? ParsedRecord.TYPE_INCOME : ParsedRecord.TYPE_EXPENSE;
+        boolean packet = title.startsWith("微信红包");
+        String merchant = packet ? "微信红包" : title;
+        MerchantRule memory = lookupMerchantRule(merchant, type);
+        String category = resolveCategory(merchant, title, type, packet ? (income ? "redpacket" : "social") : null, memory);
+        String source = ParsedRecord.PKG_WECHAT.equals(pkg) ? "微信" : ParsedRecord.PKG_ALIPAY.equals(pkg) ? "支付宝" : "账单截图";
+        return new ParsedRecord("ab-"+UUID.randomUUID(),pkg,source,type,fen,"CNY",merchant,title,category,"","",
+                ParsedRecord.CH_IMAGE,"",at,75,ParsedRecord.STATUS_PENDING,rememberedAccount(pkg,memory),false,"",captured,false);
     }
 
     private String resolveCategory(String merchant, String joined, String type, String forcedCategory, MerchantRule memRule) {

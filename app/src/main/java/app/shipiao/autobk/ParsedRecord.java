@@ -183,6 +183,12 @@ public final class ParsedRecord {
                 ledgerId, capturedAtMs, verifiedPayment);
     }
 
+    public ParsedRecord withImageTime(long at) {
+        if(!CH_IMAGE.equals(channel))throw new IllegalStateException("Only imports support date editing");
+        return new ParsedRecord(id,sourcePkg,sourceName,type,amountFen,currency,merchant,title,category,
+                note,tradeNo,channel,rawSummary,at,confidence,status,accountId,possibleDuplicate,ledgerId,capturedAtMs,false);
+    }
+
     public ParsedRecord withAccountId(String newAccountId) {
         return new ParsedRecord(
                 id,
@@ -376,7 +382,7 @@ public final class ParsedRecord {
 
     public static String channelLabel(String channel) {
         if (CH_NOTIFICATION.equals(channel)) return "通知栏";
-        if (CH_IMAGE.equals(channel)) return "手选截图";
+        if (CH_IMAGE.equals(channel)) return "账单截图";
         if (CH_OCR.equals(channel)) return "端侧OCR";
         return "无障碍节点";
     }

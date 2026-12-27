@@ -190,94 +190,15 @@ final class AutomationPanel {
         parse(alipay?ParsedRecord.PKG_ALIPAY:ParsedRecord.PKG_WECHAT,
             Arrays.asList(text.split("\\r?\\n")),ParsedRecord.CH_ACCESSIBILITY,"文本识别");
     }
-    static final int PICK_PACKET = 12;
-
-    @JavascriptInterface public void pickPacketImage(){
+    static final int PICK_BILLS = 12;
+    @JavascriptInterface public void pickBillImages(){
         host.runOnUiThread(()->{
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
-            try { host.startActivityForResult(pick, PICK_PACKET); }
-            catch (ActivityNotFoundException e) { imageMessage("未找到图片选择器"); }
-        });
-    }
-
-    private void imageMessage(String text){
-        host.runOnUiThread(()->{
-            if(!host.isFinishing() && !host.isDestroyed()) Toast.makeText(host,text,Toast.LENGTH_LONG).show();
-        });
-    }
-
-    void readPacketImage(Uri uri){
-        if(!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())){
-            imageMessage("请从系统选择器选择截图");
-            return;
-        }
-        final String ledger = LedgerBridge.resolveWritableLedgerId(host,cfg.getDefaultLedgerId());
-        imageMessage("正在本机识别微信红包截图");
-        new Thread(()->{
-            try{
-                ImageDecoder.Source src = ImageDecoder.createSource(host.getContentResolver(),uri);
-                Bitmap image = ImageDecoder.decodeBitmap(src,(decoder,info,source)->{
-                    int side = Math.max(info.getSize().getWidth(),info.getSize().getHeight());
-                    if (side > 3200) decoder.setTargetSampleSize((side + 3199) / 3200);
-                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                });
-                AutobkOcrEngine.recognize(host,image,true,(lines,elapsed,error)->{
-                    if(error!=null){imageMessage("截图识别失败，请稍后重试");return;}
-                    String pkg=ParsedRecord.PKG_WECHAT;
-                    ParsedRecord record=new RuleEngine(cfg.getMerchantMemory(pkg)).parse(
-                            new CaptureEvent(pkg,"SelectedPacketImage",lines,ParsedRecord.CH_IMAGE,
-                                    System.currentTimeMillis()), Collections.singleton(pkg));
-                    if(record==null || !record.isPacket()){
-                        imageMessage("未识别到明确金额和收支方向，请选择完整的微信红包详情或已到账、支付成功的红包账单");
-                        return;
-                    }
-                    final ParsedRecord candidate = record.withLedgerId(ledger);
-                    new Thread(()->reviewPacketImage(candidate), "shipiao-packet-review").start();
-                });
-            }catch(Exception e){imageMessage("无法读取这张图片，请重新选择截图");}
-        },"shipiao-packet-image").start();
-    }
-
-    // This explicit import must not require live capture permissions or silently post a bill.
-    private void reviewPacketImage(ParsedRecord record){
-        if(host.isFinishing() || host.isDestroyed()) return;
-        boolean pendingMatch = false;
-        String pendingReviewId = null;
-        for(ParsedRecord existing:store.loadAll()){
-            if (existing.isPacket() && ParsedRecord.STATUS_PENDING.equals(existing.status)
-                    && record.ledgerId.equals(existing.ledgerId) && record.type.equals(existing.type)
-                    && record.amountFen == existing.amountFen
-                    && (record.tradeNo.isEmpty() || existing.tradeNo.isEmpty())
-                    && Math.abs(record.capturedAtMs-existing.capturedAtMs) <= 86_400_000L) pendingMatch=true;
-            if(!record.tradeNo.isEmpty() && record.dedupKey().equals(existing.dedupKey())){
-                if(ParsedRecord.STATUS_SAVED.equals(existing.status)){
-                    imageMessage("同一交易单号已经入账");
-                    return;
-                }
-                if(ParsedRecord.STATUS_PENDING.equals(existing.status) && pendingReviewId == null){
-                    pendingReviewId = existing.id;
-                }
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+            try { host.startActivityForResult(pick,PICK_BILLS); }
+            catch (ActivityNotFoundException missing) {
+                Toast.makeText(host,"未找到图片选择器",Toast.LENGTH_LONG).show();
             }
-        }
-        if(pendingReviewId != null){
-            final String targetId = pendingReviewId;
-            host.runOnUiThread(()->{
-                if(!host.isFinishing() && !host.isDestroyed()) review(targetId);
-            });
-            return;
-        }
-        boolean similar;
-        try {
-            similar=LedgerCodec.hasSimilar(LedgerBridge.file(host,record.ledgerId),record,
-                    cfg.getDedupWindowSeconds()*1000L);
-        } catch(Exception unavailable) { similar=true; }
-        if(!store.upsert(record.withPossibleDuplicate(similar || pendingMatch))){
-            imageMessage("待确认记录保存失败");
-            return;
-        }
-        host.runOnUiThread(()->{
-            if(!host.isFinishing() && !host.isDestroyed()) review(record.id);
         });
     }
 

@@ -60,10 +60,19 @@ public final class ConfirmUiBuilder {
     }
 
     public static View buildCard(Context ctx, ParsedRecord record, Listener listener) {
-        return new ConfirmUiBuilder(ctx, record, listener).card;
+        return new ConfirmUiBuilder(ctx, record, listener, false).card;
     }
 
-    private ConfirmUiBuilder(Context ctx, ParsedRecord record, Listener listener) {
+    static View imageEditor(Context ctx, ParsedRecord record, Listener listener) {
+        ConfirmUiBuilder ui = new ConfirmUiBuilder(ctx,record,listener,true);
+        ui.confirm.setText("保存修改");
+        ui.ignore.setText("取消");
+        ui.later.setVisibility(View.GONE);
+        ui.expand(true);
+        return ui.card;
+    }
+
+    private ConfirmUiBuilder(Context ctx, ParsedRecord record, Listener listener, boolean batchEdit) {
         this.ctx = ctx;
         this.record = record;
         this.listener = listener;
@@ -71,7 +80,7 @@ public final class ConfirmUiBuilder {
         ledgers = LedgerBridge.listWritableLedgers(ctx);
         String target = record.ledgerId.isEmpty() ? cfg.getDefaultLedgerId() : record.ledgerId;
         boolean missing = !target.equals(LedgerBridge.resolveWritableLedgerId(ctx, target));
-        pickLedger = missing || cfg.isPickLedgerOnConfirmEnabled();
+        pickLedger = !batchEdit && (missing || cfg.isPickLedgerOnConfirmEnabled());
         type = record.type;
         category = record.category;
         loadLedger(missing ? "" : target);
@@ -425,7 +434,7 @@ public final class ConfirmUiBuilder {
         return b;
     }
 
-    private static String resolveInitialAccountId(ParsedRecord record, List<LedgerCodec.AccountOption> accounts) {
+    static String resolveInitialAccountId(ParsedRecord record, List<LedgerCodec.AccountOption> accounts) {
         if (accounts == null || accounts.isEmpty()) {
             return record.accountId == null ? "" : record.accountId;
         }

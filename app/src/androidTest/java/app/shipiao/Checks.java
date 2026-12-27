@@ -39,7 +39,9 @@ public class Checks extends Instrumentation {
         Intent share=new Intent(Intent.ACTION_SEND).setType("image/png").setPackage(app.getPackageName());
         android.content.pm.ResolveInfo target=app.getPackageManager().resolveActivity(share,
                 android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
-        check(target!=null && target.activityInfo.name.endsWith(".PacketImageShare"), "single image share");
+        check(target!=null && target.activityInfo.name.endsWith(".BillImageShare"), "single image share");
+        share.setAction(Intent.ACTION_SEND_MULTIPLE);
+        check(share.resolveActivity(app.getPackageManager())!=null,"multiple bill images");
         share.setType("text/plain");
         check(share.resolveActivity(app.getPackageManager())==null, "no text sharing");
     }

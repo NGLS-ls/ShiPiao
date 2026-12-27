@@ -341,9 +341,28 @@ public final class LedgerCodec {
         return appendRecordToFile(ledgerFile, record, updateBalance, false, 10_000L);
     }
 
+    static boolean distinctImageIds(String a,String b) {
+        // Older OCR imports may contain only the first line of a wrapped number.
+        return !a.isEmpty() && !b.isEmpty() && !a.startsWith(b) && !b.startsWith(a);
+    }
+
     static boolean similar(Map<?, ?> txn, ParsedRecord record, long windowMs) {
-        if (!record.tradeNo.isEmpty() && !String.valueOf(txn.get("tradeNo")).isEmpty()
-                && txn.get("tradeNo") != null) return false;
+        String priorNo=txn.get("tradeNo") instanceof String ? (String)txn.get("tradeNo") : "";
+        if (!record.tradeNo.isEmpty() && !priorNo.isEmpty()
+                && (!ParsedRecord.CH_IMAGE.equals(record.channel)
+                    || distinctImageIds(record.tradeNo,priorNo))) return false;
+        // Historical list rows are scanned together. Compare their transaction minute,
+        // not the import time, or two same-value purchases hours apart collide.
+        if (ParsedRecord.CH_IMAGE.equals(record.channel) && record.timestampMs != record.capturedAtMs) {
+            String minute = formatIso(record.timestampMs).substring(0,16);
+            if (String.valueOf(txn.get("time")).startsWith(minute)
+                    && record.eventKind().equals(txn.get("eventKind")!=null?txn.get("eventKind"):txn.get("type"))
+                    && record.currency.equals(txn.get("currency"))
+                    && txn.get("amount") instanceof Number
+                    && Math.round(((Number)txn.get("amount")).doubleValue()*100)==record.amountFen)
+                return true;
+            if (Boolean.TRUE.equals(txn.get("datedImage"))) return false;
+        }
         // Packet detail pages often expose no ID. Reopening a receipt should prompt,
         // without discarding a legitimate second gift of the same amount.
         if (record.isPacket() && Boolean.TRUE.equals(txn.get("wechatPacket"))) windowMs = 86_400_000L;
@@ -445,6 +464,8 @@ public final class LedgerCodec {
                 txn.put("sourcePkg", record.sourcePkg);
                 txn.put("eventKind", record.eventKind());
                 if (record.isPacket()) txn.put("wechatPacket", true);
+                if (ParsedRecord.CH_IMAGE.equals(record.channel) && record.timestampMs != record.capturedAtMs)
+                    txn.put("datedImage", true);
 
                 String txnErr = validateTxn(txn);
                 if (txnErr != null) {
