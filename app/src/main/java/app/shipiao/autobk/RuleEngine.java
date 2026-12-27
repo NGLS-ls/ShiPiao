@@ -5,9 +5,11 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -234,8 +236,11 @@ public final class RuleEngine {
                 && (image || CapturePolicy.packetDetail(event.className))) {
             // Correct labels only on a complete outgoing detail line. Never guess digits.
             for (int i = 0; i < lines.size(); i++) {
-                Matcher receipt = OCR_PACKET_WAITING.matcher(lines.get(i).replaceAll("\\s+", ""));
-                if (receipt.matches()) lines.set(i, "红包金额" + receipt.group(1) + "元,等待对方领取");
+                String compact = lines.get(i).replaceAll("\\s+", "");
+                if (compact.matches("^[|丨]?已存入雯钱,?可用于发[红紅]包[>〉]?$"))
+                    lines.set(i, "已存入零钱,可用于发红包");
+                Matcher receipt = OCR_PACKET_WAITING.matcher(compact);
+                if (receipt.matches()) lines.set(i, "红包金额" + receipt.group(1).replace(',', '.') + "元,等待对方领取");
             }
         }
 
@@ -399,18 +404,67 @@ public final class RuleEngine {
     }
 
     // Correct observed low-contrast label errors only on a complete outgoing line.
-    private static final Pattern OCR_PACKET_WAITING = Pattern.compile(
-            "^[|丨]?红包(?:[金全][额額]|金颜)[:：]?[¥￥]?(" + NUMBER + ")元,?等[待侍]对方领取$");
+    private static final String WAITING_PREFIX = "^[|丨]?红包[金全][额額颜]";
+    private static final String WAITING_AMOUNT = "[:：]?[¥￥]?(\\d{1,8}[.,]\\d{2})元[,，]?等[待侍传]对方[领領]取$";
+    private static final Pattern OCR_PACKET_WAITING = Pattern.compile(WAITING_PREFIX + WAITING_AMOUNT);
+    // A gray digit may merge with 额, sometimes producing an extra 額 instead.
+    static final Pattern WAITING_ROW = Pattern.compile(WAITING_PREFIX + "額?" + WAITING_AMOUNT);
+
+    static List<String> verifyWaiting(List<String> base, String raw, List<String> readings) {
+        int pos = base.indexOf(raw);
+        Matcher first = WAITING_ROW.matcher(raw.replace(" ", ""));
+        if (pos < 0 || pos != base.lastIndexOf(raw) || !first.matches() || readings.size() > 4)
+            return Collections.emptyList();
+        String original = first.group(1).replace(',', '.');
+        Map<String, Integer> votes = new java.util.HashMap<>();
+        for (String line : readings) {
+            Matcher read = OCR_PACKET_WAITING.matcher(line.replace(" ", ""));
+            if (read.matches()) votes.merge(read.group(1).replace(',', '.'), 1, Integer::sum);
+        }
+        // Require a majority of the four scales to restore a missing leading digit.
+        // Never change a digit or choose between conflicting transactions.
+        if (votes.isEmpty()) return Collections.emptyList();
+        Map.Entry<String, Integer> best = Collections.max(votes.entrySet(), Map.Entry.comparingByValue());
+        String accepted = best.getKey();
+        if (accepted.equals(original)) {
+            if (best.getValue() < 2 || Collections.frequency(votes.values(), best.getValue()) > 1)
+                return Collections.emptyList();
+        } else if (best.getValue() < 3 || accepted.length() != original.length() + 1
+                || !accepted.endsWith(original)) return Collections.emptyList();
+        List<String> result = new ArrayList<>(base);
+        result.set(pos, "红包金额" + accepted + "元,等待对方领取");
+        return result;
+    }
+
     private static final Pattern PACKET_TOTAL = Pattern.compile(
             "(?:个红包共|红包总额|红包金额|发出金额|共计|共)[:：]?\\s*(?:[¥￥]?\\s*" + NUMBER + "\\s*/\\s*)?[¥￥]?\\s*(" + NUMBER + ")\\s*元?");
     private static final Pattern PERSONAL_AMOUNT = Pattern.compile(
             "^(?:你已领取|你领取了|我领取了|领取金额|收到金额|红包金额|已存入零钱)?[:：]?\\s*[¥￥]?\\s*(" + NUMBER + ")\\s*元?$");
 
-    // ML Kit sometimes sees the small 元 beside the gold amount as a second dot.
-    private static final Pattern RECEIVED_OCR_AMOUNT = Pattern.compile("^([0-9]{1,8}\\.\\d{2})\\.$");
-    private static final Pattern CLAIMED_TOTAL = Pattern.compile("^[|丨]?1个红包共(\\d{1,8}\\.\\d{2})元$");
-    private static final Pattern CLAIMED_ROW = Pattern.compile("^(?:[^\\d元¥￥]{0,32})(\\d{1,8}\\.\\d{2})元$");
+    // ML Kit sometimes sees the small 元 beside the gold amount as punctuation.
+    private static final Pattern RECEIVED_OCR_AMOUNT = Pattern.compile("^([0-9]{1,8}\\.\\d{2})(?:[.,-]|\\.\\.)$");
+    private static final Pattern GOLD_OCR_UNIT = Pattern.compile("^(\\d{1,8}\\.\\d{2})[Aa:]$");
+    // OCR may omit 共 or duplicate 元. Both amounts must still independently agree to the cent.
+    private static final Pattern CLAIMED_TOTAL = Pattern.compile("^[|丨]?1个红包共?(\\d{1,8}\\.\\d{2})元$");
+    private static final Pattern CLAIMED_ROW = Pattern.compile("^(?:[^\\d元¥￥]{0,32})(\\d{1,8}\\.\\d{2})(?:元{1,2}|テ元?)$");
     private static final Pattern CLAIMED_TIME = Pattern.compile("^(?:[01]?\\d|2[0-3]):[0-5]\\d$");
+    static final Pattern MISSING_PACKET_POINT = Pattern.compile("^[|丨]?1个红包共?(\\d{3,10})元$");
+
+    // Never infer cents by division. A second read must explicitly see a decimal, with
+    // identical digits, and the participant row must independently show the same amount.
+    static List<String> restorePacketPoint(List<String> base, String raw, List<String> reread) {
+        int pos = base.indexOf(raw);
+        if (pos < 0 || pos + 3 != base.size() || pos != base.lastIndexOf(raw) || reread.size() != 1) return base;
+        Matcher before = MISSING_PACKET_POINT.matcher(raw.replace(" ", ""));
+        Matcher after = CLAIMED_TOTAL.matcher(reread.get(0).replace(" ", ""));
+        Matcher row = CLAIMED_ROW.matcher(base.get(pos + 1).replace(" ", ""));
+        if (!before.matches() || !after.matches() || !row.matches()
+                || !before.group(1).equals(after.group(1).replace(".", ""))
+                || !row.group(1).equals(after.group(1))) return base;
+        List<String> repaired = new ArrayList<>(base);
+        repaired.set(pos, reread.get(0));
+        return repaired;
+    }
 
     // After a direct gift is claimed WeChat drops the outgoing label. Require the full
     // one-person layout, never a group total. The direction remains subject to review.
@@ -420,7 +474,7 @@ public final class RuleEngine {
         boolean header = false;
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i).replaceAll("\\s+", "");
-            Matcher total = CLAIMED_TOTAL.matcher(line);
+            Matcher total = CLAIMED_TOTAL.matcher(line.replace(',', '.'));
             if (total.matches()) {
                 if (!header || i + 3 != lines.size()) return null;
                 Matcher row = CLAIMED_ROW.matcher(lines.get(i + 1).replaceAll("\\s+", ""));
@@ -488,11 +542,14 @@ public final class RuleEngine {
                                             boolean incoming, boolean ocr) {
         long fen = 0;
         boolean listStarted = false;
+        boolean packetOcr = ocr && (CapturePolicy.packetDetail(event.className)
+                || ParsedRecord.CH_IMAGE.equals(event.channel));
         for (String line : lines) {
             String compact = line.replaceAll("\\s+", "");
             if (!incoming) {
                 Matcher total = PACKET_TOTAL.matcher(compact);
                 if (total.find()) {
+                    if (packetOcr && !total.group(1).matches("\\d{1,8}\\.\\d{2}")) return null;
                     long amount = parseYuanToFen(total.group(1));
                     if (amount <= 0 || (fen > 0 && fen != amount)) return null;
                     fen = amount;
@@ -503,14 +560,18 @@ public final class RuleEngine {
             if (containsAny(compact, "领取记录", "手气最佳", "个红包", "共计", "红包总额", "已抢完")
                     || compact.startsWith("已领取") || compact.startsWith("共")) listStarted = true;
             if (listStarted) continue;
-            if (incoming && ocr && (CapturePolicy.packetDetail(event.className)
-                    || ParsedRecord.CH_IMAGE.equals(event.channel))
+            if (incoming && packetOcr
                     && containsAny(text, "已存入零钱", "已存入零线")) {
                 Matcher gold = RECEIVED_OCR_AMOUNT.matcher(compact);
                 if (gold.matches()) compact = gold.group(1);
+                else if (containsAny(text, "可用于发红包", "可用于发紅包")) {
+                    Matcher unit = GOLD_OCR_UNIT.matcher(compact);
+                    if (unit.matches()) compact = unit.group(1);
+                }
             }
             Matcher mine = PERSONAL_AMOUNT.matcher(compact);
             if (!mine.matches() || !containsAny(compact, ".", "¥", "￥", "元")) continue;
+            if (packetOcr && !mine.group(1).matches("\\d{1,8}\\.\\d{2}")) return null;
             long amount = parseYuanToFen(mine.group(1));
             if (amount <= 0 || (fen > 0 && fen != amount)) return null;
             fen = amount;

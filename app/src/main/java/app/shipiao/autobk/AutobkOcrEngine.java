@@ -42,7 +42,6 @@ public final class AutobkOcrEngine {
     }
 
     private static volatile TextRecognizer recognizer;
-    private static volatile boolean initAttempted;
     private static volatile String initError;
     static final String BUSY_ERROR = "OCR正在处理中";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
@@ -68,8 +67,6 @@ public final class AutobkOcrEngine {
 
     public static synchronized boolean ensureInitialized(Context context) {
         if (recognizer != null) return true;
-        if (initAttempted && initError != null) return false;
-        initAttempted = true;
         try {
             Context appCtx = context.getApplicationContext();
             try {
@@ -96,12 +93,40 @@ public final class AutobkOcrEngine {
         return ensureInitialized(context);
     }
 
+    private static final AtomicBoolean warmed = new AtomicBoolean();
+
+    // Run once on the service worker after opt-in. No screen content, no BUSY slot.
+    static void warmUp(Context context) {
+        if (warmed.get() || !ensureInitialized(context) || !warmed.compareAndSet(false, true)) return;
+        Bitmap blank = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+        blank.eraseColor(Color.WHITE);
+        try {
+            recognizer.process(InputImage.fromBitmap(blank, 0)).addOnCompleteListener(task -> {
+                blank.recycle();
+                if (!task.isSuccessful()) warmed.set(false);
+            });
+        } catch (RuntimeException failure) {
+            blank.recycle();
+            warmed.set(false);
+        }
+    }
+
     /**
      * Runs bundled Chinese OCR asynchronously.
      * Always calls callback exactly once. Does NOT recycle caller's bitmap if caller still needs it
      * unless recycleBitmap is true.
      */
     public static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap, final Callback callback) {
+        recognize(context, bitmap, recycleBitmap, false, callback);
+    }
+
+    /** Takes ownership of a live packet frame. Keep the footer for refund and group guards. */
+    public static void recognizePacket(Context context, Bitmap bitmap, Callback callback) {
+        recognize(context, bitmap, true, true, callback);
+    }
+
+    private static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap,
+                                  final boolean packet, final Callback callback) {
         if (bitmap == null || bitmap.isRecycled()) {
             callback.onResult(Collections.<String>emptyList(), 0L, "位图为空");
             return;
@@ -148,7 +173,15 @@ public final class AutobkOcrEngine {
                 int topCrop = Math.round(baseBmp.getHeight() * 0.045f);
                 int bottomCrop = Math.round(baseBmp.getHeight() * 0.04f);
                 int cropH = Math.max(100, baseBmp.getHeight() - topCrop - bottomCrop);
-                ocrBmp = Bitmap.createBitmap(baseBmp, 0, topCrop, baseBmp.getWidth(), cropH);
+                if (packet && baseBmp.getWidth() < 900 && cropH < 3 * baseBmp.getWidth()) {
+                    // Preserve thin leading digits in the gray status line on low-resolution devices.
+                    int height = Math.round(cropH * 1080f / baseBmp.getWidth());
+                    ocrBmp = Bitmap.createBitmap(1080, height, Bitmap.Config.ARGB_8888);
+                    new Canvas(ocrBmp).drawBitmap(baseBmp, new Rect(0, topCrop, baseBmp.getWidth(), topCrop + cropH),
+                            new Rect(0, 0, 1080, height), new Paint(Paint.FILTER_BITMAP_FLAG));
+                } else {
+                    ocrBmp = Bitmap.createBitmap(baseBmp, 0, topCrop, baseBmp.getWidth(), cropH);
+                }
                 ownOcrBmp = true;
                 if (ownBase && !baseBmp.isRecycled()) baseBmp.recycle();
             } else {
@@ -171,10 +204,17 @@ public final class AutobkOcrEngine {
                             boolean roiHandedOff = false;
                             try {
                                 List<String> lines = groupByBaseline(result);
-                                final AmountCandidate candidate = findSuspiciousAmountBox(result);
+                                // The packet parser needs the original amount and its context. Avoid
+                                // the generic second OCR pass just because the amount uses a large font.
+                                final AmountCandidate candidate = packet ? packetAmountBox(result) : findSuspiciousAmountBox(result);
+                                boolean waiting = packet && candidate != null
+                                        && RuleEngine.WAITING_ROW.matcher(candidate.rawText.replace(" ", "")).matches();
+                                final List<String> fallback = waiting ? Collections.emptyList() : lines;
                                 if (candidate != null && safeBmp.getWidth() >= 400 && safeBmp.getHeight() >= 600) {
                                     // Second-pass zoomed high-contrast ROI re-read for large/glitched WeChat/Alipay amount digits
-                                    final Bitmap roiBmp = buildEnhancedRoi(safeBmp, candidate.box);
+                                    final Bitmap roiBmp = waiting ? waitingViews(safeBmp, candidate.box)
+                                            : packet ? packetSummary(safeBmp, candidate.box)
+                                            : buildEnhancedRoi(safeBmp, candidate.box);
                                     if (roiBmp != null) {
                                         roiHandedOff = true;
                                         final List<String> baseLines = lines;
@@ -198,7 +238,7 @@ public final class AutobkOcrEngine {
                                             public void run() {
                                                 if (!roiDone.compareAndSet(false, true)) return;
                                                 long elapsed = SystemClock.elapsedRealtime() - startMs;
-                                                callback.onResult(baseLines, elapsed, null);
+                                                callback.onResult(fallback, elapsed, null);
                                             }
                                         };
                                         try {
@@ -211,10 +251,14 @@ public final class AutobkOcrEngine {
                                                             long elapsed = SystemClock.elapsedRealtime() - startMs;
                                                             List<String> merged;
                                                             try {
-                                                                merged = mergeRoiAmount(baseLines, candidate.rawText, groupByBaseline(roiText));
+                                                                List<String> reread = groupByBaseline(roiText);
+                                                                merged = waiting ? RuleEngine.verifyWaiting(baseLines, candidate.rawText, reread)
+                                                                        : packet ? RuleEngine.restorePacketPoint(baseLines, candidate.rawText, reread)
+                                                                        : mergeRoiAmount(baseLines, candidate.rawText, reread);
                                                             } catch (Throwable ignored) {
-                                                                merged = baseLines;
+                                                                merged = fallback;
                                                             }
+                                                            releaseRoiResources.run();
                                                             callback.onResult(merged, elapsed, null);
                                                         }
                                                     })
@@ -222,16 +266,18 @@ public final class AutobkOcrEngine {
                                                         @Override
                                                         public void onFailure(Exception e) {
                                                             if (!roiDone.compareAndSet(false, true)) return;
+                                                            releaseRoiResources.run();
                                                             long elapsed = SystemClock.elapsedRealtime() - startMs;
-                                                            callback.onResult(baseLines, elapsed, null);
+                                                            callback.onResult(fallback, elapsed, null);
                                                         }
                                                     })
                                                     .addOnCanceledListener(new OnCanceledListener() {
                                                         @Override
                                                         public void onCanceled() {
                                                             if (!roiDone.compareAndSet(false, true)) return;
+                                                            releaseRoiResources.run();
                                                             long elapsed = SystemClock.elapsedRealtime() - startMs;
-                                                            callback.onResult(baseLines, elapsed, null);
+                                                            callback.onResult(fallback, elapsed, null);
                                                         }
                                                     })
                                                     .addOnCompleteListener(new OnCompleteListener<Text>() {
@@ -245,13 +291,13 @@ public final class AutobkOcrEngine {
                                             releaseRoiResources.run();
                                             if (roiDone.compareAndSet(false, true)) {
                                                 long elapsed = SystemClock.elapsedRealtime() - startMs;
-                                                callback.onResult(baseLines, elapsed, null);
+                                                callback.onResult(fallback, elapsed, null);
                                             }
                                             return;
                                         }
                                     }
                                 }
-                                linesToReturn = lines;
+                                linesToReturn = fallback;
                             } catch (Throwable t) {
                                 linesToReturn = Collections.emptyList();
                                 errorToReturn = t.getClass().getSimpleName() + ": " + t.getMessage();
@@ -403,6 +449,60 @@ public final class AutobkOcrEngine {
             }
         }
         return best;
+    }
+
+    private static AmountCandidate packetAmountBox(Text result) {
+        AmountCandidate found = null;
+        for (Text.TextBlock block : result.getTextBlocks()) {
+            for (Text.Line line : block.getLines()) {
+                String text = line.getText().trim();
+                String compact = text.replace(" ", "");
+                if (!RuleEngine.MISSING_PACKET_POINT.matcher(compact).matches()
+                        && !RuleEngine.WAITING_ROW.matcher(compact).matches()) continue;
+                Rect box = line.getBoundingBox();
+                if (found != null || box == null || box.isEmpty()) return null;
+                found = new AmountCandidate(new Rect(box), text);
+            }
+        }
+        return found;
+    }
+
+    // A single inference covers four sizes of the same waiting status. Keep all
+    // views in memory and discard the tile as soon as the task completes.
+    private static Bitmap waitingViews(Bitmap src, Rect box) {
+        if (box.width() < 6 * box.height()) return null;
+        Bitmap zoom = buildEnhancedRoi(src, box);
+        if (zoom == null) return null;
+        try {
+            Bitmap tile = Bitmap.createBitmap(1280, 760, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(tile);
+            canvas.drawColor(Color.WHITE);
+            Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
+            int y = 0;
+            for (int width : new int[]{760, 960, 1160, 1280}) {
+                int h = zoom.getHeight() * width / zoom.getWidth();
+                if (y + h > tile.getHeight()) break;
+                canvas.drawBitmap(zoom, null, new Rect(0, y, width, y + h), filter);
+                y += h + 28;
+            }
+            return tile;
+        } finally {
+            zoom.recycle();
+        }
+    }
+
+    // Normalize the size of the single pale summary line. At the generic 2x zoom
+    // some devices still miss the point, even when they read both rows' digits correctly.
+    private static Bitmap packetSummary(Bitmap src, Rect box) {
+        if (box.width() < box.height() * 2) return null;
+        Bitmap zoom = buildEnhancedRoi(src, box);
+        if (zoom == null || zoom.getWidth() == 640) return zoom;
+        int height = Math.max(32, 640 * zoom.getHeight() / zoom.getWidth());
+        try {
+            return Bitmap.createScaledBitmap(zoom, 640, height, true);
+        } finally {
+            zoom.recycle();
+        }
     }
 
     private static Bitmap buildEnhancedRoi(Bitmap src, Rect box) {

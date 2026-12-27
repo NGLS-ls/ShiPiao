@@ -32,7 +32,11 @@ public class Checks extends Instrumentation {
         @Override public boolean usingProxy(){return false;}
         @Override public void connect(){}
     }
-    @Override public void onCreate(Bundle args){start();}
+    private int packetBench;
+    @Override public void onCreate(Bundle args){
+        if (args != null) packetBench = Integer.parseInt(args.getString("packetBench", "0"));
+        start();
+    }
     private void check(boolean value,String tag){if(!value)throw new AssertionError(tag);}
     private void checkImageShare() {
         Context app=getTargetContext();
@@ -212,6 +216,16 @@ public class Checks extends Instrumentation {
 
     @Override public void onStart(){
         Bundle result=new Bundle();
+        if (packetBench != 0) {
+            try {
+                result.putString("benchmark", PacketBenchmark.run(getTargetContext(), packetBench));
+                finish(Activity.RESULT_OK, result);
+            } catch (Throwable failure) {
+                result.putString("benchmark", "FAIL " + failure);
+                finish(Activity.RESULT_CANCELED, result);
+            }
+            return;
+        }
         String space="assistant-fixture-"+System.nanoTime();
         SharedPreferences prefs=getTargetContext().getSharedPreferences(space,0);
         BlockingQueue<String> replies=new LinkedBlockingQueue<>();

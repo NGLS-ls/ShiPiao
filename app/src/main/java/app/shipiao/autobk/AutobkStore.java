@@ -156,6 +156,15 @@ public final class AutobkStore {
 
     public void log(String tag) {
         if (!config.isDebugLogEnabled() || !tag.matches("[A-Z_]{1,32}")) return;
+        appendLog(tag);
+    }
+
+    void logPacketFrame(long elapsedMs) {
+        if (!config.isDebugLogEnabled() || elapsedMs < 0) return;
+        appendLog("PACKET_FRAME_MS " + Math.min(99999, elapsedMs));
+    }
+
+    private void appendLog(String tag) {
         synchronized (LOCK) {
             try {
                 SimpleDateFormat sdf = new SimpleDateFormat("HH:mm:ss", Locale.US);
@@ -199,7 +208,7 @@ public final class AutobkStore {
             if (!raw.isEmpty()) {
                 String[] parts = raw.split("\n");
                 for (String p : parts) {
-                    if (p.matches("\\d\\d:\\d\\d:\\d\\d \\[[A-Z_]+\\]")) lines.add(p);
+                    if (p.matches("\\d\\d:\\d\\d:\\d\\d \\[(?:[A-Z_]+|PACKET_FRAME_MS \\d{1,5})\\]")) lines.add(p);
                 }
             }
         } catch (Exception ignored) {
