@@ -53,6 +53,8 @@ public final class AutobkOcrEngine {
             "([+−－\\-]?)\\s*([¥￥]?)\\s*(\\d+(?:,\\d{3})*\\.\\d{2})(?!\\d)");
     private static final Pattern ROI_CONFLICT_CUE = Pattern.compile(
             "(原价|优惠|立减|满减|抵扣|余额|可用|额度|退款|总计|手续费|汇率)");
+    private static final Pattern WAITING_UNANCHORED = Pattern.compile(
+            "(?:红包[金全][额額颜]|等[待侍传]对方[领領]取).*\\d|\\d.*等[待侍传]对方[领領]取");
 
     private static final class AmountCandidate {
         final Rect box;
@@ -208,8 +210,10 @@ public final class AutobkOcrEngine {
                                 // the generic second OCR pass just because the amount uses a large font.
                                 final AmountCandidate candidate = packet ? packetAmountBox(result) : findSuspiciousAmountBox(result);
                                 boolean waiting = packet && candidate != null
-                                        && RuleEngine.WAITING_ROW.matcher(candidate.rawText.replace(" ", "")).matches();
-                                final List<String> fallback = waiting ? redactWaitingAmount(lines, candidate.rawText) : lines;
+                                        && RuleEngine.WAITING_ROW.matcher(candidate.rawText.replaceAll("\\s+", "")).matches();
+                                boolean hasWaiting = packet && (waiting || hasWaitingRow(result, lines));
+                                final List<String> fallback = hasWaiting
+                                        ? redactWaitingAmount(lines, candidate == null ? null : candidate.rawText) : lines;
                                 if (candidate != null && safeBmp.getWidth() >= 400 && safeBmp.getHeight() >= 600) {
                                     // Second-pass zoomed high-contrast ROI re-read for large/glitched WeChat/Alipay amount digits
                                     final Bitmap roiBmp = waiting ? waitingViews(safeBmp, candidate.box)
@@ -461,7 +465,7 @@ public final class AutobkOcrEngine {
         for (Text.TextBlock block : result.getTextBlocks()) {
             for (Text.Line line : block.getLines()) {
                 String text = line.getText().trim();
-                String compact = text.replace(" ", "");
+                String compact = text.replaceAll("\\s+", "");
                 if (!RuleEngine.MISSING_PACKET_POINT.matcher(compact).matches()
                         && !RuleEngine.WAITING_ROW.matcher(compact).matches()) continue;
                 Rect box = line.getBoundingBox();
@@ -472,14 +476,40 @@ public final class AutobkOcrEngine {
         return found;
     }
 
+    private static boolean hasWaitingRow(Text result, List<String> lines) {
+        if (result != null) {
+            for (Text.TextBlock block : result.getTextBlocks()) {
+                for (Text.Line line : block.getLines()) {
+                    String compact = line.getText().replaceAll("\\s+", "");
+                    if (RuleEngine.WAITING_ROW.matcher(compact).matches()
+                            || WAITING_UNANCHORED.matcher(compact).find()) return true;
+                }
+            }
+        }
+        if (lines != null) {
+            for (String line : lines) {
+                if (line == null) continue;
+                String compact = line.replaceAll("\\s+", "");
+                if (RuleEngine.WAITING_ROW.matcher(compact).matches()
+                        || WAITING_UNANCHORED.matcher(compact).find()) return true;
+            }
+        }
+        return false;
+    }
+
     // Preserve sensitive-screen and packet cues when waiting-amount verification fails,
     // while removing the unverified digits so no unverified candidate can be parsed.
     private static List<String> redactWaitingAmount(List<String> baseLines, String rawTarget) {
         if (baseLines == null || baseLines.isEmpty()) return Collections.emptyList();
+        String rawCompact = rawTarget == null ? "" : rawTarget.replaceAll("\\s+", "");
         List<String> out = new ArrayList<>(baseLines.size());
         for (String line : baseLines) {
             if (line == null) continue;
-            if (line.equals(rawTarget) || RuleEngine.WAITING_ROW.matcher(line.replace(" ", "")).matches()) {
+            String compact = line.replaceAll("\\s+", "");
+            if (line.equals(rawTarget)
+                    || (!rawCompact.isEmpty() && compact.contains(rawCompact))
+                    || RuleEngine.WAITING_ROW.matcher(compact).matches()
+                    || WAITING_UNANCHORED.matcher(compact).find()) {
                 out.add("红包金额待复核");
             } else {
                 out.add(line);

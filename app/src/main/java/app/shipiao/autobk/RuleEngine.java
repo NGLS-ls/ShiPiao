@@ -412,13 +412,13 @@ public final class RuleEngine {
 
     static List<String> verifyWaiting(List<String> base, String raw, List<String> readings) {
         int pos = base.indexOf(raw);
-        Matcher first = WAITING_ROW.matcher(raw.replace(" ", ""));
+        Matcher first = WAITING_ROW.matcher(raw.replaceAll("\\s+", ""));
         if (pos < 0 || pos != base.lastIndexOf(raw) || !first.matches() || readings.size() > 4)
             return Collections.emptyList();
         String original = first.group(1).replace(',', '.');
         Map<String, Integer> votes = new java.util.HashMap<>();
         for (String line : readings) {
-            Matcher read = OCR_PACKET_WAITING.matcher(line.replace(" ", ""));
+            Matcher read = OCR_PACKET_WAITING.matcher(line.replaceAll("\\s+", ""));
             if (read.matches()) votes.merge(read.group(1).replace(',', '.'), 1, Integer::sum);
         }
         // Require a majority of the four scales to restore a missing leading digit.
@@ -455,9 +455,9 @@ public final class RuleEngine {
     static List<String> restorePacketPoint(List<String> base, String raw, List<String> reread) {
         int pos = base.indexOf(raw);
         if (pos < 0 || pos + 3 != base.size() || pos != base.lastIndexOf(raw) || reread.size() != 1) return base;
-        Matcher before = MISSING_PACKET_POINT.matcher(raw.replace(" ", ""));
-        Matcher after = CLAIMED_TOTAL.matcher(reread.get(0).replace(" ", ""));
-        Matcher row = CLAIMED_ROW.matcher(base.get(pos + 1).replace(" ", ""));
+        Matcher before = MISSING_PACKET_POINT.matcher(raw.replaceAll("\\s+", ""));
+        Matcher after = CLAIMED_TOTAL.matcher(reread.get(0).replaceAll("\\s+", ""));
+        Matcher row = CLAIMED_ROW.matcher(base.get(pos + 1).replaceAll("\\s+", ""));
         if (!before.matches() || !after.matches() || !row.matches()
                 || !before.group(1).equals(after.group(1).replace(".", ""))
                 || !row.group(1).equals(after.group(1))) return base;
