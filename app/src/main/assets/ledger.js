@@ -364,6 +364,26 @@ function settle(s) {
   });
   s.date = next;
 }
+function healBookCats(b) {
+  if (!b || typeof b !== 'object') return 0;
+  const custom = b.cats && typeof b.cats.custom === 'object' && b.cats.custom ? b.cats.custom : {};
+  let healed = 0;
+  for (const rows of [b.txns, b.subs, b.quick]) {
+    if (!Array.isArray(rows)) continue;
+    for (const r of rows) {
+      if (
+        r &&
+        typeof r.category === 'string' &&
+        r.category.startsWith('cat_') &&
+        !Object.prototype.hasOwnProperty.call(custom, r.category)
+      ) {
+        r.category = r.type === 'income' ? 'side' : 'daily';
+        healed++;
+      }
+    }
+  }
+  return healed;
+}
 function validBook(b) {
   if (!b || typeof b !== 'object' || !b.rates || typeof b.rates !== 'object') return false;
   if (!Array.isArray(b.methods)) return false;

@@ -107,6 +107,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         windowId = -1;
     }
 
+    private void pauseSensitiveWindow(boolean blockOcr) {
+        generation++;
+        mainHandler.removeCallbacksAndMessages(null);
+        scheduled = false;
+        packetRechecks = false;
+        attempts = blockOcr ? 2 : 0;
+    }
+
     private void applyWhitelistConfig() {
         resetWindow();
         AutobkConfig cfg = new AutobkConfig(this);
@@ -220,7 +228,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         if (sensitive(lines)) {
-            resetWindow();
+            pauseSensitiveWindow(false);
             return;
         }
         if (!lines.isEmpty()) {
@@ -356,7 +364,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                     return;
                                 }
                                 if (sensitive(lines)) {
-                                    resetWindow();
+                                    pauseSensitiveWindow(true);
                                     return;
                                 }
                                 AutobkConfig config = new AutobkConfig(AutobkAccessibilityService.this);

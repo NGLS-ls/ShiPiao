@@ -243,6 +243,7 @@ final class AutomationPanel {
     private void reviewPacketImage(ParsedRecord record){
         if(host.isFinishing() || host.isDestroyed()) return;
         boolean pendingMatch = false;
+        String pendingReviewId = null;
         for(ParsedRecord existing:store.loadAll()){
             if (existing.isPacket() && ParsedRecord.STATUS_PENDING.equals(existing.status)
                     && record.ledgerId.equals(existing.ledgerId) && record.type.equals(existing.type)
@@ -254,13 +255,17 @@ final class AutomationPanel {
                     imageMessage("同一交易单号已经入账");
                     return;
                 }
-                if(ParsedRecord.STATUS_PENDING.equals(existing.status)){
-                    host.runOnUiThread(()->{
-                        if(!host.isFinishing() && !host.isDestroyed()) review(existing.id);
-                    });
-                    return;
+                if(ParsedRecord.STATUS_PENDING.equals(existing.status) && pendingReviewId == null){
+                    pendingReviewId = existing.id;
                 }
             }
+        }
+        if(pendingReviewId != null){
+            final String targetId = pendingReviewId;
+            host.runOnUiThread(()->{
+                if(!host.isFinishing() && !host.isDestroyed()) review(targetId);
+            });
+            return;
         }
         boolean similar;
         try {

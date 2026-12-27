@@ -983,6 +983,7 @@ function settings() {
 function restore(raw) {
   try {
     const data = JSON.parse(raw);
+    healBookCats(data);
     if (!validBook(data)) throw Error();
     confirmAction(
       '将用备份中的 ' +

@@ -30,6 +30,10 @@ function fixture() {
   assert.ok(validBook(book));
   delete cat.custom.cat_demo;
   assert.ok(!validBook(book));
+  assert.equal(healBookCats(book), 2);
+  assert.ok(validBook(book));
+  assert.equal(book.quick[book.quick.length - 1].category, 'daily');
+  assert.equal(book.subs[book.subs.length - 1].category, 'daily');
   book = initial(false);
   for (const y of [2025, 2026]) {
     for (let i = 1; i <= (y === 2026 ? 6 : 12); i++)
