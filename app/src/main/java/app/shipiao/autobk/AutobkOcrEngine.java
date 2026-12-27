@@ -43,6 +43,9 @@ public final class AutobkOcrEngine {
     private static final int DET_SIDE_TALL = 1280;
     private static final float MICRO_REREAD_MIN_CHAR_SCORE = 0.88f;
     private static final Pattern HAS_DIGIT = Pattern.compile("\\d");
+    private static final Pattern NUMBER_SPAN = Pattern.compile("\\d+(?:[.,]\\d+)*");
+    private static final Pattern ROI_CONFLICT_CUE = Pattern.compile(
+            "(原价|优惠|立减|满减|抵扣|余额|可用|额度|退款|总计|手续费|汇率)");
     private static final Pattern WAITING_UNANCHORED = Pattern.compile(
             "(?:红包[金全][额額颜]|等[待侍传]对方[领領]取).*\\d|\\d.*等[待侍传]对方[领領]取");
 
@@ -209,8 +212,8 @@ public final class AutobkOcrEngine {
                 continue;
             }
             refinedCount++;
-            PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box);
-            if (reread != null && !reread.text.isEmpty()
+            PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box, 12, 6, 1.0f);
+            if (reread != null && isSafeNumericReplacement(item.text, reread.text)
                     && (reread.score > item.score + 0.02f || reread.minCharScore > item.minCharScore + 0.04f)) {
                 out.add(reread);
             } else {
@@ -220,10 +223,54 @@ public final class AutobkOcrEngine {
         return out;
     }
 
-    private static PpOcrV5Engine.OcrBox microRereadBox(PpOcrV5Engine engine, Bitmap src, Rect box) {
+    /**
+     * Prevents CTC micro-rereads from dropping decimals, signs, or currency symbols
+     * (CTC scores do not penalize omitted characters).
+     */
+    private static boolean isSafeNumericReplacement(String original, String replacement) {
+        if (original == null || replacement == null) return false;
+        String orig = original.trim();
+        String repl = replacement.trim();
+        if (orig.isEmpty() || repl.isEmpty() || orig.equals(repl)) return false;
+        if (ROI_CONFLICT_CUE.matcher(orig).find() || ROI_CONFLICT_CUE.matcher(repl).find()) return false;
+
+        String origCompact = orig.replaceAll("\\s+", "");
+        String replCompact = repl.replaceAll("\\s+", "");
+        if (Math.abs(origCompact.length() - replCompact.length()) > 2) return false;
+
+        // Require single numeric span in both strings so padding cannot pull in adjacent columns
+        if (countMatches(NUMBER_SPAN, origCompact) != 1 || countMatches(NUMBER_SPAN, replCompact) != 1) {
+            return false;
+        }
+        // Never drop decimal point, leading sign, or currency symbol
+        if (origCompact.contains(".") && !replCompact.contains(".")) return false;
+        String origSign = leadingSign(origCompact);
+        if (!origSign.isEmpty() && !origSign.equals(leadingSign(replCompact))) return false;
+        if ((origCompact.contains("¥") || origCompact.contains("￥"))
+                && !replCompact.contains("¥") && !replCompact.contains("￥")) {
+            return false;
+        }
+        return true;
+    }
+
+    private static int countMatches(Pattern p, String s) {
+        int c = 0;
+        java.util.regex.Matcher m = p.matcher(s);
+        while (m.find()) c++;
+        return c;
+    }
+
+    private static String leadingSign(String s) {
+        if (s.startsWith("+")) return "+";
+        if (s.startsWith("-") || s.startsWith("−") || s.startsWith("－")) return "-";
+        return "";
+    }
+
+    private static PpOcrV5Engine.OcrBox microRereadBox(
+            PpOcrV5Engine engine, Bitmap src, Rect box, int padXDiv, int padYDiv, float scale) {
         if (box == null || box.width() < 8 || box.height() < 8) return null;
-        int padX = Math.max(8, box.width() / 8);
-        int padY = Math.max(6, box.height() / 3);
+        int padX = Math.max(4, Math.min(18, box.width() / Math.max(1, padXDiv)));
+        int padY = Math.max(3, Math.min(12, box.height() / Math.max(1, padYDiv)));
         int left = Math.max(0, box.left - padX);
         int top = Math.max(0, box.top - padY);
         int right = Math.min(src.getWidth(), box.right + padX);
@@ -232,8 +279,10 @@ public final class AutobkOcrEngine {
         int h = bottom - top;
         if (w < 8 || h < 8) return null;
 
+        int dstW = Math.max(8, Math.round(w * scale));
+        int dstH = Math.max(8, Math.round(h * scale));
         boolean darkBg = isDarkRegion(src, left, top, w, h);
-        Bitmap enhanced = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Bitmap enhanced = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888);
         try {
             Canvas c = new Canvas(enhanced);
             c.drawColor(darkBg ? Color.BLACK : Color.WHITE);
@@ -248,7 +297,7 @@ public final class AutobkOcrEngine {
                     0, 0, 0, 1, 0
             });
             p.setColorFilter(new ColorMatrixColorFilter(cm));
-            c.drawBitmap(src, new Rect(left, top, right, bottom), new Rect(0, 0, w, h), p);
+            c.drawBitmap(src, new Rect(left, top, right, bottom), new Rect(0, 0, dstW, dstH), p);
             return engine.recognizeSingle(enhanced, box);
         } catch (Throwable ignored) {
             return null;
@@ -292,9 +341,9 @@ public final class AutobkOcrEngine {
                 if (item == null || item.text == null) continue;
                 String compact = item.text.replaceAll("\\s+", "");
                 if (RuleEngine.MISSING_PACKET_POINT.matcher(compact).matches()) {
-                    PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box);
+                    PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box, 10, 4, 1.35f);
                     if (reread != null && !reread.text.isEmpty()) {
-                        lines = RuleEngine.restorePacketPoint(lines, item.text, Collections.singletonList(reread.text));
+                        lines = RuleEngine.restorePacketPoint(lines, item.text.trim(), Collections.singletonList(reread.text));
                     }
                 }
                 if (RuleEngine.WAITING_ROW.matcher(compact).matches()
@@ -318,30 +367,25 @@ public final class AutobkOcrEngine {
             return lines;
         }
 
-        // Only allow a single unsplit waiting row to proceed through verification;
-        // any split-box, duplicate, or unanchored waiting line fails closed via redaction.
-        if (waitingBoxCount == 1 && waitingLineCount == 1 && singleWaitingBox != null
-                && RuleEngine.WAITING_ROW.matcher(singleWaitingBox.text.replaceAll("\\s+", "")).matches()
-                && lines.contains(singleWaitingBox.text)) {
-            if (singleWaitingBox.minCharScore >= 0.92f) {
-                return lines;
-            }
-            List<String> readings = new ArrayList<>(3);
-            readings.add(singleWaitingBox.text);
-            PpOcrV5Engine.OcrBox r1 = microRereadBox(engine, src, singleWaitingBox.box);
+        // Always verify a single unsplit waiting row via multi-crop micro-rereads and RuleEngine.verifyWaiting
+        // (CTC scores do not penalize omitted digits/points). Fail closed via redaction on conflict or split lines.
+        String target = singleWaitingBox == null ? null : singleWaitingBox.text.trim();
+        if (waitingBoxCount == 1 && waitingLineCount == 1 && target != null
+                && RuleEngine.WAITING_ROW.matcher(target.replaceAll("\\s+", "")).matches()
+                && lines.contains(target)) {
+            List<String> readings = new ArrayList<>(4);
+            readings.add(target);
+            PpOcrV5Engine.OcrBox r1 = microRereadBox(engine, src, singleWaitingBox.box, 12, 5, 1.0f);
             if (r1 != null && !r1.text.isEmpty()) readings.add(r1.text);
-            Rect wider = new Rect(
-                    Math.max(0, singleWaitingBox.box.left - Math.max(14, singleWaitingBox.box.width() / 6)),
-                    Math.max(0, singleWaitingBox.box.top - Math.max(8, singleWaitingBox.box.height() / 2)),
-                    Math.min(src.getWidth(), singleWaitingBox.box.right + Math.max(14, singleWaitingBox.box.width() / 6)),
-                    Math.min(src.getHeight(), singleWaitingBox.box.bottom + Math.max(8, singleWaitingBox.box.height() / 2)));
-            PpOcrV5Engine.OcrBox r2 = microRereadBox(engine, src, wider);
+            PpOcrV5Engine.OcrBox r2 = microRereadBox(engine, src, singleWaitingBox.box, 8, 3, 1.2f);
             if (r2 != null && !r2.text.isEmpty()) readings.add(r2.text);
-            List<String> verified = RuleEngine.verifyWaiting(lines, singleWaitingBox.text, readings);
-            return verified.isEmpty() ? redactWaitingAmount(lines, singleWaitingBox.text) : verified;
+            PpOcrV5Engine.OcrBox r3 = microRereadBox(engine, src, singleWaitingBox.box, 6, 3, 1.4f);
+            if (r3 != null && !r3.text.isEmpty()) readings.add(r3.text);
+            List<String> verified = RuleEngine.verifyWaiting(lines, target, readings);
+            return verified.isEmpty() ? redactWaitingAmount(lines, target) : verified;
         }
 
-        return redactWaitingAmount(lines, singleWaitingBox == null ? null : singleWaitingBox.text);
+        return redactWaitingAmount(lines, target);
     }
 
     private static List<String> redactWaitingAmount(List<String> baseLines, String rawTarget) {
@@ -388,31 +432,23 @@ public final class AutobkOcrEngine {
         });
 
         List<PpOcrV5Engine.OcrBox> row = new ArrayList<>();
-        int rowTop = 0, rowBottom = 0, rowCenterY = 0;
+        Rect anchor = null;
         for (PpOcrV5Engine.OcrBox item : sorted) {
-            if (item == null || item.text == null || item.text.trim().isEmpty()) continue;
             if (row.isEmpty()) {
                 row.add(item);
-                rowTop = item.box.top;
-                rowBottom = item.box.bottom;
-                rowCenterY = item.box.centerY();
+                anchor = item.box;
                 continue;
             }
-            int minH = Math.max(1, Math.min(rowBottom - rowTop, item.box.height()));
-            int overlap = Math.min(rowBottom, item.box.bottom) - Math.max(rowTop, item.box.top);
+            int minH = Math.max(1, Math.min(anchor.height(), item.box.height()));
+            int overlap = Math.min(anchor.bottom, item.box.bottom) - Math.max(anchor.top, item.box.top);
             boolean sameRow = overlap >= minH * 0.45f
-                    || Math.abs(rowCenterY - item.box.centerY()) <= minH * 0.50f;
+                    || Math.abs(anchor.centerY() - item.box.centerY()) <= minH * 0.50f;
             if (sameRow) {
                 row.add(item);
-                rowTop = Math.min(rowTop, item.box.top);
-                rowBottom = Math.max(rowBottom, item.box.bottom);
-                rowCenterY = (rowTop + rowBottom) / 2;
             } else {
                 flushRow(row, out);
                 row.add(item);
-                rowTop = item.box.top;
-                rowBottom = item.box.bottom;
-                rowCenterY = item.box.centerY();
+                anchor = item.box;
             }
         }
         flushRow(row, out);

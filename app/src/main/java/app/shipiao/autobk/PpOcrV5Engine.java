@@ -81,16 +81,24 @@ public final class PpOcrV5Engine {
         File recPath = ensureAssetFile(app, REC_FILE, REC_EXPECTED_BYTES);
 
         this.env = OrtEnvironment.getEnvironment();
-        this.detSession = createSession(env, detPath.getAbsolutePath());
+        OrtSession det = null;
+        OrtSession rec = null;
         try {
-            this.recSession = createSession(env, recPath.getAbsolutePath());
+            det = createSession(env, detPath.getAbsolutePath());
+            rec = createSession(env, recPath.getAbsolutePath());
+            String detIn = det.getInputNames().iterator().next();
+            String recIn = rec.getInputNames().iterator().next();
+            String[] loadedDict = loadDictionary(rec);
+            this.detSession = det;
+            this.recSession = rec;
+            this.detInputName = detIn;
+            this.recInputName = recIn;
+            this.dict = loadedDict;
         } catch (Throwable t) {
-            closeQuietly(this.detSession);
+            closeQuietly(rec);
+            closeQuietly(det);
             throw t;
         }
-        this.detInputName = detSession.getInputNames().iterator().next();
-        this.recInputName = recSession.getInputNames().iterator().next();
-        this.dict = loadDictionary(recSession);
     }
 
     public static synchronized PpOcrV5Engine getInstance(Context context) {
@@ -288,7 +296,7 @@ public final class PpOcrV5Engine {
 
         for (int y = 0; y < h && boxes.size() < MAX_BOXES; y++) {
             int rowOff = y * w;
-            for (int x = 0; x < w; x++) {
+            for (int x = 0; x < w && boxes.size() < MAX_BOXES; x++) {
                 int idx = rowOff + x;
                 if (visited[idx] || prob[idx] <= DB_THRESH) continue;
 
