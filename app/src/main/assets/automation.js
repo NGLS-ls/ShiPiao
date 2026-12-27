@@ -248,6 +248,8 @@ function rulesPage() {
   });
 }
 function explainCaptureLog(entry) {
+  if (/\[PACKET_FRAME_MS \d{1,5}\]$/.test(entry))
+    return entry.replace(/\[PACKET_FRAME_MS (\d{1,5})\]$/, '红包详情事件到确认卡首帧 $1 毫秒');
   const reasons = {
     BILL_OPEN: '已进入微信原生账单详情',
     BILL_OCR_EMPTY: '账单画面未读到文字',
@@ -282,7 +284,7 @@ function logPage() {
       logs = JSON.parse(Automation.logs());
     return (
       card(
-        control('记录本机日志', '仅保存本机事件类型和时间', cfg.log, () => {
+        control('记录本机日志', '仅保存本机事件类型、时间和耗时', cfg.log, () => {
           Automation.set('log', !cfg.log);
           repaintAuto();
         }),

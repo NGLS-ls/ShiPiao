@@ -28,7 +28,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     // without a final content event, including on views that draw text directly.
     private static final long[] DETAIL_RECHECK_MS = {320, 850, 1650, 2800};
     private static final long DETAIL_REARM_MS = 4000L;
-    private static final long PACKET_FINAL_READ_MS = 5500L;
+    private static final long[] PACKET_RECHECK_MS = {100, 350, 710, 1250, 2600};
+    private static final long[] PACKET_BLOCKED_MS = {90, 170, 380, 850};
     private static final Pattern SENSITIVE_PATTERN = Pattern.compile(
             "密码|指纹|面容|验证码|立即支付|立即付款|确认付款|塞钱进红包");
     private static volatile AutobkAccessibilityService instance;
@@ -47,6 +48,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private int blockedRetries;
     private boolean reportedWindowMiss;
     private long detailStartedMs;
+    private long packetEventUptime;
+    private long lastPacketEntryUptime;
+    private long requestMs;
+    private boolean conservativeSpacing;
     private final Runnable trailingRead = () -> readDetail(generation);
 
     public static boolean isConnected() {
@@ -105,6 +110,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         detailRechecks = false;
         reportedWindowMiss = false;
         detailStartedMs = 0;
+        packetEventUptime = 0;
+        conservativeSpacing = false;
         blockedRetries = 0;
         attempts = 0;
         lastNodeParseMs = 0;
@@ -139,6 +146,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             info.packageNames = new String[0];
         }
         setServiceInfo(info);
+        if (apps.contains(ParsedRecord.PKG_WECHAT) && cfg.isOcrCaptureEnabled() && !ocrExecutor.isShutdown())
+            ocrExecutor.execute(() -> AutobkOcrEngine.warmUp(getApplicationContext()));
     }
 
     @Override
@@ -177,6 +186,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (windowId >= 0 && windowId == event.getWindowId() && foreground.equals(pkg)
                     && CapturePolicy.paneUpdate(cls)) return;
             if (!CapturePolicy.allowedScene(pkg, cls) || event.getWindowId() < 0) {
+                // A recent chat/preview event is a timing hint only, never capture authorization.
+                if (ParsedRecord.PKG_WECHAT.equals(pkg) && (cls.endsWith(".LuckyMoneyNewReceiveUI")
+                        || cls.endsWith(".ChattingUI") || cls.endsWith(".LauncherUI")))
+                    lastPacketEntryUptime = event.getEventTime();
                 if (cfg.isDebugLogEnabled() && ParsedRecord.PKG_WECHAT.equals(pkg)) {
                     if (CapturePolicy.packetDetail(cls)) new AutobkStore(this).log("PACKET_NO_WINDOW");
                     else if (cls.endsWith(".LuckyMoneyNewReceiveUI")) new AutobkStore(this).log("PACKET_PREVIEW");
@@ -203,9 +216,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (isDetail() && !detailRechecks && lastHit.isEmpty()) {
             detailRechecks = true;
             detailStartedMs = SystemClock.elapsedRealtime();
+            if (packet) packetEventUptime = event.getEventTime();
             if (cfg.isDebugLogEnabled()) new AutobkStore(this).log(packet ? "PACKET_OPEN" : "BILL_OPEN");
             long ticket = generation;
-            for (long delay : DETAIL_RECHECK_MS) {
+            for (long delay : packet ? PACKET_RECHECK_MS : DETAIL_RECHECK_MS) {
                 mainHandler.postDelayed(() -> readDetail(ticket), delay);
             }
         }
@@ -248,7 +262,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         if (!ConfirmOverlayManager.isShowing() && cfg.isOcrCaptureEnabled() && CapturePolicy.allowScreenshot(pkg, scene)
                 && !scheduled && attempts == 0)
-            schedule(generation, 350);
+            schedule(generation, CapturePolicy.packetDetail(scene)
+                    ? PacketTiming.first(SystemClock.elapsedRealtime() - detailStartedMs, Build.VERSION.SDK_INT < 34,
+                            packetEventUptime, lastPacketEntryUptime) : 350);
     }
 
     private boolean locked() {
@@ -287,7 +303,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         String key = r.dedupKey();
         if (lastHit.equals(key)) return;
         lastHit = key;
-        ConfirmOverlayManager.dispatchCandidate(this, r, cfg, new AutobkStore(this));
+        ConfirmOverlayManager.dispatchCandidate(this, r, cfg, new AutobkStore(this), packetEventUptime);
     }
 
     private boolean valid(long ticket) {
@@ -330,11 +346,74 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         scheduled = false;
         if (!isDetail()) return;
         new AutobkStore(this).log("DETAIL_OCR_BLOCKED");
+        if (CapturePolicy.packetDetail(scene)) {
+            if (blockedRetries < PACKET_BLOCKED_MS.length && attempts < 4 && !locked()
+                    && !ConfirmOverlayManager.isShowing()) {
+                schedule(ticket, PACKET_BLOCKED_MS[blockedRetries++]);
+            } else if (blockedRetries >= PACKET_BLOCKED_MS.length) {
+                attempts = 4;
+            }
+            return;
+        }
         if (blockedRetries < 2 && attempts < 2 && !locked() && !ConfirmOverlayManager.isShowing()) {
             blockedRetries++;
             schedule(ticket, 650L * blockedRetries);
         } else if (blockedRetries >= 2) {
             attempts = 2;
+        }
+    }
+
+    private void retryPacket(long ticket, boolean packetText) {
+        long now = SystemClock.elapsedRealtime();
+        long delay = PacketTiming.next(attempts, now - detailStartedMs, now - requestMs,
+                Build.VERSION.SDK_INT == 30 || conservativeSpacing, packetText);
+        if (delay < 0) return;
+        if (attempts < 3) {
+            schedule(ticket, delay);
+            return;
+        }
+        // An activity event can still rearm the detail before this last silent redraw.
+        mainHandler.postDelayed(() -> {
+            if (ticket != generation || scheduled || !lastHit.isEmpty() || attempts != 3) return;
+            if (!valid(ticket)) return;
+            new AutobkStore(this).log("PACKET_LATE_READ");
+            schedule(ticket, 0);
+        }, delay);
+    }
+
+    private void handleOcr(long ticket, String pkg, String cls, long captured,
+                           List<String> lines, long elapsed, String error) {
+        boolean packet = CapturePolicy.packetDetail(cls);
+        if (ticket != generation) return;
+        scheduled = false;
+        if (!valid(ticket)) { blocked(ticket); return; }
+        if (error != null) {
+            if (isDetail()) new AutobkStore(this).log("DETAIL_OCR_ERROR");
+            if (packet) retryPacket(ticket, false);
+            else if (attempts < 2 && isDetail()
+                    && AutobkOcrEngine.BUSY_ERROR.equals(error)) schedule(ticket, 1050);
+            return;
+        }
+        if (sensitive(lines)) {
+            pauseSensitiveWindow(true);
+            return;
+        }
+        AutobkConfig config = new AutobkConfig(this);
+        ParsedRecord record = new RuleEngine(config.getMerchantMemory(pkg)).parse(
+                new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), config.getWhitelistPackages());
+        if (config.isDebugLogEnabled() && isDetail()) {
+            String prefix = packet ? "PACKET_" : "BILL_";
+            new AutobkStore(this).log(prefix + (record != null
+                    ? "OCR_MATCH" : lines.isEmpty() ? "OCR_EMPTY" : "OCR_MISS"));
+        }
+        if (record != null) deliver(record, config);
+        else if (packet) retryPacket(ticket, android.text.TextUtils.join("", lines)
+                .replaceAll("\\s+", "").contains("红包"));
+        else if (attempts < 2) {
+            boolean loading = android.text.TextUtils.join(" ", lines)
+                    .matches(".*(加载中|请稍候|处理中).*");
+            if (isDetail()) schedule(ticket, 1050);
+            else if (loading && elapsed < 1800) schedule(ticket, 750);
         }
     }
 
@@ -347,7 +426,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 return;
             }
             attempts++;
+            requestMs = SystemClock.elapsedRealtime();
             final String pkg = foreground, cls = scene;
+            final boolean packet = CapturePolicy.packetDetail(cls);
             final long captured = System.currentTimeMillis();
             TakeScreenshotCallback callback = new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult result) {
@@ -371,56 +452,26 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             image.recycle();
                             return;
                         }
-                        AutobkOcrEngine.recognize(AutobkAccessibilityService.this, image, true,
-                            (lines, elapsed, error) -> getMainExecutor().execute(() -> {
-                                if (ticket != generation) return;
-                                scheduled = false;
-                                if (!valid(ticket)) { blocked(ticket); return; }
-                                if (error != null) {
-                                    if (isDetail()) new AutobkStore(AutobkAccessibilityService.this).log("DETAIL_OCR_ERROR");
-                                    if (attempts < 2 && isDetail()
-                                            && AutobkOcrEngine.BUSY_ERROR.equals(error)) schedule(ticket, 1050);
-                                    return;
-                                }
-                                if (sensitive(lines)) {
-                                    pauseSensitiveWindow(true);
-                                    return;
-                                }
-                                AutobkConfig config = new AutobkConfig(AutobkAccessibilityService.this);
-                                ParsedRecord record = new RuleEngine(config.getMerchantMemory(pkg)).parse(
-                                        new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), config.getWhitelistPackages());
-                                if (config.isDebugLogEnabled() && isDetail()) {
-                                    String prefix = CapturePolicy.packetDetail(cls) ? "PACKET_" : "BILL_";
-                                    new AutobkStore(AutobkAccessibilityService.this).log(prefix + (record != null
-                                            ? "OCR_MATCH" : lines.isEmpty() ? "OCR_EMPTY" : "OCR_MISS"));
-                                }
-                                if (record != null) deliver(record, config);
-                                else if (attempts < 2) {
-                                    boolean loading = android.text.TextUtils.join(" ", lines)
-                                            .matches(".*(加载中|请稍候|处理中).*");
-                                    if (isDetail()) schedule(ticket, 1050);
-                                    else if (loading && elapsed < 1800) schedule(ticket, 750);
-                                } else if (attempts == 2 && CapturePolicy.packetDetail(cls)
-                                        && android.text.TextUtils.join("", lines).replaceAll("\\s+", "").contains("红包")) {
-                                    // A drawn amount can arrive without a final accessibility event.
-                                    // Leave scheduled=false so a fresh activity event can supersede this read.
-                                    long age = SystemClock.elapsedRealtime() - detailStartedMs;
-                                    mainHandler.postDelayed(() -> {
-                                        if (ticket != generation || scheduled || !lastHit.isEmpty() || attempts != 2) return;
-                                        if (valid(ticket)) {
-                                            new AutobkStore(AutobkAccessibilityService.this).log("PACKET_LATE_READ");
-                                            schedule(ticket, 0);
-                                        }
-                                    }, Math.max(1050L, PACKET_FINAL_READ_MS - age));
-                                }
-                            }));
+                        AutobkOcrEngine.Callback parsed = (lines, elapsed, error) ->
+                                getMainExecutor().execute(() -> handleOcr(ticket, pkg, cls, captured, lines, elapsed, error));
+                        if (packet) {
+                            AutobkOcrEngine.recognizePacket(AutobkAccessibilityService.this, image, parsed);
+                        } else {
+                            AutobkOcrEngine.recognize(AutobkAccessibilityService.this, image, true, parsed);
+                        }
                     });
                 }
                 @Override public void onFailure(int code) {
                     getMainExecutor().execute(() -> {
                         if (ticket == generation) {
                             scheduled = false;
-                            if (attempts < 2 && code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+                            if (packet && code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && !conservativeSpacing) {
+                                conservativeSpacing = true;
+                                attempts--;
+                                schedule(ticket, 1050);
+                            } else if (packet && code == ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR) {
+                                retryPacket(ticket, false);
+                            } else if (!packet && attempts < 2 && code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
                                     && isDetail()) schedule(ticket, 1050);
                             new AutobkStore(AutobkAccessibilityService.this).log("OCR_ERR");
                         }

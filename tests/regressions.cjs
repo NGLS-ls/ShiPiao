@@ -11,6 +11,7 @@ vm.runInNewContext(scripts.join('\n') + '\n(' + fixture.toString() + ')()', {
   Date: FixedDate, assert, esc: String, money: String, join: (xs, fn) => xs.map(fn).join(''),
 });
 function fixture() {
+  assert.match(explainCaptureLog('23:23:54 [PACKET_FRAME_MS 543]'), /首帧 543 毫秒/);
   assert.match(explainCaptureLog('23:23:54 [PACKET_OCR_MISS]'), /已读到文字/);
   assert.equal(explainCaptureLog('23:23:54 [OTHER_TAG]'), '23:23:54 [OTHER_TAG]');
   book = initial(false);

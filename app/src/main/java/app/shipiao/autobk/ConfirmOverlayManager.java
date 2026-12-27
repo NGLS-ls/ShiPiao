@@ -47,6 +47,11 @@ public final class ConfirmOverlayManager {
      * Supports optional secondary confirmation for suspected duplicate transactions.
      */
     public static void dispatchCandidate(Context context, ParsedRecord record, AutobkConfig cfg, AutobkStore store) {
+        dispatchCandidate(context, record, cfg, store, 0);
+    }
+
+    static void dispatchCandidate(Context context, ParsedRecord record, AutobkConfig cfg,
+                                  AutobkStore store, long packetEventUptime) {
         if (record == null || !cfg.getWhitelistPackages().contains(record.sourcePkg) || !cfg.trusted(record.sourcePkg)) return;
         if ((ParsedRecord.CH_OCR.equals(record.channel) && !cfg.isOcrCaptureEnabled())
                 || (ParsedRecord.CH_NOTIFICATION.equals(record.channel) && !cfg.isNotifyCaptureEnabled())
@@ -75,7 +80,7 @@ public final class ConfirmOverlayManager {
 
         // Always confirm suspected duplicates instead of silently double-booking
         if (cfg.isPopupConfirmMode() || possibleDup || !CapturePolicy.mayAutoCommit(candidate)) {
-            showConfirm(context, candidate);
+            showConfirm(context, candidate, packetEventUptime);
         } else {
             if (!store.upsert(candidate)) {
                 SharedDedup.INSTANCE.clear();
@@ -94,6 +99,10 @@ public final class ConfirmOverlayManager {
     }
 
     public static void showConfirm(final Context context, final ParsedRecord record) {
+        showConfirm(context, record, 0);
+    }
+
+    private static void showConfirm(final Context context, final ParsedRecord record, long packetEventUptime) {
         final boolean isA11y = context instanceof AccessibilityService;
         final Context overlayCtx = isA11y ? context : context.getApplicationContext();
         final Context appCtx = context.getApplicationContext();
@@ -108,7 +117,7 @@ public final class ConfirmOverlayManager {
             MAIN.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (isShowing() || !showOverlayCard(overlayCtx, record, isA11y)) {
+                    if (isShowing() || !showOverlayCard(overlayCtx, record, isA11y, packetEventUptime)) {
                         postConfirmNotification(appCtx, record);
                     }
                 }
@@ -147,7 +156,8 @@ public final class ConfirmOverlayManager {
         markUiInteraction();
     }
 
-    private static boolean showOverlayCard(final Context ctx, final ParsedRecord record, boolean useA11yOverlay) {
+    private static boolean showOverlayCard(final Context ctx, final ParsedRecord record, boolean useA11yOverlay,
+                                           long packetEventUptime) {
         try {
             dismissOverlayNow();
             final WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
@@ -206,7 +216,14 @@ public final class ConfirmOverlayManager {
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
 
+            boolean measure = packetEventUptime > 0 && record.isPacket() && new AutobkConfig(ctx).isDebugLogEnabled();
+            if (measure) lp.flags |= WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
             wm.addView(wrapper, lp);
+            if (measure) {
+                // Frame commit, not just addView. Event timestamps and uptimeMillis share a clock.
+                wrapper.getViewTreeObserver().registerFrameCommitCallback(() ->
+                        store.logPacketFrame(android.os.SystemClock.uptimeMillis() - packetEventUptime));
+            }
             currentView = wrapper;
             currentWm = wm;
             store.log("UI");
