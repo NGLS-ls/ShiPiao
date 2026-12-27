@@ -23,6 +23,10 @@ public final class CapturePolicy {
     public static boolean packetDetail(String cls) {
         return scene(cls).matches("luckymoney(?:new|group|receive|nothook)?detail(?:ui|activity)");
     }
+    public static boolean wechatBillDetail(String pkg, String cls) {
+        return ParsedRecord.PKG_WECHAT.equals(pkg) &&
+                scene(cls).matches("(?:walletbill|wallettransaction|bill)detail(?:ui|activity)");
+    }
     public static boolean allowedScene(String pkg, String cls) {
         if (excluded(cls)) return false;
         String name = scene(cls);

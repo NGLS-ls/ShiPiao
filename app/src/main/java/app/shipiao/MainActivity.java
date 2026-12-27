@@ -66,10 +66,51 @@ public final class MainActivity extends Activity {
         web.addJavascriptInterface(updater,"Updater");
         synchronized(LedgerBridge.LOCK){LedgerBridge.listener=updated;}
         web.loadUrl("file:///android_asset/index.html");
+        if(state==null) offerPacketImage(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        offerPacketImage(intent);
+    }
+
+    private AlertDialog packetPrompt;
+    private void offerPacketImage(Intent intent){
+        if(intent==null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        android.net.Uri uri;
+        try {
+            String mime=intent.getType();
+            if(mime==null || !mime.startsWith("image/")) return;
+            ClipData clip=intent.getClipData();
+            if(clip==null || clip.getItemCount()!=1){
+                message("请分享一张红包截图，或在自动记账中选择图片");
+                return;
+            }
+            uri=clip.getItemAt(0).getUri();
+            if(uri==null || !"content".equals(uri.getScheme()) || uri.getAuthority()==null
+                    || uri.getAuthority().equals(getPackageName()+".fileprovider")
+                    || checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                message("无法读取分享的图片，请在自动记账中选择截图");
+                return;
+            }
+        } catch(RuntimeException malformed) {
+            message("无法读取分享的图片");
+            return;
+        }
+        // An external sender cannot initiate a read or create a pending record on its own.
+        if(packetPrompt!=null) packetPrompt.dismiss();
+        packetPrompt=new AlertDialog.Builder(this)
+                .setTitle("识别微信红包截图？")
+                .setMessage("仅在本机读取这张图片。识别后请核对金额和收支方向，确认后入账。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("识别", (dialog,which)->automation.readPacketImage(uri))
+                .show();
     }
     @Override protected void onResume(){super.onResume(); js("window.refresh && refresh(false)");}
     @Override protected void onDestroy(){
         synchronized(LedgerBridge.LOCK){if(LedgerBridge.listener==updated)LedgerBridge.listener=null;}
+        if(packetPrompt!=null)packetPrompt.dismiss();
         if(updater!=null)updater.close();
         assistant.close(); web.destroy(); web=null; super.onDestroy();
     }

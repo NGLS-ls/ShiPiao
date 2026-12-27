@@ -229,7 +229,7 @@ final class AutomationPanel {
                             new CaptureEvent(pkg,"SelectedPacketImage",lines,ParsedRecord.CH_IMAGE,
                                     System.currentTimeMillis()), Collections.singleton(pkg));
                     if(record==null || !record.isPacket()){
-                        imageMessage("未识别到明确金额和收支方向，请选择完整红包详情或发红包的支付成功账单");
+                        imageMessage("未识别到明确金额和收支方向，请选择完整的微信红包详情或已到账、支付成功的红包账单");
                         return;
                     }
                     final ParsedRecord candidate = record.withLedgerId(ledger);
