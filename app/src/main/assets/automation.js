@@ -125,9 +125,9 @@ function autoPage() {
           cfg.pending ? cfg.pending + ' 笔待核对' : '查看全部',
           historyPage,
         ) + line(icon('tag') + ' 商户记忆', cfg.rules + ' 条', rulesPage) +
-          line(icon('upload') + ' 微信红包截图补记', '选择图片', () => Automation.pickPacketImage()),
+          line(icon('upload') + ' 账单截图补记', '可多选', () => Automation.pickBillImages()),
       ) +
-      '<p>红包详情或发出红包的账单未自动识别时，可选择完整截图。本机识别，确认后入账。</p>' +
+      '<p>选择微信、支付宝等账单列表或详情截图，也可分享至「拾票 · 账单识别」。本机逐笔识别，核对后批量入账。</p>' +
       (cfg.enabled && (cfg.nodes || cfg.ocr) && !cfg.a11y
         ? card(line('页面识别已暂停', '连接无障碍服务', () => Automation.permission('a11y')))
         : '') +
@@ -249,6 +249,15 @@ function rulesPage() {
 }
 function explainCaptureLog(entry) {
   const reasons = {
+    BILL_OPEN: '已进入微信原生账单详情',
+    BILL_OCR_EMPTY: '账单画面未读到文字',
+    BILL_OCR_MISS: '已读到文字，尚未匹配账单',
+    BILL_OCR_MATCH: '已识别账单金额和方向',
+    DETAIL_LEFT: '页面已切换，停止识别',
+    DETAIL_ROOT_UNAVAILABLE: '暂时读不到详情窗口',
+    DETAIL_OCR_BLOCKED: '当前窗口不满足安全截图条件',
+    DETAIL_OCR_ERROR: '本机 OCR 运行失败',
+    HIT_DUP: '疑似重复，请核对后再入账',
     PACKET_PREVIEW: '红包封面，等待详情页',
     PACKET_OPEN: '已进入红包详情页',
     PACKET_NO_WINDOW: '详情页没有有效的窗口编号',

@@ -66,10 +66,34 @@ public final class MainActivity extends Activity {
         web.addJavascriptInterface(updater,"Updater");
         synchronized(LedgerBridge.LOCK){LedgerBridge.listener=updated;}
         web.loadUrl("file:///android_asset/index.html");
+        if(state==null) offerBillImages(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        offerBillImages(intent);
+    }
+
+    private AlertDialog billPrompt;
+    private final BillImageImport billImport = new BillImageImport(this);
+    private void offerBillImages(Intent intent){
+        if(intent==null || !(Intent.ACTION_SEND.equals(intent.getAction())
+                || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))) return;
+        java.util.List<android.net.Uri> images=billImport.images(intent,true);
+        if(images.isEmpty()) return;
+        if(billPrompt!=null) billPrompt.dismiss();
+        billPrompt=new AlertDialog.Builder(this)
+                .setTitle("识别 "+images.size()+" 张账单截图？")
+                .setMessage("仅在本机读取所选图片。请核对每笔交易，确认后入账。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("识别", (dialog,which)->billImport.start(images))
+                .show();
     }
     @Override protected void onResume(){super.onResume(); js("window.refresh && refresh(false)");}
     @Override protected void onDestroy(){
         synchronized(LedgerBridge.LOCK){if(LedgerBridge.listener==updated)LedgerBridge.listener=null;}
+        billImport.close();
+        if(billPrompt!=null)billPrompt.dismiss();
         if(updater!=null)updater.close();
         assistant.close(); web.destroy(); web=null; super.onDestroy();
     }
@@ -196,14 +220,16 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        if(code==AutomationPanel.PICK_BILLS){
+            if(result==RESULT_OK && data!=null)billImport.start(billImport.images(data,false));
+            return;
+        }
         if(result!=RESULT_OK||data==null||data.getData()==null){
             if(code==10)pendingBackup=null;
             return;
         }
         final android.net.Uri uri=data.getData();
-        if(code==AutomationPanel.PICK_PACKET){
-            automation.readPacketImage(uri);
-        }else if(code==10){
+        if(code==10){
             final String payload=pendingBackup;
             pendingBackup=null;
             if(payload==null){
