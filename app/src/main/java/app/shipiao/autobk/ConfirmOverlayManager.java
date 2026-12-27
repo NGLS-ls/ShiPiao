@@ -190,21 +190,21 @@ public final class ConfirmOverlayManager {
 
             FrameLayout wrapper = new FrameLayout(ctx);
             int pad = ConfirmUiBuilder.dp(ctx, 14);
-            wrapper.setPadding(pad, ConfirmUiBuilder.dp(ctx, 44), pad, ConfirmUiBuilder.dp(ctx, 12));
+            wrapper.setClipToPadding(false);
+            wrapper.setPadding(pad, pad, pad, pad);
             wrapper.addView(card, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
             int type = useA11yOverlay ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
                     : WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
+                    Math.min(wm.getCurrentWindowMetrics().getBounds().width(), ConfirmUiBuilder.dp(ctx, 500)),
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     type,
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
 
             wm.addView(wrapper, lp);
             currentView = wrapper;

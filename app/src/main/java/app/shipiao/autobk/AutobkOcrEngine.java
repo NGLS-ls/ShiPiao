@@ -44,6 +44,7 @@ public final class AutobkOcrEngine {
     private static volatile TextRecognizer recognizer;
     private static volatile boolean initAttempted;
     private static volatile String initError;
+    static final String BUSY_ERROR = "OCR正在处理中";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
     private static final long ROI_TIMEOUT_MS = 4000L;
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -107,7 +108,7 @@ public final class AutobkOcrEngine {
         }
         if (!BUSY.compareAndSet(false, true)) {
             if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
-            callback.onResult(Collections.<String>emptyList(), 0L, "OCR正在处理中");
+            callback.onResult(Collections.<String>emptyList(), 0L, BUSY_ERROR);
             return;
         }
         if (!ensureInitialized(context)) {

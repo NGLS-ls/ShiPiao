@@ -111,7 +111,7 @@ public final class RuleEngine {
             "\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2}|\\d{1,2}:\\d{2}");
 
     private static final Pattern SELF_POLLUTION = Pattern.compile(
-            "(?:已记账[:：]|检测到一笔交易|确认入账|拾票自动记账|未找到拾票账本文件|记账失败[:：]|OCR\\s*端侧自检|已忽略该笔记录)");
+            "(?:已记账\\s*(?:[:：]|[¥￥])|检测到一笔交易|确认入账|仍要入账|拾票自动记账|未找到拾票账本文件|记账失败[:：]|OCR\\s*端侧自检|已忽略该笔记录)");
 
     private static final Pattern HARD_NEGATIVE_STATES = Pattern.compile(
             "(?:支付请求|待付款|支付中|未成功|失败后|应付|请支付|请付款|待扣款|预扣|登录码|验证码|动态码|支付失败|付款失败|交易关闭|已取消|取消支付|未支付|待支付|订单已关闭|支付超时|退款失败|输入支付密码|验证密码|请确认转账|确认付款|立即付款|请输入金额|塞钱进红包|余额不足|预授权|提醒您|请勿|测试消息)");
@@ -286,6 +286,14 @@ public final class RuleEngine {
         }
         boolean isRedPacketOut = packet && containsAny(joined, "已存入对方零钱", "对方已领取", "等待对方领取",
                 "发出的红包", "红包已发出", "你发的红包", "我发的红包");
+        if (detail && isOcr && !isRedPacketOut) {
+            for (String line : lines) {
+                if (OCR_PACKET_WAITING.matcher(line.replaceAll("\\s+", "")).matches()) {
+                    isRedPacketOut = true;
+                    break;
+                }
+            }
+        }
         if (detail && isRefund) return null;
         if (packet && !isRefund) {
             if (isRedPacketIn == isRedPacketOut || containsAny(joined, "已过期", "已退还", "已退回", "已撤回")) return null;
@@ -365,6 +373,9 @@ public final class RuleEngine {
                 false, "", event.timestampMs, verifiedPayment(event, lines, tradeNo, recordTimeMs));
     }
 
+    // ML Kit sometimes reads 待 as 侍 on the grey, single-line outgoing receipt.
+    private static final Pattern OCR_PACKET_WAITING = Pattern.compile(
+            "^[|丨]?红包金额[:：]?[¥￥]?" + NUMBER + "元,?等侍对方领取$");
     private static final Pattern PACKET_TOTAL = Pattern.compile(
             "(?:个红包共|红包总额|红包金额|发出金额|共计|共)[:：]?\\s*(?:[¥￥]?\\s*" + NUMBER + "\\s*/\\s*)?[¥￥]?\\s*(" + NUMBER + ")\\s*元?");
     private static final Pattern PERSONAL_AMOUNT = Pattern.compile(

@@ -56,6 +56,7 @@ public class Checks extends Instrumentation {
             ParsedRecord gift = new RuleEngine().parse(new CaptureEvent(pkg, "LuckyMoneyNewDetailUI",
                     java.util.Arrays.asList("已存入零钱", "1.23元"), ParsedRecord.CH_ACCESSIBILITY,
                     System.currentTimeMillis()), java.util.Collections.singleton(pkg)).withLedgerId(work.id).withAccountId("wx");
+            checkConfirmUi(isolated, gift);
             check(store.upsert(gift), "save candidate");
             String prior = LedgerCodec.readUtf8(LedgerBridge.file(isolated, false));
             check(LedgerBridge.deleteLedger(isolated, work.id).isEmpty(), "delete target");
@@ -87,6 +88,43 @@ public class Checks extends Instrumentation {
             }
             dir.delete();
         }
+    }
+
+    private android.view.View action(android.view.View root, String text) {
+        java.util.ArrayList<android.view.View> hits = new java.util.ArrayList<>();
+        root.findViewsWithText(hits, text, android.view.View.FIND_VIEWS_WITH_TEXT);
+        for (android.view.View hit : hits) {
+            if (hit instanceof android.widget.Button && text.contentEquals(((android.widget.Button) hit).getText()))
+                return hit;
+        }
+        throw new AssertionError("missing action " + text);
+    }
+
+    private void checkConfirmUi(Context ctx, ParsedRecord gift) throws Exception {
+        java.util.concurrent.FutureTask<Boolean> test = new java.util.concurrent.FutureTask<>(() -> {
+            java.util.List<ParsedRecord> saved = new java.util.ArrayList<>();
+            android.view.View card = ConfirmUiBuilder.buildCard(ctx, gift.withPossibleDuplicate(true),
+                    new ConfirmUiBuilder.Listener() {
+                        public void onConfirm(ParsedRecord edited, Runnable retry) { saved.add(edited); }
+                        public void onIgnore(ParsedRecord r) { throw new AssertionError("unexpected ignore"); }
+                        public void onDefer(ParsedRecord r) { throw new AssertionError("unexpected defer"); }
+                    });
+            action(card, "编辑").performClick();
+            check(action(card, "红包").isSelected(), "selected category");
+            action(card, "奖金").performClick();
+            action(card, "收起").performClick();
+            android.view.View submit = action(card, "仍要入账");
+            submit.performClick();
+            submit.performClick();
+            check(saved.size() == 1 && !submit.isEnabled(), "single submission");
+            ParsedRecord edited = saved.get(0);
+            check("bonus".equals(edited.category) && gift.ledgerId.equals(edited.ledgerId)
+                    && "wx".equals(edited.accountId) && edited.amountFen == 123 && edited.possibleDuplicate,
+                    "edited receipt and duplicate flag");
+            return true;
+        });
+        runOnMainSync(test);
+        test.get();
     }
 
     private void checkPacketOcr(boolean incoming) throws Exception {
@@ -148,7 +186,7 @@ public class Checks extends Instrumentation {
             status=401;client.send("2","fixture");check(replies.take().contains("API Key"),"401");
             status=429;client.send("3","fixture");check(replies.take().contains("额度"),"429");
             client.forget("compatible");check(!prefs.contains("compatible.secret")&&!prefs.getBoolean("enabled",true),"delete");
-            result.putString("checks","PASS: ledger routing, merchant binding, backlog, diagnostic privacy, red packet ML Kit OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
+            result.putString("checks","PASS: confirmation UI, ledger routing, merchant binding, backlog, diagnostic privacy, red packet ML Kit OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
             code=Activity.RESULT_OK;
         }catch(Throwable e){result.putString("checks","FAIL "+e.toString());}
         finally{client.close();getTargetContext().deleteSharedPreferences(space);finish(code,result);}

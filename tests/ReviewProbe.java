@@ -131,8 +131,20 @@ public class ReviewProbe {
       row("P07","compose","none",p(W,"LuckyMoneyNewPrepareUI",ch,T,"发出的红包","红包金额10.00元","塞钱进红包"));
       row("P08","ambiguous","none",p(W,detail,ch,T,"微信红包","已存入零钱","2.20元","3.30元"));
       row("P09","chat copy","none",p(W,"ChattingUI",ch,T,"发出的红包","1个红包共8.88元","等待对方领取"));
+      row("P19","waiting with refund notice","expense/CNY/100",p(W,detail,ch,T,"小李的红包","恭喜发财，大吉大利",
+          "红包金额1.00元，等待对方领取","未领取的红包，将于24小时后发起退款"));
+      row("P20","still loading","none",p(W,detail,ch,T,"小李的红包","恭喜发财，大吉大利",
+          "未领取的红包，将于24小时后发起退款"));
+      row("P21","actually refunded","none",p(W,detail,ch,T,"红包金额1.00元，等待对方领取","已退回"));
+      row("P22","toast must not trigger","none",p(W,detail,ch,T,"已记账: ¥1.00 （社交）","红包金额1.00元，等待对方领取"));
       row("P10","expired","none",p(W,detail,ch,T,"发出的红包","1个红包共8.88元","已过期"));
     }
+    row("P27","balance toast","none",p(W,detail,O,T,"已记账 ¥1.00 · 已同步余额","红包金额1.00元，等待对方领取"));
+    row("P23","outgoing OCR grey line","expense/CNY/100",p(W,detail,O,T,"小李的红包",
+        "|红包金额1.00元,等侍对方领取","未领取的红包,将于24小时后发起退款"));
+    row("P24","typo only in OCR","none",p(W,detail,N,T,"红包金额1.00元,等侍对方领取"));
+    row("P25","typo not standalone","none",p(W,detail,O,T,"红包金额1.00元","等侍对方领取"));
+    row("P26","typo not on chat","none",p(W,"ChattingUI",O,T,"红包金额1.00元,等侍对方领取"));
     row("P17","OCR misread in detail","income/CNY/1850",p(W,detail,O,T,"微信红包","18.50元","已存入零线","3个红包共88.00元"));
     row("P18","misread outside detail","none",p(W,"ChattingUI",O,T,"微信红包","18.50元","已存入零线"));
     row("G01","detail gate","true",CapturePolicy.allowScreenshot(W,detail));

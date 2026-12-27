@@ -23,6 +23,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private static final int MAX_NODES = 260;
     private static final int MAX_DEPTH = 22;
     private static final long NODE_PARSE_COOLDOWN_MS = 250L;
+    // Relative to the first detail event. The amount may appear after the open animation
+    // without a final content event, including on views that draw text directly.
+    private static final long[] PACKET_RECHECK_MS = {320, 850, 1650, 2800};
     private static volatile AutobkAccessibilityService instance;
     private volatile boolean serviceActive;
 
@@ -35,6 +38,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private int attempts;
     private boolean scheduled;
     private String lastHit = "";
+    private boolean packetRechecks;
+    private final Runnable trailingRead = () -> readPacket(generation);
 
     public static boolean isConnected() {
         return instance != null;
@@ -85,6 +90,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         generation++;
         mainHandler.removeCallbacksAndMessages(null);
         scheduled = false;
+        packetRechecks = false;
         attempts = 0;
         lastNodeParseMs = 0;
         lastHit = "";
@@ -146,23 +152,48 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         if (windowId < 0 || windowId != event.getWindowId() || !foreground.equals(pkg)
                 || locked()) return;
-        long now = SystemClock.elapsedRealtime();
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastNodeParseMs < NODE_PARSE_COOLDOWN_MS) return;
-        lastNodeParseMs = now;
+        boolean packet = CapturePolicy.packetDetail(scene);
+        if (packet && !packetRechecks && lastHit.isEmpty()) {
+            packetRechecks = true;
+            long ticket = generation;
+            for (long delay : PACKET_RECHECK_MS) {
+                mainHandler.postDelayed(() -> readPacket(ticket), delay);
+            }
+        }
+        long remaining = NODE_PARSE_COOLDOWN_MS - (SystemClock.elapsedRealtime() - lastNodeParseMs);
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && remaining > 0) {
+            // Coalesce bursts, but never discard the last update containing the amount.
+            if (packet && lastHit.isEmpty() && !mainHandler.hasCallbacks(trailingRead))
+                mainHandler.postDelayed(trailingRead, remaining);
+            return;
+        }
+        inspectWindow(cfg, false);
+    }
+
+    private void readPacket(long ticket) {
+        if (!serviceActive || ticket != generation || !CapturePolicy.packetDetail(scene)
+                || !lastHit.isEmpty() || locked() || ConfirmOverlayManager.isShowing()) return;
+        AutobkConfig cfg = new AutobkConfig(this);
+        if (!cfg.getWhitelistPackages().contains(foreground) || !cfg.trusted(foreground)) return;
+        if (!cfg.isNodeCaptureEnabled() && (!cfg.isOcrCaptureEnabled() || scheduled || attempts > 0)) return;
+        inspectWindow(cfg, true);
+    }
+
+    private void inspectWindow(AutobkConfig cfg, boolean refresh) {
+        mainHandler.removeCallbacks(trailingRead);
+        String pkg = foreground;
+        lastNodeParseMs = SystemClock.elapsedRealtime();
         List<String> lines = new ArrayList<>();
-        if (!readWindow(cfg.isNodeCaptureEnabled() ? lines : null)) return;
+        if (!readWindow(cfg.isNodeCaptureEnabled() ? lines : null, refresh)) return;
         if (sensitive(lines)) {
-            generation++;
-            scheduled = false;
+            resetWindow();
             return;
         }
         if (!lines.isEmpty()) {
             ParsedRecord r = new RuleEngine(cfg.getMerchantMemory(pkg)).parse(
-                    new CaptureEvent(pkg, scene, lines, ParsedRecord.CH_ACCESSIBILITY, System.currentTimeMillis()), whitelist);
+                    new CaptureEvent(pkg, scene, lines, ParsedRecord.CH_ACCESSIBILITY, System.currentTimeMillis()),
+                    cfg.getWhitelistPackages());
             if (r != null) {
-                generation++;
-                scheduled = false;
-                attempts = 2;
                 deliver(r, cfg);
                 return;
             }
@@ -183,13 +214,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    private boolean readWindow(List<String> lines) {
+    private boolean readWindow(List<String> lines, boolean refresh) {
         AccessibilityNodeInfo root = null;
         try {
             root = getRootInActiveWindow();
             if (root == null || root.getWindowId() != windowId || root.getPackageName() == null
                     || !foreground.contentEquals(root.getPackageName())) return false;
-            if (lines != null) collectText(root, lines, 0, new int[]{0});
+            if (lines != null) collectText(root, lines, 0, new int[]{0}, refresh);
             return true;
         } catch (RuntimeException e) {
             return false;
@@ -199,6 +230,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void deliver(ParsedRecord r, AutobkConfig cfg) {
+        generation++;
+        mainHandler.removeCallbacksAndMessages(null);
+        scheduled = false;
+        attempts = 2;
         String key = r.dedupKey();
         if (lastHit.equals(key)) return;
         lastHit = key;
@@ -210,7 +245,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 || !CapturePolicy.allowScreenshot(foreground, scene)) return false;
         AutobkConfig cfg = new AutobkConfig(this);
         if (!cfg.isOcrCaptureEnabled() || !cfg.getWhitelistPackages().contains(foreground)
-                || !cfg.trusted(foreground) || !readWindow(null)) return false;
+                || !cfg.trusted(foreground) || !readWindow(null, false)) return false;
         // Before API 34, only accept a single full-screen application on the default display.
         if (Build.VERSION.SDK_INT < 34) {
             android.graphics.Rect bounds = new android.graphics.Rect();
@@ -252,19 +287,31 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     if (soft == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
                     final Bitmap image = soft;
                     getMainExecutor().execute(() -> {
-                        if (!valid(ticket)) { image.recycle(); return; }
+                        if (!valid(ticket)) {
+                            if (ticket == generation) scheduled = false;
+                            image.recycle();
+                            return;
+                        }
                         AutobkOcrEngine.recognize(AutobkAccessibilityService.this, image, true,
                             (lines, elapsed, error) -> getMainExecutor().execute(() -> {
                                 if (ticket != generation) return;
                                 scheduled = false;
-                                if (error != null || !valid(ticket) || sensitive(lines)) return;
+                                if (!valid(ticket) || sensitive(lines)) return;
+                                if (error != null) {
+                                    if (attempts < 2 && CapturePolicy.packetDetail(cls)
+                                            && AutobkOcrEngine.BUSY_ERROR.equals(error)) schedule(ticket, 1050);
+                                    return;
+                                }
                                 AutobkConfig config = new AutobkConfig(AutobkAccessibilityService.this);
                                 ParsedRecord record = new RuleEngine(config.getMerchantMemory(pkg)).parse(
                                         new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), config.getWhitelistPackages());
                                 if (record != null) deliver(record, config);
-                                else if (attempts < 2 && elapsed < 1800 && !lines.isEmpty()
-                                        && android.text.TextUtils.join(" ", lines).matches(".*(加载中|请稍候|处理中).*"))
-                                    schedule(ticket, 750);
+                                else if (attempts < 2) {
+                                    boolean loading = android.text.TextUtils.join(" ", lines)
+                                            .matches(".*(加载中|请稍候|处理中).*");
+                                    if (CapturePolicy.packetDetail(cls)) schedule(ticket, 1050);
+                                    else if (loading && elapsed < 1800) schedule(ticket, 750);
+                                }
                             }));
                     });
                 }
@@ -272,6 +319,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     getMainExecutor().execute(() -> {
                         if (ticket == generation) {
                             scheduled = false;
+                            if (attempts < 2 && code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+                                    && CapturePolicy.packetDetail(cls)) schedule(ticket, 1050);
                             new AutobkStore(AutobkAccessibilityService.this).log("OCR_ERR");
                         }
                     });
@@ -284,13 +333,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }, delay);
     }
 
-    private static void collectText(AccessibilityNodeInfo node, List<String> out, int depth, int[] count) {
+    private static void collectText(AccessibilityNodeInfo node, List<String> out, int depth, int[] count, boolean refresh) {
         if (node == null || depth > MAX_DEPTH || count[0] >= MAX_NODES) return;
+        // A cached child can still be the placeholder when the final event was missed.
+        // Limit synchronous refreshes to the header, never a whole participant list.
+        int index = count[0]++;
+        if (refresh && index < 32 && !node.refresh()) return;
         if (node.isPassword()) {
             out.add("输入支付密码");
             return;
         }
-        count[0]++;
 
         CharSequence text = node.getText();
         if (text != null && text.length() > 0) {
@@ -309,7 +361,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child != null) {
                 try {
-                    collectText(child, out, depth + 1, count);
+                    collectText(child, out, depth + 1, count, refresh);
                 } finally {
                     try {
                         child.recycle();
