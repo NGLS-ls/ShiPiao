@@ -34,6 +34,18 @@ public class Checks extends Instrumentation {
     }
     @Override public void onCreate(Bundle args){start();}
     private void check(boolean value,String tag){if(!value)throw new AssertionError(tag);}
+    private void checkWindowDelivery() throws Exception {
+        try (android.content.res.XmlResourceParser config =
+                     getTargetContext().getResources().getXml(R.xml.autobk_accessibility)) {
+            int token;
+            do { token = config.next(); }
+            while (token != config.START_TAG && token != config.END_DOCUMENT);
+            check(token == config.START_TAG, "missing accessibility service config");
+            check(config.getAttributeIntValue("http://schemas.android.com/apk/res/android",
+                    "notificationTimeout", -1) == 0, "do not coalesce packet and pane state events");
+        }
+    }
+
     private void checkLedgerRouting() throws Exception {
         String space = "ledger-fixture-" + System.nanoTime();
         File dir = new File(getTargetContext().getCacheDir(), space);
@@ -163,6 +175,7 @@ public class Checks extends Instrumentation {
         AssistantClient client=new AssistantClient(prefs,url->last=new Mock(url),replies::offer);
         int code=Activity.RESULT_CANCELED;
         try{
+            checkWindowDelivery();
             checkLedgerRouting();
             checkPacketOcr(true);
             checkPacketOcr(false);
@@ -186,7 +199,7 @@ public class Checks extends Instrumentation {
             status=401;client.send("2","fixture");check(replies.take().contains("API Key"),"401");
             status=429;client.send("3","fixture");check(replies.take().contains("额度"),"429");
             client.forget("compatible");check(!prefs.contains("compatible.secret")&&!prefs.getBoolean("enabled",true),"delete");
-            result.putString("checks","PASS: confirmation UI, ledger routing, merchant binding, backlog, diagnostic privacy, red packet ML Kit OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
+            result.putString("checks","PASS: window event delivery config, confirmation UI, ledger routing, merchant binding, backlog, diagnostic privacy, red packet ML Kit OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
             code=Activity.RESULT_OK;
         }catch(Throwable e){result.putString("checks","FAIL "+e.toString());}
         finally{client.close();getTargetContext().deleteSharedPreferences(space);finish(code,result);}

@@ -15,6 +15,11 @@ public final class CapturePolicy {
                 + "prepare|beforedetail|luckymoneynewreceive|walletpwd|password|settings|webview|"
                 + "cashier|nebula|render|mallindex|walletbalance).*");
     }
+    // A child pane can update an already-bound window, but cannot authorize a new one.
+    public static boolean paneUpdate(String cls) {
+        return "android.view.View".equals(cls) || "android.view.ViewGroup".equals(cls)
+                || (cls != null && cls.startsWith("android.widget.") && !cls.contains("Popup"));
+    }
     public static boolean packetDetail(String cls) {
         return scene(cls).matches("luckymoney(?:new|group|receive|nothook)?detail(?:ui|activity)");
     }

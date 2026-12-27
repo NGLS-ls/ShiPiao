@@ -139,6 +139,11 @@ public class ReviewProbe {
       row("P22","toast must not trigger","none",p(W,detail,ch,T,"已记账: ¥1.00 （社交）","红包金额1.00元，等待对方领取"));
       row("P10","expired","none",p(W,detail,ch,T,"发出的红包","1个红包共8.88元","已过期"));
     }
+    row("P38","same window child pane","true",CapturePolicy.paneUpdate("android.widget.FrameLayout"));
+    row("P39","generic view pane","true",CapturePolicy.paneUpdate("android.view.View"));
+    row("P40","pane alone cannot authorize","false",CapturePolicy.allowedScene(W,"android.widget.FrameLayout"));
+    row("P41","popup must invalidate","false",CapturePolicy.paneUpdate("android.widget.PopupWindow"));
+    row("P42","chat must invalidate","false",CapturePolicy.paneUpdate("com.tencent.mm.ui.chatting.ChattingUI"));
     String greyLine="|红包全额0.01 元,等待对方领取";
     row("P28","one cent OCR detail","expense/CNY/1",p(W,detail,O,T,greyLine,"未领取的红包,将于24小时后发起退款"));
     row("P29","two OCR label errors","expense/CNY/1",p(W,detail,O,T,"红包全额0.01元，等侍对方领取"));

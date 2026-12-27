@@ -121,6 +121,18 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (!serviceActive || event == null || event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
         int type = event.getEventType();
+        // Keep the framework timeout at zero: a subsequent pane event can otherwise
+        // replace the Activity event. Throttle content locally before querying the signer.
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (windowId < 0 || windowId != event.getWindowId() || !foreground.equals(pkg)) return;
+            long remaining = NODE_PARSE_COOLDOWN_MS - (SystemClock.elapsedRealtime() - lastNodeParseMs);
+            if (remaining > 0) {
+                if (lastHit.isEmpty() && CapturePolicy.packetDetail(scene) && !mainHandler.hasCallbacks(trailingRead))
+                    mainHandler.postDelayed(trailingRead, remaining);
+                return;
+            }
+        } else if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && type != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return;
         AutobkConfig cfg = new AutobkConfig(this);
         Set<String> whitelist = cfg.getWhitelistPackages();
         if (!whitelist.contains(pkg) || !cfg.trusted(pkg)) return;
@@ -137,9 +149,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             String cls = String.valueOf(event.getClassName());
-            if (cls.startsWith("android.widget.") && windowId == event.getWindowId()
-                    && foreground.equals(pkg) && !cls.contains("Popup")) return;
+            if (windowId >= 0 && windowId == event.getWindowId() && foreground.equals(pkg)
+                    && CapturePolicy.paneUpdate(cls)) return;
             if (!CapturePolicy.allowedScene(pkg, cls) || event.getWindowId() < 0) {
+                if (cfg.isDebugLogEnabled() && ParsedRecord.PKG_WECHAT.equals(pkg)) {
+                    if (CapturePolicy.packetDetail(cls)) new AutobkStore(this).log("PACKET_NO_WINDOW");
+                    else if (packetRechecks && lastHit.isEmpty()) new AutobkStore(this).log("PACKET_LEFT");
+                }
                 resetWindow();
                 return;
             }
@@ -160,13 +176,6 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             for (long delay : PACKET_RECHECK_MS) {
                 mainHandler.postDelayed(() -> readPacket(ticket), delay);
             }
-        }
-        long remaining = NODE_PARSE_COOLDOWN_MS - (SystemClock.elapsedRealtime() - lastNodeParseMs);
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && remaining > 0) {
-            // Coalesce bursts, but never discard the last update containing the amount.
-            if (packet && lastHit.isEmpty() && !mainHandler.hasCallbacks(trailingRead))
-                mainHandler.postDelayed(trailingRead, remaining);
-            return;
         }
         inspectWindow(cfg, false);
     }
