@@ -155,6 +155,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean packet = CapturePolicy.packetDetail(scene);
         if (packet && !packetRechecks && lastHit.isEmpty()) {
             packetRechecks = true;
+            if (cfg.isDebugLogEnabled()) new AutobkStore(this).log("PACKET_OPEN");
             long ticket = generation;
             for (long delay : PACKET_RECHECK_MS) {
                 mainHandler.postDelayed(() -> readPacket(ticket), delay);
@@ -266,7 +267,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         scheduled = true;
         mainHandler.postDelayed(() -> {
             if (ticket != generation) return;
-            if (!valid(ticket)) { scheduled = false; return; }
+            if (!valid(ticket)) {
+                scheduled = false;
+                if (CapturePolicy.packetDetail(scene)) new AutobkStore(this).log("PACKET_OCR_BLOCKED");
+                return;
+            }
             attempts++;
             final String pkg = foreground, cls = scene;
             final long captured = System.currentTimeMillis();
@@ -298,6 +303,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                 scheduled = false;
                                 if (!valid(ticket) || sensitive(lines)) return;
                                 if (error != null) {
+                                    if (CapturePolicy.packetDetail(cls))
+                                        new AutobkStore(AutobkAccessibilityService.this).log("PACKET_OCR_ERROR");
                                     if (attempts < 2 && CapturePolicy.packetDetail(cls)
                                             && AutobkOcrEngine.BUSY_ERROR.equals(error)) schedule(ticket, 1050);
                                     return;
@@ -305,6 +312,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                 AutobkConfig config = new AutobkConfig(AutobkAccessibilityService.this);
                                 ParsedRecord record = new RuleEngine(config.getMerchantMemory(pkg)).parse(
                                         new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), config.getWhitelistPackages());
+                                if (config.isDebugLogEnabled() && CapturePolicy.packetDetail(cls)) {
+                                    new AutobkStore(AutobkAccessibilityService.this).log(record != null
+                                            ? "PACKET_OCR_MATCH" : lines.isEmpty() ? "PACKET_OCR_EMPTY" : "PACKET_OCR_MISS");
+                                }
                                 if (record != null) deliver(record, config);
                                 else if (attempts < 2) {
                                     boolean loading = android.text.TextUtils.join(" ", lines)

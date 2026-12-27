@@ -229,6 +229,14 @@ public final class RuleEngine {
         boolean isOcr = ParsedRecord.CH_OCR.equals(event.channel);
         List<String> lines = normalizeLines(event.texts, isOcr);
         if (lines.isEmpty()) return null;
+        if (isOcr && ParsedRecord.PKG_WECHAT.equals(event.packageName)
+                && CapturePolicy.packetDetail(event.className)) {
+            // Correct only the two labels on a complete outgoing detail line. Never guess digits.
+            for (int i = 0; i < lines.size(); i++) {
+                Matcher receipt = OCR_PACKET_WAITING.matcher(lines.get(i).replaceAll("\\s+", ""));
+                if (receipt.matches()) lines.set(i, "红包金额" + receipt.group(1) + "元,等待对方领取");
+            }
+        }
 
         String joined = joinLines(lines);
 
@@ -286,14 +294,6 @@ public final class RuleEngine {
         }
         boolean isRedPacketOut = packet && containsAny(joined, "已存入对方零钱", "对方已领取", "等待对方领取",
                 "发出的红包", "红包已发出", "你发的红包", "我发的红包");
-        if (detail && isOcr && !isRedPacketOut) {
-            for (String line : lines) {
-                if (OCR_PACKET_WAITING.matcher(line.replaceAll("\\s+", "")).matches()) {
-                    isRedPacketOut = true;
-                    break;
-                }
-            }
-        }
         if (detail && isRefund) return null;
         if (packet && !isRefund) {
             if (isRedPacketIn == isRedPacketOut || containsAny(joined, "已过期", "已退还", "已退回", "已撤回")) return null;
@@ -373,9 +373,9 @@ public final class RuleEngine {
                 false, "", event.timestampMs, verifiedPayment(event, lines, tradeNo, recordTimeMs));
     }
 
-    // ML Kit sometimes reads 待 as 侍 on the grey, single-line outgoing receipt.
+    // The grey WeChat detail line can be read as 全额 or 等侍 by Chinese ML Kit.
     private static final Pattern OCR_PACKET_WAITING = Pattern.compile(
-            "^[|丨]?红包金额[:：]?[¥￥]?" + NUMBER + "元,?等侍对方领取$");
+            "^[|丨]?红包[金全]额[:：]?[¥￥]?(" + NUMBER + ")元,?等[待侍]对方领取$");
     private static final Pattern PACKET_TOTAL = Pattern.compile(
             "(?:个红包共|红包总额|红包金额|发出金额|共计|共)[:：]?\\s*(?:[¥￥]?\\s*" + NUMBER + "\\s*/\\s*)?[¥￥]?\\s*(" + NUMBER + ")\\s*元?");
     private static final Pattern PERSONAL_AMOUNT = Pattern.compile(

@@ -139,6 +139,17 @@ public class ReviewProbe {
       row("P22","toast must not trigger","none",p(W,detail,ch,T,"已记账: ¥1.00 （社交）","红包金额1.00元，等待对方领取"));
       row("P10","expired","none",p(W,detail,ch,T,"发出的红包","1个红包共8.88元","已过期"));
     }
+    String greyLine="|红包全额0.01 元,等待对方领取";
+    row("P28","one cent OCR detail","expense/CNY/1",p(W,detail,O,T,greyLine,"未领取的红包,将于24小时后发起退款"));
+    row("P29","two OCR label errors","expense/CNY/1",p(W,detail,O,T,"红包全额0.01元，等侍对方领取"));
+    row("P30","do not infer amount on native nodes","none",p(W,detail,N,T,greyLine));
+    row("P31","outside red packet detail","none",p(W,"WalletPayUI",O,T,"微信红包",greyLine));
+    row("P32","ambiguous direction","none",p(W,detail,O,T,"已存入零钱",greyLine));
+    row("P33","no guessing digits","none",p(W,detail,O,T,"红包全额0.0I元,等待对方领取"));
+    row("P34","conflicting totals","none",p(W,detail,O,T,greyLine,"红包金额0.50元,等待对方领取"));
+    row("P35","refund","none",p(W,detail,O,T,greyLine,"已退回"));
+    row("P36","missing direction","none",p(W,detail,O,T,"红包全额0.01元","等待对方领取"));
+    row("P37","chat copy","none",p(W,"ChattingUI",O,T,greyLine));
     row("P27","balance toast","none",p(W,detail,O,T,"已记账 ¥1.00 · 已同步余额","红包金额1.00元，等待对方领取"));
     row("P23","outgoing OCR grey line","expense/CNY/100",p(W,detail,O,T,"小李的红包",
         "|红包金额1.00元,等侍对方领取","未领取的红包,将于24小时后发起退款"));
