@@ -8,6 +8,8 @@ import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
@@ -32,6 +34,7 @@ public final class AutobkOcrEngine {
     static final String BUSY_ERROR = "OCR正在处理中";
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
     private static final AtomicBoolean WARMED = new AtomicBoolean(false);
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "shipiao-ppocrv5");
         t.setDaemon(true);
@@ -44,6 +47,7 @@ public final class AutobkOcrEngine {
     private static final float MICRO_REREAD_MIN_CHAR_SCORE = 0.88f;
     private static final Pattern HAS_DIGIT = Pattern.compile("\\d");
     private static final Pattern NUMBER_SPAN = Pattern.compile("\\d+(?:[.,]\\d+)*");
+    private static final Pattern COMMA_CENTS_ONLY = Pattern.compile("^\\D*\\d+,\\d{2}\\D*$");
     private static final Pattern ROI_CONFLICT_CUE = Pattern.compile(
             "(原价|优惠|立减|满减|抵扣|余额|可用|额度|退款|总计|手续费|汇率)");
     private static final Pattern WAITING_UNANCHORED = Pattern.compile(
@@ -182,15 +186,17 @@ public final class AutobkOcrEngine {
                 if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
                 BUSY.set(false);
             }
-            long elapsed = SystemClock.elapsedRealtime() - startMs;
-            callback.onResult(lines, elapsed, error);
+            final long elapsed = SystemClock.elapsedRealtime() - startMs;
+            final List<String> finalLines = lines;
+            final String finalError = error;
+            MAIN_HANDLER.post(() -> callback.onResult(finalLines, elapsed, finalError));
             });
         } catch (Throwable submitError) {
             if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
             BUSY.set(false);
-            callback.onResult(Collections.emptyList(),
-                    SystemClock.elapsedRealtime() - startMs,
-                    submitError.getClass().getSimpleName() + ": " + submitError.getMessage());
+            final long elapsed = SystemClock.elapsedRealtime() - startMs;
+            final String errMsg = submitError.getClass().getSimpleName() + ": " + submitError.getMessage();
+            MAIN_HANDLER.post(() -> callback.onResult(Collections.emptyList(), elapsed, errMsg));
         }
     }
 
@@ -254,16 +260,21 @@ public final class AutobkOcrEngine {
         }
         // Preserve exact leading sign (never drop existing sign, never introduce a new sign)
         if (!leadingSign(origCompact).equals(leadingSign(replCompact))) return false;
-        // Preserve exact decimal point position (or allow comma->dot at the same index)
+        // Preserve exact decimal point position (or allow comma->dot strictly for XX,XX cents, never thousands)
         int origDot = origCompact.indexOf('.');
         int replDot = replCompact.indexOf('.');
         if (origDot >= 0 && origDot != replDot) return false;
-        if (origDot < 0 && replDot >= 0 && origCompact.charAt(replDot) != ',') return false;
+        if (origDot < 0 && replDot >= 0) {
+            if (origCompact.charAt(replDot) != ',' || !COMMA_CENTS_ONLY.matcher(origCompact).matches()) {
+                return false;
+            }
+        }
         if ((origCompact.contains("¥") || origCompact.contains("￥"))
                 != (replCompact.contains("¥") || replCompact.contains("￥"))) {
             return false;
         }
-        // Only allow substitutions within digits / common OCR lookalikes and decimal separators
+        boolean allowCommaToDot = origDot < 0 && replDot >= 0 && COMMA_CENTS_ONLY.matcher(origCompact).matches();
+        // Only allow substitutions within digits / common OCR lookalikes and validated cents comma->dot
         int diffs = 0;
         for (int i = 0; i < origCompact.length(); i++) {
             char a = origCompact.charAt(i);
@@ -271,13 +282,16 @@ public final class AutobkOcrEngine {
             if (a == b) continue;
             diffs++;
             if (diffs > 2) return false;
-            if (!isNumericCorrectionPair(a, b)) return false;
+            if (a == ',' && b == '.') {
+                if (!allowCommaToDot || i != replDot) return false;
+            } else if (!isNumericCorrectionPair(a, b)) {
+                return false;
+            }
         }
         return diffs > 0;
     }
 
     private static boolean isNumericCorrectionPair(char a, char b) {
-        if (a == ',' && b == '.') return true;
         String allowed = "0123456789OoIlSB";
         return allowed.indexOf(a) >= 0 && Character.isDigit(b);
     }

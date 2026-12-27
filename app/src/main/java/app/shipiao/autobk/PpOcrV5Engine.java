@@ -97,6 +97,9 @@ public final class PpOcrV5Engine {
         } catch (Throwable t) {
             closeQuietly(rec);
             closeQuietly(det);
+            // Evict potentially corrupted cached models so a retry re-extracts cleanly from assets
+            detPath.delete();
+            recPath.delete();
             throw t;
         }
     }
@@ -162,13 +165,11 @@ public final class PpOcrV5Engine {
             tmp.delete();
             throw new IOException("Model asset size mismatch for " + filename + ": " + actualSize);
         }
-        if (target.exists() && !target.delete()) {
-            tmp.delete();
-            throw new IOException("Cannot replace stale model file: " + target);
-        }
         if (!tmp.renameTo(target)) {
-            tmp.delete();
-            throw new IOException("Cannot finalize model file: " + target);
+            if (!target.delete() || !tmp.renameTo(target)) {
+                tmp.delete();
+                throw new IOException("Cannot finalize model file: " + target);
+            }
         }
         return target;
     }
