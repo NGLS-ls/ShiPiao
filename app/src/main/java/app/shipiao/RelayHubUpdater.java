@@ -383,7 +383,7 @@ public final class RelayHubUpdater {
                     host.startActivity(perm);
                     return;
                 }
-                Uri uri = FileProvider.getUriForFile(host, "app.shipiao.fileprovider", apkFile);
+                Uri uri = FileProvider.getUriForFile(host, host.getPackageName() + ".fileprovider", apkFile);
                 Intent install = new Intent(Intent.ACTION_VIEW);
                 install.setDataAndType(uri, "application/vnd.android.package-archive");
                 install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);

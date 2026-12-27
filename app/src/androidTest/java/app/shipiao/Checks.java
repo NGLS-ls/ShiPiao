@@ -33,9 +33,17 @@ public class Checks extends Instrumentation {
         @Override public void connect(){}
     }
     private int packetBench;
+    private int fullBench;
     @Override public void onCreate(Bundle args){
-        if (args != null) packetBench = Integer.parseInt(args.getString("packetBench", "0"));
+        if (args != null) {
+            packetBench = parseBenchArg(args.getString("packetBench", "0"));
+            fullBench = parseBenchArg(args.getString("fullBench", "0"));
+        }
         start();
+    }
+    private static int parseBenchArg(String raw) {
+        try { return Integer.parseInt(raw == null ? "0" : raw.trim()); }
+        catch (NumberFormatException ignored) { return 0; }
     }
     private void check(boolean value,String tag){if(!value)throw new AssertionError(tag);}
     private void checkImageShare() {
@@ -216,9 +224,12 @@ public class Checks extends Instrumentation {
 
     @Override public void onStart(){
         Bundle result=new Bundle();
-        if (packetBench != 0) {
+        if (packetBench != 0 || fullBench != 0) {
             try {
-                result.putString("benchmark", PacketBenchmark.run(getTargetContext(), packetBench));
+                String report = packetBench != 0
+                        ? PacketBenchmark.run(getTargetContext(), packetBench)
+                        : PacketBenchmark.runAllScenes(getTargetContext(), fullBench);
+                result.putString("benchmark", report);
                 finish(Activity.RESULT_OK, result);
             } catch (Throwable failure) {
                 result.putString("benchmark", "FAIL " + failure);
@@ -258,7 +269,7 @@ public class Checks extends Instrumentation {
             status=401;client.send("2","fixture");check(replies.take().contains("API Key"),"401");
             status=429;client.send("3","fixture");check(replies.take().contains("额度"),"429");
             client.forget("compatible");check(!prefs.contains("compatible.secret")&&!prefs.getBoolean("enabled",true),"delete");
-            result.putString("checks","PASS: window event delivery config, image sharing, confirmation UI, ledger routing, merchant binding, backlog, diagnostic privacy, red packet and bill ML Kit OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
+            result.putString("checks","PASS: window event delivery config, image sharing, confirmation UI, ledger routing, merchant binding, backlog, diagnostic privacy, red packet and bill PP-OCRv5 OCR, mock Gemini, DeepSeek, compatible, opt-in, credentials, endpoint change, 401/429");
             code=Activity.RESULT_OK;
         }catch(Throwable e){result.putString("checks","FAIL "+e.toString());}
         finally{client.close();getTargetContext().deleteSharedPreferences(space);finish(code,result);}
