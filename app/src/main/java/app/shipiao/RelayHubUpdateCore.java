@@ -249,6 +249,7 @@ public final class RelayHubUpdateCore {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> pickAsset(Map<String, Object> doc) {
+        if (doc == null) return null;
         if (!doc.containsKey("matched_asset") && !doc.containsKey("asset") && !doc.containsKey("assets"))
             return doc;
         if (doc.get("matched_asset") instanceof Map) {

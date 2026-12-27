@@ -234,12 +234,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     private boolean locked() {
         android.app.KeyguardManager km = getSystemService(android.app.KeyguardManager.class);
-        return km == null || km.isKeyguardLocked() || !getSystemService(android.os.PowerManager.class).isInteractive();
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        return km == null || km.isKeyguardLocked() || pm == null || !pm.isInteractive();
     }
 
     private static boolean sensitive(List<String> lines) {
+        if (lines == null) return false;
         for (String line : lines)
-            if (line.matches(".*(密码|指纹|面容|验证码|立即支付|立即付款|确认付款|塞钱进红包).*")) return true;
+            if (line != null && line.matches(".*(密码|指纹|面容|验证码|立即支付|立即付款|确认付款|塞钱进红包).*")) return true;
         return false;
     }
 
@@ -279,14 +281,25 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (Build.VERSION.SDK_INT < 34) {
             android.graphics.Rect bounds = new android.graphics.Rect();
             boolean found = false;
-            for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
-                if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) continue;
-                if (w.getId() != windowId || !w.isActive() || w.getDisplayId() != Display.DEFAULT_DISPLAY) return false;
-                w.getBoundsInScreen(bounds);
-                found = bounds.width() >= getResources().getDisplayMetrics().widthPixels
-                        && bounds.height() >= getResources().getDisplayMetrics().heightPixels * .85;
+            boolean disallowed = false;
+            List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null) return false;
+            for (android.view.accessibility.AccessibilityWindowInfo w : windows) {
+                if (w == null) continue;
+                try {
+                    if (disallowed || w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+                    if (w.getId() != windowId || !w.isActive() || w.getDisplayId() != Display.DEFAULT_DISPLAY) {
+                        disallowed = true;
+                        continue;
+                    }
+                    w.getBoundsInScreen(bounds);
+                    found = bounds.width() >= getResources().getDisplayMetrics().widthPixels
+                            && bounds.height() >= getResources().getDisplayMetrics().heightPixels * .85;
+                } finally {
+                    try { w.recycle(); } catch (Throwable ignored) {}
+                }
             }
-            return found;
+            return !disallowed && found;
         }
         return true;
     }
@@ -329,12 +342,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             (lines, elapsed, error) -> getMainExecutor().execute(() -> {
                                 if (ticket != generation) return;
                                 scheduled = false;
-                                if (!valid(ticket) || sensitive(lines)) return;
+                                if (!valid(ticket)) return;
                                 if (error != null) {
                                     if (CapturePolicy.packetDetail(cls))
                                         new AutobkStore(AutobkAccessibilityService.this).log("PACKET_OCR_ERROR");
                                     if (attempts < 2 && CapturePolicy.packetDetail(cls)
                                             && AutobkOcrEngine.BUSY_ERROR.equals(error)) schedule(ticket, 1050);
+                                    return;
+                                }
+                                if (sensitive(lines)) {
+                                    resetWindow();
                                     return;
                                 }
                                 AutobkConfig config = new AutobkConfig(AutobkAccessibilityService.this);

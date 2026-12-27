@@ -232,7 +232,8 @@ final class AutomationPanel {
                         imageMessage("未识别到明确金额和收支方向，请选择完整红包详情或发红包的支付成功账单");
                         return;
                     }
-                    host.runOnUiThread(()->reviewPacketImage(record.withLedgerId(ledger)));
+                    final ParsedRecord candidate = record.withLedgerId(ledger);
+                    new Thread(()->reviewPacketImage(candidate), "shipiao-packet-review").start();
                 });
             }catch(Exception e){imageMessage("无法读取这张图片，请重新选择截图");}
         },"shipiao-packet-image").start();
@@ -254,7 +255,9 @@ final class AutomationPanel {
                     return;
                 }
                 if(ParsedRecord.STATUS_PENDING.equals(existing.status)){
-                    review(existing.id);
+                    host.runOnUiThread(()->{
+                        if(!host.isFinishing() && !host.isDestroyed()) review(existing.id);
+                    });
                     return;
                 }
             }
@@ -268,7 +271,9 @@ final class AutomationPanel {
             imageMessage("待确认记录保存失败");
             return;
         }
-        review(record.id);
+        host.runOnUiThread(()->{
+            if(!host.isFinishing() && !host.isDestroyed()) review(record.id);
+        });
     }
 
     @JavascriptInterface public void testOcr(){
