@@ -286,8 +286,12 @@ const defaultCatKeys = (type) =>
     return allCats(type).filter((k) => hid.has(k));
   },
   catUsageCount = (key) =>
-    [book.txns, book.quick, book.subs].reduce(
-      (count, rows) => count + (rows || []).filter((r) => r.category === key).length, 0),
+    book
+      ? [book.txns, book.quick, book.subs].reduce(
+          (count, rows) => count + (Array.isArray(rows) ? rows : []).filter((r) => r && r.category === key).length,
+          0,
+        )
+      : 0,
   fx = (cur) => book.rates[cur] || 1,
   value = (x) => round(x.amount * fx(x.currency)),
   byDate = (a, b) => b.time.localeCompare(a.time),

@@ -1,8 +1,9 @@
 'use strict';
 function matchesSearch(t, q) {
+  const num = Number(t.amount);
   return [
     t.title,
-    round(Number(t.amount)).toFixed(2),
+    Number.isFinite(num) ? round(num).toFixed(2) : '',
     t.note,
     t.currency,
     account(t.accountId)?.name,

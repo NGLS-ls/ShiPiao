@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 /** Screen work is bound to a single trusted app, window, class and settings generation. */
 public final class AutobkAccessibilityService extends AccessibilityService {
@@ -28,6 +29,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private static final long[] PACKET_RECHECK_MS = {320, 850, 1650, 2800};
     private static final long PACKET_REARM_MS = 4000L;
     private static final long PACKET_FINAL_READ_MS = 5500L;
+    private static final Pattern SENSITIVE_PATTERN = Pattern.compile(
+            "密码|指纹|面容|验证码|立即支付|立即付款|确认付款|塞钱进红包");
     private static volatile AutobkAccessibilityService instance;
     private volatile boolean serviceActive;
 
@@ -118,6 +121,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
             if (cfg.isNotifyCaptureEnabled()) info.eventTypes |= AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED;
             info.packageNames = apps.toArray(new String[0]);
+        } else {
+            info.packageNames = new String[0];
         }
         setServiceInfo(info);
     }
@@ -241,7 +246,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private static boolean sensitive(List<String> lines) {
         if (lines == null) return false;
         for (String line : lines)
-            if (line != null && line.matches(".*(密码|指纹|面容|验证码|立即支付|立即付款|确认付款|塞钱进红包).*")) return true;
+            if (line != null && SENSITIVE_PATTERN.matcher(line).find()) return true;
         return false;
     }
 
