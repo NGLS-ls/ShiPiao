@@ -96,8 +96,9 @@ public final class AutobkOcrEngine {
 
     private static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap,
                                   final boolean packet, final Callback callback) {
-        if (bitmap == null || bitmap.isRecycled()) {
-            callback.onResult(Collections.emptyList(), 0L, "位图为空");
+        if (context == null || bitmap == null || bitmap.isRecycled()) {
+            if (recycleBitmap && bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+            callback.onResult(Collections.emptyList(), 0L, context == null ? "上下文为空" : "位图为空");
             return;
         }
         if (!BUSY.compareAndSet(false, true)) {
@@ -109,7 +110,8 @@ public final class AutobkOcrEngine {
         final Context app = context.getApplicationContext();
         final long startMs = SystemClock.elapsedRealtime();
 
-        WORKER.execute(() -> {
+        try {
+            WORKER.execute(() -> {
             Bitmap safeBmp = null;
             boolean ownSafe = recycleBitmap;
             Bitmap ocrBmp = null;
@@ -182,7 +184,14 @@ public final class AutobkOcrEngine {
             }
             long elapsed = SystemClock.elapsedRealtime() - startMs;
             callback.onResult(lines, elapsed, error);
-        });
+            });
+        } catch (Throwable submitError) {
+            if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
+            BUSY.set(false);
+            callback.onResult(Collections.emptyList(),
+                    SystemClock.elapsedRealtime() - startMs,
+                    submitError.getClass().getSimpleName() + ": " + submitError.getMessage());
+        }
     }
 
     /**
@@ -214,7 +223,7 @@ public final class AutobkOcrEngine {
             refinedCount++;
             PpOcrV5Engine.OcrBox reread = microRereadBox(engine, src, item.box, 12, 6, 1.0f);
             if (reread != null && isSafeNumericReplacement(item.text, reread.text)
-                    && (reread.score > item.score + 0.02f || reread.minCharScore > item.minCharScore + 0.04f)) {
+                    && reread.score >= item.score && reread.minCharScore > item.minCharScore + 0.04f) {
                 out.add(reread);
             } else {
                 out.add(item);
@@ -224,8 +233,9 @@ public final class AutobkOcrEngine {
     }
 
     /**
-     * Prevents CTC micro-rereads from dropping decimals, signs, or currency symbols
-     * (CTC scores do not penalize omitted characters).
+     * Prevents CTC micro-rereads from dropping digits/decimals or altering/introducing signs
+     * (CTC scores do not penalize omitted characters). Only allows equal-length character
+     * corrections within numeric/lookalike characters while preserving exact sign, decimal, and currency.
      */
     private static boolean isSafeNumericReplacement(String original, String replacement) {
         if (original == null || replacement == null) return false;
@@ -236,21 +246,40 @@ public final class AutobkOcrEngine {
 
         String origCompact = orig.replaceAll("\\s+", "");
         String replCompact = repl.replaceAll("\\s+", "");
-        if (Math.abs(origCompact.length() - replCompact.length()) > 2) return false;
+        if (origCompact.length() != replCompact.length()) return false;
 
         // Require single numeric span in both strings so padding cannot pull in adjacent columns
         if (countMatches(NUMBER_SPAN, origCompact) != 1 || countMatches(NUMBER_SPAN, replCompact) != 1) {
             return false;
         }
-        // Never drop decimal point, leading sign, or currency symbol
-        if (origCompact.contains(".") && !replCompact.contains(".")) return false;
-        String origSign = leadingSign(origCompact);
-        if (!origSign.isEmpty() && !origSign.equals(leadingSign(replCompact))) return false;
+        // Preserve exact leading sign (never drop existing sign, never introduce a new sign)
+        if (!leadingSign(origCompact).equals(leadingSign(replCompact))) return false;
+        // Preserve exact decimal point position (or allow comma->dot at the same index)
+        int origDot = origCompact.indexOf('.');
+        int replDot = replCompact.indexOf('.');
+        if (origDot >= 0 && origDot != replDot) return false;
+        if (origDot < 0 && replDot >= 0 && origCompact.charAt(replDot) != ',') return false;
         if ((origCompact.contains("¥") || origCompact.contains("￥"))
-                && !replCompact.contains("¥") && !replCompact.contains("￥")) {
+                != (replCompact.contains("¥") || replCompact.contains("￥"))) {
             return false;
         }
-        return true;
+        // Only allow substitutions within digits / common OCR lookalikes and decimal separators
+        int diffs = 0;
+        for (int i = 0; i < origCompact.length(); i++) {
+            char a = origCompact.charAt(i);
+            char b = replCompact.charAt(i);
+            if (a == b) continue;
+            diffs++;
+            if (diffs > 2) return false;
+            if (!isNumericCorrectionPair(a, b)) return false;
+        }
+        return diffs > 0;
+    }
+
+    private static boolean isNumericCorrectionPair(char a, char b) {
+        if (a == ',' && b == '.') return true;
+        String allowed = "0123456789OoIlSB";
+        return allowed.indexOf(a) >= 0 && Character.isDigit(b);
     }
 
     private static int countMatches(Pattern p, String s) {
@@ -327,8 +356,8 @@ public final class AutobkOcrEngine {
      * Preserves strict safety guards for WeChat red-packet faint rows:
      * - If a claimed summary missed a decimal point, validate via restorePacketPoint.
      * - Checks both individual boxes and baseline-merged lines for WAITING_ROW / WAITING_UNANCHORED.
-     * - Only accepts a single complete waiting row (high-confidence >= 0.92 or verified by micro-rereads);
-     *   any multi-line, split-box, or unanchored waiting cue is fail-closed redacted while keeping
+     * - Always verifies a single complete waiting row via multi-crop micro-rereads and RuleEngine.verifyWaiting;
+     *   any conflict, multi-line, split-box, or unanchored waiting cue is fail-closed redacted while keeping
      *   sensitive-screen and packet cues intact.
      */
     private static List<String> verifyPacketRowsIfNeeded(

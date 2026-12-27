@@ -153,10 +153,14 @@ public final class PpOcrV5Engine {
                 out.write(buf, 0, n);
             }
             out.getFD().sync();
-        }
-        if (tmp.length() != expectedSize) {
+        } catch (IOException copyErr) {
             tmp.delete();
-            throw new IOException("Model asset size mismatch for " + filename + ": " + tmp.length());
+            throw copyErr;
+        }
+        long actualSize = tmp.length();
+        if (actualSize != expectedSize) {
+            tmp.delete();
+            throw new IOException("Model asset size mismatch for " + filename + ": " + actualSize);
         }
         if (target.exists() && !target.delete()) {
             tmp.delete();
