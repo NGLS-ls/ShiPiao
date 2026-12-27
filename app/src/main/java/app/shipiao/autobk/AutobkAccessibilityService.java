@@ -375,6 +375,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         // An activity event can still rearm the detail before this last silent redraw.
         mainHandler.postDelayed(() -> {
             if (ticket != generation || scheduled || !lastHit.isEmpty() || attempts != 3) return;
+            if (!valid(ticket)) return;
             new AutobkStore(this).log("PACKET_LATE_READ");
             schedule(ticket, 0);
         }, delay);

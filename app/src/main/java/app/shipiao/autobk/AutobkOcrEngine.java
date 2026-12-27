@@ -209,7 +209,7 @@ public final class AutobkOcrEngine {
                                 final AmountCandidate candidate = packet ? packetAmountBox(result) : findSuspiciousAmountBox(result);
                                 boolean waiting = packet && candidate != null
                                         && RuleEngine.WAITING_ROW.matcher(candidate.rawText.replace(" ", "")).matches();
-                                final List<String> fallback = waiting ? Collections.emptyList() : lines;
+                                final List<String> fallback = waiting ? redactWaitingAmount(lines, candidate.rawText) : lines;
                                 if (candidate != null && safeBmp.getWidth() >= 400 && safeBmp.getHeight() >= 600) {
                                     // Second-pass zoomed high-contrast ROI re-read for large/glitched WeChat/Alipay amount digits
                                     final Bitmap roiBmp = waiting ? waitingViews(safeBmp, candidate.box)
@@ -252,9 +252,14 @@ public final class AutobkOcrEngine {
                                                             List<String> merged;
                                                             try {
                                                                 List<String> reread = groupByBaseline(roiText);
-                                                                merged = waiting ? RuleEngine.verifyWaiting(baseLines, candidate.rawText, reread)
-                                                                        : packet ? RuleEngine.restorePacketPoint(baseLines, candidate.rawText, reread)
-                                                                        : mergeRoiAmount(baseLines, candidate.rawText, reread);
+                                                                if (waiting) {
+                                                                    List<String> verified = RuleEngine.verifyWaiting(baseLines, candidate.rawText, reread);
+                                                                    merged = verified.isEmpty() ? fallback : verified;
+                                                                } else if (packet) {
+                                                                    merged = RuleEngine.restorePacketPoint(baseLines, candidate.rawText, reread);
+                                                                } else {
+                                                                    merged = mergeRoiAmount(baseLines, candidate.rawText, reread);
+                                                                }
                                                             } catch (Throwable ignored) {
                                                                 merged = fallback;
                                                             }
@@ -467,23 +472,46 @@ public final class AutobkOcrEngine {
         return found;
     }
 
+    // Preserve sensitive-screen and packet cues when waiting-amount verification fails,
+    // while removing the unverified digits so no unverified candidate can be parsed.
+    private static List<String> redactWaitingAmount(List<String> baseLines, String rawTarget) {
+        if (baseLines == null || baseLines.isEmpty()) return Collections.emptyList();
+        List<String> out = new ArrayList<>(baseLines.size());
+        for (String line : baseLines) {
+            if (line == null) continue;
+            if (line.equals(rawTarget) || RuleEngine.WAITING_ROW.matcher(line.replace(" ", "")).matches()) {
+                out.add("红包金额待复核");
+            } else {
+                out.add(line);
+            }
+        }
+        return out;
+    }
+
     // A single inference covers four sizes of the same waiting status. Keep all
     // views in memory and discard the tile as soon as the task completes.
     private static Bitmap waitingViews(Bitmap src, Rect box) {
         if (box.width() < 6 * box.height()) return null;
         Bitmap zoom = buildEnhancedRoi(src, box);
-        if (zoom == null) return null;
+        if (zoom == null || zoom.getWidth() <= 0 || zoom.getHeight() <= 0) return null;
         try {
-            Bitmap tile = Bitmap.createBitmap(1280, 760, Bitmap.Config.ARGB_8888);
+            int[] widths = {760, 960, 1160, 1280};
+            int[] heights = new int[widths.length];
+            int gap = 28;
+            int totalH = 0;
+            for (int i = 0; i < widths.length; i++) {
+                heights[i] = Math.max(16, zoom.getHeight() * widths[i] / zoom.getWidth());
+                totalH += heights[i] + (i > 0 ? gap : 0);
+            }
+            if (totalH > 1600) return null;
+            Bitmap tile = Bitmap.createBitmap(1280, totalH, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(tile);
             canvas.drawColor(Color.WHITE);
             Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
             int y = 0;
-            for (int width : new int[]{760, 960, 1160, 1280}) {
-                int h = zoom.getHeight() * width / zoom.getWidth();
-                if (y + h > tile.getHeight()) break;
-                canvas.drawBitmap(zoom, null, new Rect(0, y, width, y + h), filter);
-                y += h + 28;
+            for (int i = 0; i < widths.length; i++) {
+                canvas.drawBitmap(zoom, null, new Rect(0, y, widths[i], y + heights[i]), filter);
+                y += heights[i] + gap;
             }
             return tile;
         } finally {
