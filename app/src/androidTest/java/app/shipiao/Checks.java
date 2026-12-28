@@ -94,6 +94,11 @@ public class Checks extends Instrumentation {
         try {
             AutobkConfig cfg = new AutobkConfig(isolated);
             check(cfg.isDupConfirmEnabled() && cfg.isUpdateBalanceEnabled() && !cfg.isEnabled(), "safe defaults");
+            check(!cfg.walletCompat(), "wallet fallback requires opt-in");
+            cfg.setWalletCompat(true);
+            check(new AutobkConfig(isolated).walletCompat() && !cfg.isOcrCaptureEnabled()
+                    && !cfg.isEnabled(), "wallet preference cannot enable capture");
+            cfg.setWalletCompat(false);
             check(!cfg.trusted(ParsedRecord.PKG_WECHAT) && !cfg.approveInstalled("example.other"), "unapproved source");
             String pkg = ParsedRecord.PKG_WECHAT;
             LedgerBridge.ensureLedgerFileExists(isolated, LedgerBridge.ID_PERSONAL);

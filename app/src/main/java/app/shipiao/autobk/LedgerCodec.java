@@ -96,11 +96,18 @@ public final class LedgerCodec {
 
     @SuppressWarnings("unchecked")
     public static List<AccountOption> listAccounts(File ledgerFile) {
+        if (ledgerFile != null && ledgerFile.exists()) {
+            try {
+                return accountsFromDocument(MiniJson.parseObject(readUtf8(ledgerFile)));
+            } catch (Exception ignored) {}
+        }
+        return new java.util.ArrayList<>();
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<AccountOption> accountsFromDocument(Map<String, Object> doc) {
         List<AccountOption> out = new java.util.ArrayList<AccountOption>();
-        if (ledgerFile == null || !ledgerFile.exists()) return out;
-        try {
-            Map<String, Object> doc = MiniJson.parseObject(readUtf8(ledgerFile));
-            if (!(doc.get("methods") instanceof List)) return out;
+        if (doc.get("methods") instanceof List) {
             for (Object item : (List<Object>) doc.get("methods")) {
                 if (!(item instanceof Map)) continue;
                 Map<String, Object> m = (Map<String, Object>) item;
@@ -111,7 +118,6 @@ public final class LedgerCodec {
                     out.add(new AccountOption(id, name, icon));
                 }
             }
-        } catch (Throwable ignored) {
         }
         return out;
     }

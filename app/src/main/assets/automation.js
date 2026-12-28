@@ -63,6 +63,16 @@ function autoPage() {
             },
             '开启端侧 OCR',
           );
+        if (k === 'walletCompat' && !cfg.walletCompat)
+          return confirmAction(
+            '需授权使用情况访问。进入微信「服务 → 钱包 → 账单」后，最多 60 秒内在本机核对近期应用切换。系统未提供应用窗口时，会在连续打开微信网页后尝试整屏 OCR，可能包含列表或其他钱包页面。图片和使用记录不保存，识别后需核对入账。',
+            () => {
+              back();
+              change();
+              if (!cfg.usage) Automation.permission('usage');
+            },
+            '开启兼容模式',
+          );
         if (k === 'popup' && cfg.popup)
           return confirmAction(
             '仅有已绑定账户、交易单号和近期交易时间的支付成功记录或微信红包可直接写入「' +
@@ -139,6 +149,10 @@ function autoPage() {
         toggle('nodes', '支付页面', '识别支付结果、账单和微信红包详情') +
           toggle('notify', '支付通知', '识别微信、支付宝的收付款凭证') +
           toggle('ocr', '离线 OCR', '在支持的支付、账单和红包详情页截图识别') +
+          (cfg.walletCompat || (cfg.wx && cfg.ocr)
+            ? toggle('walletCompat', '微信账单兼容模式',
+                !cfg.wx || !cfg.ocr ? '需同时开启微信来源和离线 OCR' : '从服务进入钱包，60 秒内打开账单详情') : '') +
+          (cfg.walletCompat ? line('使用情况访问', cfg.usage ? '已授权 · 管理' : '去授权', () => Automation.permission('usage')) : '') +
           toggle('popup', '确认后入账', '确认时可改金额、分类、账本和账户') +
           toggle('duplicate', '重复账单二次确认', '同额疑似重复需核对，关闭后跳过短时回显') +
           line('重复检测时间', cfg.seconds + ' 秒', () =>
@@ -259,10 +273,21 @@ function explainCaptureLog(entry) {
     BILL_OPEN: '已进入原生账单详情',
     BILL_CONTAINER: '已进入可能显示账单的窗口',
     BILL_WAIT_FIELDS: '未获取账单特征，等待页面加载或主动识别',
+    BILL_TITLE_READY: '支付宝原生账单标题和正文容器已就绪',
+    BILL_SKIP_PAGE: '列表或非详情页，已暂停本页的重复识别',
     BILL_NODE_MATCH: '账单页面字段已匹配',
     BILL_EVENT_MATCH: '账单事件字段已匹配',
     BILL_MANUAL: '已从控制中心请求单次账单识别',
     BILL_NO_WINDOW: '未取得有效账单窗口，请分享截图补记',
+    WX_WALLET_WATCH: '微信钱包路径已确认，短时检查账单切换',
+    WX_WALLET_SHOT: '微信账单兼容模式已请求本机识别',
+    WX_WALLET_BLOCKED: '窗口状态不安全或截图不可用，已停止本次识别',
+    WX_WALLET_MISS: '未匹配单笔已完成的微信账单',
+    WX_WALLET_FIELDS: '画面尚未包含完整的微信账单字段',
+    WX_WALLET_STATUS: '未读到已完成的交易状态',
+    WX_WALLET_SKIP: '已跳过列表或不适合识别的页面',
+    WX_WALLET_RETRY: '同一微信页面仍在前台，补查一次',
+    WX_WALLET_HIT: '微信账单兼容模式已识别，等待核对',
     BILL_OCR_EMPTY: '账单画面未读到文字',
     BILL_OCR_MISS: '已读到文字，尚未匹配账单',
     BILL_OCR_MATCH: '已识别账单金额和方向',

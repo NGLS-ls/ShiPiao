@@ -28,8 +28,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private static final long NODE_PARSE_COOLDOWN_MS = 250L;
     // Relative to the first detail event. The amount may appear after the open animation
     // without a final content event, including on views that draw text directly.
-    private static final long[] DETAIL_RECHECK_MS = {90, 220, 410, 600, 810, 1020, 1320, 2100};
-    private static final long BILL_QUIET_MS = 75;
+    private static final long[] DETAIL_RECHECK_MS = {90, 210, 340, 480, 630, 800, 1020, 1320, 2100};
+    private static final long BILL_QUIET_MS = 45;
     private static final long DETAIL_REARM_MS = 4000L;
     private static final long[] PACKET_RECHECK_MS = {100, 350, 710, 1250, 2600};
     private static final long[] PACKET_BLOCKED_MS = {90, 170, 380, 850};
@@ -57,6 +57,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private long billShotUptime;
     private boolean manualBill;
     private boolean waitingForBill;
+    private boolean rejectedContainer;
+    private boolean reportedTitle;
     private boolean nativeTitle;
     private boolean alipayWebContent;
     private boolean inputPresent;
@@ -64,6 +66,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private long requestMs;
     private boolean conservativeSpacing;
     private final Runnable trailingRead = () -> readDetail(generation);
+    private WechatBillWatch walletWatch;
 
     public static boolean isConnected() {
         return instance != null;
@@ -137,11 +140,20 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         serviceActive = true;
         instance = this;
         applyWhitelistConfig();
+        // Load the UI classes and themed resources off the first bill's critical path.
+        Looper.myQueue().addIdleHandler(() -> {
+            if (serviceActive && !new AutobkConfig(this).getWhitelistPackages().isEmpty()) {
+                new android.widget.EditText(this);
+                new android.widget.Button(this);
+            }
+            return false;
+        });
         new AutobkStore(this).log("SERVICE_CONNECTED");
     }
 
     @Override
     public boolean onUnbind(android.content.Intent intent) {
+        if (walletWatch != null) walletWatch.stop();
         serviceActive = false;
         instance = null;
         resetWindow();
@@ -152,6 +164,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        if (walletWatch != null) walletWatch.stop();
         serviceActive = false;
         instance = null;
         resetWindow();
@@ -162,6 +175,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
+        if (walletWatch != null) walletWatch.stop();
         resetWindow();
     }
 
@@ -189,7 +203,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         packetEventUptime = 0;
         billEventUptime = 0;
         billReadUptime = 0;
-        waitingForBill = manualBill = nativeTitle = false;
+        rejectedContainer = waitingForBill = manualBill = nativeTitle = reportedTitle = false;
         conservativeSpacing = false;
         blockedRetries = 0;
         attempts = 0;
@@ -207,6 +221,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void applyWhitelistConfig() {
+        if (walletWatch != null) walletWatch.stop();
         resetWindow();
         AutobkConfig cfg = new AutobkConfig(this);
         Set<String> apps = new java.util.HashSet<>(cfg.getWhitelistPackages());
@@ -225,8 +240,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             info.packageNames = new String[0];
         }
         setServiceInfo(info);
-        if (!apps.isEmpty() && cfg.isOcrCaptureEnabled() && !ocrExecutor.isShutdown())
-            ocrExecutor.execute(() -> AutobkOcrEngine.warmUp(getApplicationContext()));
+        if (!apps.isEmpty() && !ocrExecutor.isShutdown())
+            ocrExecutor.execute(() -> {
+                if (cfg.isNodeCaptureEnabled()) new RuleEngine();
+                if (cfg.isOcrCaptureEnabled()) AutobkOcrEngine.warmUp(getApplicationContext());
+            });
     }
 
     @Override
@@ -245,14 +263,17 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
         int type = event.getEventType();
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && ConfirmOverlayManager.isShowing()) return;
         // Keep the framework timeout at zero: a subsequent pane event can otherwise
         // replace the Activity event. Throttle content locally before querying the signer.
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (windowId < 0 || windowId != event.getWindowId() || !foreground.equals(pkg)) return;
-            long interval = sharedBill() && lastHit.isEmpty() ? BILL_QUIET_MS : NODE_PARSE_COOLDOWN_MS;
+            long interval = sharedBill() && !rejectedContainer && lastHit.isEmpty()
+                    ? BILL_QUIET_MS : NODE_PARSE_COOLDOWN_MS;
             long remaining = interval - (SystemClock.elapsedRealtime() - lastNodeParseMs);
             if (remaining > 0 && !(sharedBill() && (event.isPassword()
-                    || (!event.getText().isEmpty() && new AutobkConfig(this).isNodeCaptureEnabled())))) {
+                    || "android.widget.EditText".contentEquals(String.valueOf(event.getClassName()))
+                    || (event.getText().size() >= 4 && new AutobkConfig(this).isNodeCaptureEnabled())))) {
                 if ((lastHit.isEmpty() || sharedBill()) && isDetail() && !mainHandler.hasCallbacks(trailingRead))
                     mainHandler.postDelayed(trailingRead, remaining);
                 return;
@@ -275,6 +296,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             String cls = String.valueOf(event.getClassName());
+            if (ParsedRecord.PKG_WECHAT.equals(pkg) && cfg.walletCompat()) {
+                if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
+                walletWatch.onScene(cls);
+            }
             if (windowId >= 0 && windowId == event.getWindowId() && foreground.equals(pkg)
                     && (CapturePolicy.paneUpdate(cls) || (sharedBill() && "android.webkit.WebView".equals(cls)))) {
                 if (!sharedBill()) return;
@@ -330,12 +355,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     private void startDetail(long eventTime, AutobkConfig cfg) {
         boolean packet = CapturePolicy.packetDetail(scene);
-        if (isDetail() && !detailRechecks && lastHit.isEmpty()) {
+        if (isDetail() && !rejectedContainer && !detailRechecks && lastHit.isEmpty()) {
             detailRechecks = true;
             detailStartedMs = SystemClock.elapsedRealtime();
             if (packet) packetEventUptime = eventTime;
             else billEventUptime = eventTime;
-            if (cfg.isDebugLogEnabled()) new AutobkStore(this).log(packet ? "PACKET_OPEN"
+            if (cfg.isDebugLogEnabled()) trace(packet ? "PACKET_OPEN"
                     : sharedBill() ? "BILL_CONTAINER" : "BILL_OPEN");
             long ticket = generation;
             for (long delay : packet ? PACKET_RECHECK_MS : DETAIL_RECHECK_MS) {
@@ -382,10 +407,26 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (shared) lastNodeParseMs = SystemClock.elapsedRealtime();
         String text = shared ? BillTrigger.compact(lines) : "";
         if (shared && (BillTrigger.blocked(text) || BillTrigger.blocked(BillTrigger.compact(hints)))) {
-            resetVisit();
+            // List animations can deliver hundreds of content events. Cancel all
+            // pending captures once, but keep the read throttle until a page change.
+            if (!rejectedContainer) {
+                resetVisit();
+                rejectedContainer = true;
+                if (cfg.isDebugLogEnabled()) trace("BILL_SKIP_PAGE");
+            }
+            lastNodeParseMs = SystemClock.elapsedRealtime();
             return;
         }
         boolean proof = shared && BillTrigger.evidence(pkg, text);
+        if (rejectedContainer) {
+            if (!proof && !nativeTitle && !BillTrigger.evidence(pkg, BillTrigger.compact(hints))) return;
+            rejectedContainer = false;
+            startDetail(billReadUptime, cfg);
+        }
+        if (nativeTitle && !reportedTitle && cfg.isDebugLogEnabled()) {
+            reportedTitle = true;
+            trace("BILL_TITLE_READY");
+        }
         if (!lines.isEmpty() && (!shared || proof) && parseNodes(cfg, lines, false)) return;
         // Do not merge fragments from a previous transaction into the current page.
         if (shared && !proof && !hints.isEmpty() && (lines.isEmpty() || nativeTitle)
@@ -393,7 +434,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 && parseNodes(cfg, hints, true)) return;
         if (shared && !proof && !nativeTitle) {
             if (!lastHit.isEmpty() || scheduled) resetVisit();
-            if (!waitingForBill && cfg.isDebugLogEnabled()) new AutobkStore(this).log("BILL_WAIT_FIELDS");
+            if (!waitingForBill && cfg.isDebugLogEnabled()) trace("BILL_WAIT_FIELDS");
             waitingForBill = true;
             return;
         }
@@ -421,6 +462,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         return true;
     }
 
+    private void trace(String tag) {
+        if (!ocrExecutor.isShutdown()) ocrExecutor.execute(() -> new AutobkStore(this).log(tag));
+    }
+
     private void logBillTiming(long readStart, String tag) {
         long start = billEventUptime;
         long end = SystemClock.uptimeMillis();
@@ -438,7 +483,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         return km == null || km.isKeyguardLocked() || pm == null || !pm.isInteractive();
     }
 
-    private static boolean sensitive(List<String> lines) {
+    static boolean sensitive(List<String> lines) {
         if (lines == null) return false;
         for (String line : lines)
             if (line != null && SENSITIVE_PATTERN.matcher(line).find()) return true;
@@ -452,6 +497,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (root == null || root.getWindowId() != windowId || root.getPackageName() == null
                     || !foreground.contentEquals(root.getPackageName())) return false;
             nativeTitle = alipayWebContent = inputPresent = false;
+            // XRiver's list exposes many off-screen rows and updates continuously.
+            // Reject it by native title before touching any transaction row.
+            if (sharedBill() && ParsedRecord.PKG_ALIPAY.equals(foreground)
+                    && (lines != null || manualBill) && isAlipayList(root)) {
+                if (lines != null) lines.add("账单列表");
+                else inputPresent = true;
+                return true;
+            }
             if (lines != null || manualBill) collectText(root, lines, 0, new int[]{0}, refresh, sharedBill());
             nativeTitle &= alipayWebContent;
             return true;
@@ -460,6 +513,17 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         } finally {
             if (root != null) root.recycle();
         }
+    }
+
+    private static boolean isAlipayList(AccessibilityNodeInfo root) {
+        List<AccessibilityNodeInfo> titles = root.findAccessibilityNodeInfosByViewId(BillTrigger.ALIPAY_TITLE_ID);
+        boolean list = false;
+        for (AccessibilityNodeInfo title : titles) {
+            try {
+                if (title.isVisibleToUser() && "账单".equals(String.valueOf(title.getText()))) list = true;
+            } finally { title.recycle(); }
+        }
+        return list;
     }
 
     private void deliver(ParsedRecord r, AutobkConfig cfg) {
@@ -478,16 +542,25 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 bill ? billEventUptime : packetEventUptime, bill);
     }
 
-    private boolean valid(long ticket) {
+    private boolean valid(long ticket) { return valid(ticket, false); }
+
+    private boolean valid(long ticket, boolean beforeShot) {
         if (!serviceActive || ticket != generation || locked() || ConfirmOverlayManager.isShowing()
                 || (!sharedBill() && !CapturePolicy.allowScreenshot(foreground, scene))) return false;
         AutobkConfig cfg = new AutobkConfig(this);
         List<String> proof = sharedBill() && cfg.isNodeCaptureEnabled() ? new ArrayList<>() : null;
+        long readStart = SystemClock.uptimeMillis();
         if (!cfg.isOcrCaptureEnabled() || !cfg.getWhitelistPackages().contains(foreground)
                 || !cfg.trusted(foreground) || !readWindow(proof, false) || inputPresent) return false;
         if (sharedBill()) {
             String text = proof == null ? "" : BillTrigger.compact(proof);
             if (sensitive(proof) || !BillTrigger.mayCapture(foreground, text, nativeTitle, manualBill)) return false;
+            // The body may have loaded during the OCR countdown. Reuse this read
+            // rather than starting a screenshot and waiting for the next timer.
+            if (beforeShot && !manualBill && proof != null && BillTrigger.evidence(foreground, text)) {
+                billReadUptime = readStart;
+                if (parseNodes(cfg, proof, false)) return false;
+            }
         }
         // Before API 34, only accept a single full-screen application on the default display.
         if (Build.VERSION.SDK_INT < 34) {
@@ -609,11 +682,21 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
     }
 
+    static Bitmap copyFrame(ScreenshotResult result) {
+        try (HardwareBuffer hb = result.getHardwareBuffer()) {
+            if (hb == null) return null;
+            Bitmap hardware = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+            if (hardware == null) return null;
+            try { return hardware.copy(Bitmap.Config.ARGB_8888, false); }
+            finally { hardware.recycle(); }
+        } catch (RuntimeException ex) { return null; }
+    }
+
     private void schedule(long ticket, long delay) {
         scheduled = true;
         mainHandler.postDelayed(() -> {
             if (ticket != generation) return;
-            if (!valid(ticket)) {
+            if (!valid(ticket, true)) {
                 blocked(ticket);
                 return;
             }
@@ -625,20 +708,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             final long captured = System.currentTimeMillis();
             TakeScreenshotCallback callback = new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult result) {
-                    Bitmap soft = null;
-                    try (HardwareBuffer hb = result.getHardwareBuffer()) {
-                        if (!serviceActive || ticket != generation) return;
-                        if (hb == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
-                        Bitmap hardware = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
-                        if (hardware == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
-                        try { soft = hardware.copy(Bitmap.Config.ARGB_8888, false); }
-                        finally { hardware.recycle(); }
-                    } catch (RuntimeException ex) {
-                        onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);
+                    if (!serviceActive || ticket != generation) {
+                        try (HardwareBuffer ignored = result.getHardwareBuffer()) {}
                         return;
                     }
-                    if (soft == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
-                    final Bitmap image = soft;
+                    final Bitmap image = copyFrame(result);
+                    if (image == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
                     getMainExecutor().execute(() -> {
                         if (!valid(ticket)) {
                             blocked(ticket);
@@ -694,6 +769,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 && "com.alipay.mywebview.sdk.WebView".contentEquals(String.valueOf(node.getClassName()));
         if (refresh && (shared ? index == 0 || alipayWebView || "android.webkit.WebView".equals(String.valueOf(node.getClassName()))
                 : index < 32) && !node.refresh()) return;
+        // Some XRiver pages mount an empty accessibility provider before the DOM
+        // becomes readable. Ask it for the timestamp label once to prime virtual nodes.
+        if (alipayWebView && !refresh && out != null && node.getChildCount() == 0 && !waitingForBill) {
+            List<AccessibilityNodeInfo> labels = node.findAccessibilityNodeInfosByText("支付时间");
+            for (AccessibilityNodeInfo label : labels) label.recycle();
+        }
         if (node.isPassword() || ((shared || manualBill) && node.isEditable())) {
             inputPresent = true;
             return;

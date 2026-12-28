@@ -250,7 +250,7 @@ public final class RuleEngine {
             // Join numeric continuations only under an explicit transaction-ID label.
             for (int i=0; i<lines.size(); i++) {
                 String line = lines.get(i).replaceAll("\\s+", "");
-                if (!line.matches("^[|丨]?(交易单号|交易号|流水号)[:：]?\\d*$")) continue;
+                if (!line.matches("^[|丨]?(交易单号|交易号|流水号|退款单号)[:：]?\\d*$")) continue;
                 if (i+1<lines.size() && lines.get(i+1).trim().matches("[0-9 ]+"))
                     line += lines.remove(i+1).replace(" ", "");
                 lines.set(i, line);
@@ -307,6 +307,10 @@ public final class RuleEngine {
         boolean isNeutralTransfer = containsAny(joined,
                 "零钱通转入", "零钱通转出", "转入零钱通", "转出到零钱", "零钱充值", "充值成功", "零钱提现", "提现成功", "已发起提现");
         boolean image = ParsedRecord.CH_IMAGE.equals(event.channel);
+        if ((image || CapturePolicy.billDetail(event.packageName, event.className))
+                && joined.contains("退款状态") && joined.contains("微信红包")) {
+            return parsePacketRefund(event, lines, joined);
+        }
         boolean detail = CapturePolicy.packetDetail(event.className)
                 || (image && ("SelectedPacketImage".equals(event.className)
                     || containsAny(joined, "红包", "紅包")
@@ -510,6 +514,28 @@ public final class RuleEngine {
     private static final Pattern BILL_HEADER = Pattern.compile("^[|丨]?微信红包([-—−]?)(发给|来自).+$");
 
     private static final Pattern BILL_CREDIT = Pattern.compile("^[|丨]?\\+[¥￥]?(" + NUMBER + ")元?$");
+
+    private ParsedRecord parsePacketRefund(CaptureEvent event, List<String> lines, String text) {
+        if (!BillTrigger.packetRefund(BillTrigger.compact(lines))) return null;
+        String number = refundNo(text);
+        long time = extractTransactionTimeMs(lines, event.timestampMs, true);
+        if (time <= 0 || number.isEmpty()) return null;
+        long fen = 0;
+        for (String line : lines) {
+            String value = line.replaceAll("\\s+", "");
+            if (value.contains("退款状态")) break;
+            Matcher amount = BILL_CREDIT.matcher(value);
+            if (!amount.matches()) continue;
+            if (fen != 0 || !amount.group(1).matches("\\d{1,8}\\.\\d{2}")) return null;
+            fen = parseYuanToFen(amount.group(1));
+        }
+        if (fen <= 0) return null;
+        ParsedRecord refund = new ParsedRecord("ab-" + UUID.randomUUID(), event.packageName, "微信",
+                ParsedRecord.TYPE_INCOME, fen, "CNY", "微信红包", "微信红包退款", "refund",
+                "微信红包退款", number, event.channel, "", time, 75, ParsedRecord.STATUS_PENDING,
+                "", false, "", event.timestampMs, false);
+        return BillTrigger.matches(refund, lines) ? refund : null;
+    }
 
     private ParsedRecord parsePacketBill(CaptureEvent event, List<String> lines, String text, boolean ocr) {
         String compact = text.replaceAll("\\s+", "");

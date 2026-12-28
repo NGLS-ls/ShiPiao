@@ -43,6 +43,8 @@ final class AutomationPanel {
         m.put("nodes",cfg.isNodeCaptureEnabled());
         m.put("notify",cfg.isNotifyCaptureEnabled());
         m.put("ocr",cfg.isOcrCaptureEnabled());
+        m.put("walletCompat",cfg.walletCompat());
+        m.put("usage",cfg.usageAllowed());
         m.put("popup",cfg.isPopupConfirmMode());
         m.put("duplicate",cfg.isDupConfirmEnabled());
         m.put("balance",cfg.isUpdateBalanceEnabled());
@@ -85,6 +87,7 @@ final class AutomationPanel {
             case "nodes":cfg.setNodeCaptureEnabled(enabled);break;
             case "notify":cfg.setNotifyCaptureEnabled(enabled);break;
             case "ocr":cfg.setOcrCaptureEnabled(enabled);break;
+            case "walletCompat":cfg.setWalletCompat(enabled);break;
             case "popup":cfg.setPopupConfirmMode(enabled);break;
             case "duplicate":cfg.setDupConfirmEnabled(enabled);break;
             case "balance":cfg.setUpdateBalanceEnabled(enabled);break;
@@ -107,6 +110,11 @@ final class AutomationPanel {
             Uri uri=Uri.parse("package:"+host.getPackageName());
             switch(key){
                 case "a11y":intent=new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);break;
+                case "usage":
+                    intent=new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,uri);
+                    if(intent.resolveActivity(host.getPackageManager())==null)
+                        intent=new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+                    break;
                 case "listener":intent=new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);break;
                 case "overlay":intent=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,uri);break;
                 case "post":intent=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,host.getPackageName());break;

@@ -7,6 +7,12 @@ import java.util.regex.Pattern;
 final class BillTrigger {
     private BillTrigger() {}
 
+    private static final Pattern SPACE = Pattern.compile("\\s+");
+
+    private static String stripSpaces(String value) {
+        return SPACE.matcher(value).replaceAll("");
+    }
+
     private static final Pattern REJECT = Pattern.compile(
             "筛选交易|查找交易|收支统计|账单列表|按住说话|公众号|服务号|小程序首页|https?://|"
             + "输入密码|验证码|确认付款|立即付款|立即支付|待支付|待付款|处理中|支付中|"
@@ -18,28 +24,35 @@ final class BillTrigger {
     private static final Pattern SIGNED = Pattern.compile(
             "^[|丨]?([+−－-])[¥￥]?((?:\\d{1,3}(?:,\\d{3})+|\\d{1,8})\\.\\d{2})元?$");
     private static final Pattern SPOKEN_AMOUNT = Pattern.compile(
-            "^(支出|收入)[:：]?[¥￥]?((?:\\d{1,3}(?:,\\d{3})+|\\d{1,8})\\.\\d{2})元$");
+            "^(支出|收入)[:：]?[¥￥]?((?:\\d{1,3}(?:,\\d{3})+|\\d{1,8})(?:\\.\\d{1,2})?)元$");
 
     static final String ALIPAY_TITLE_ID = "com.alipay.multiplatform.phone.xriver_integration:id/textView_title";
 
     static void normalizeAlipayNodes(List<String> lines) {
         for (int i = 0; i < lines.size(); i++) {
-            java.util.regex.Matcher amount = SPOKEN_AMOUNT.matcher(lines.get(i).replaceAll("\\s+", ""));
-            if (amount.matches())
-                lines.set(i, ("支出".equals(amount.group(1)) ? "-" : "+") + amount.group(2));
+            String value = lines.get(i);
+            if (!value.endsWith("元")) continue;
+            java.util.regex.Matcher amount = SPOKEN_AMOUNT.matcher(stripSpaces(value));
+            if (!amount.matches()) continue;
+            // Alipay's accessibility label elides trailing zeros, unlike its visual amount.
+            String yuan = amount.group(2);
+            int dot = yuan.indexOf('.');
+            if (dot < 0) yuan += ".00";
+            else if (dot == yuan.length() - 2) yuan += "0";
+            lines.set(i, ("支出".equals(amount.group(1)) ? "-" : "+") + yuan);
         }
     }
 
     static String merchantAboveAmount(List<String> lines) {
         for (int i = 1; i < lines.size(); i++) {
-            if (SIGNED.matcher(lines.get(i).replaceAll("\\s+", "")).matches())
+            if (SIGNED.matcher(stripSpaces(lines.get(i))).matches())
                 return lines.get(i - 1).replaceFirst("[>〉›》]+$", "").trim();
         }
         return "";
     }
 
     static String compact(List<String> lines) {
-        return String.join("", lines).replaceAll("\\s+", "");
+        return stripSpaces(String.join("", lines));
     }
 
     static boolean blocked(String text) {
@@ -56,11 +69,17 @@ final class BillTrigger {
         if (blocked(text) || !TIME.matcher(text).find()) return false;
         boolean heading = text.contains("账单详情") || text.contains("交易详情");
         if (ParsedRecord.PKG_WECHAT.equals(pkg)) {
-            return (heading || text.contains("当前状态"))
+            return packetRefund(text) || (heading || text.contains("当前状态"))
                     && (text.contains("交易单号") || text.contains("账单服务") || METHOD.matcher(text).find());
         }
         return ParsedRecord.PKG_ALIPAY.equals(pkg) && heading
                 && (METHOD.matcher(text).find() || text.contains("账单分类") || text.contains("收款方全称"));
+    }
+
+    static boolean packetRefund(String text) {
+        return text.contains("微信红包") && text.matches(".*退款状态[:：]?已退款.*")
+                && text.contains("退款时间") && text.contains("退款方式") && text.contains("退款单号")
+                && !blocked(text) && !text.matches(".*(?:部分退款|退款失败|待退款|支付成功|收款成功|当前状态|转账|支付时间|原支付金额).*");
     }
 
     static boolean settled(String text) {
@@ -79,7 +98,7 @@ final class BillTrigger {
         String text = compact(lines);
         int sign = 0;
         for (String line : lines) {
-            java.util.regex.Matcher match = SIGNED.matcher(line.replaceAll("\\s+", ""));
+            java.util.regex.Matcher match = SIGNED.matcher(stripSpaces(line));
             if (!match.matches()) continue;
             if (sign != 0 || RuleEngine.parseYuanToFen(match.group(2)) != record.amountFen) return false;
             sign = match.group(1).equals("+") ? 1 : -1;
@@ -87,6 +106,8 @@ final class BillTrigger {
         boolean credit = text.contains("收款成功") || text.contains("已存入零钱")
                 || text.contains("已收款") || text.contains("已到账");
         boolean debit = text.contains("支付成功") || text.contains("付款成功");
+        if (ParsedRecord.PKG_WECHAT.equals(record.sourcePkg) && "refund".equals(record.category))
+            return sign > 0 && ParsedRecord.TYPE_INCOME.equals(record.type) && packetRefund(text);
         if (text.contains("退款") || text.contains("退回") || text.contains("转账")
                 || text.contains("还款") || text.contains("提现")) return false;
         return sign > 0 ? !debit && ParsedRecord.TYPE_INCOME.equals(record.type)

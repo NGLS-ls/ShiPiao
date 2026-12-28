@@ -16,6 +16,11 @@ import java.util.Map;
  */
 public final class AutobkStore {
     private static final Object LOCK = LedgerBridge.LOCK;
+    // Do not serialize diagnostics with ledger writes or compile 120 regexes per trace.
+    private static final Object LOG_LOCK = new Object();
+    private static final java.util.regex.Pattern DIAG_LINE = java.util.regex.Pattern.compile(
+            "\\d\\d:\\d\\d:\\d\\d \\[(?:[A-Z_]+|(?:PACKET|BILL)_FRAME_MS \\d{1,5}"
+            + "|BILL_TIMING_MS \\d{1,5} \\d{1,5})\\]");
     private static final int MAX_RECORDS = 200;
     private static final int MAX_LOG_LINES = 120;
 
@@ -32,7 +37,8 @@ public final class AutobkStore {
         }
         this.recordsFile = new File(this.dir, "records.json");
         this.diagFile = new File(this.dir, "diag.log");
-        synchronized (LOCK) {
+        if (config.hasSanitizedLogs()) return;
+        synchronized (LOG_LOCK) {
             if (!config.hasSanitizedLogs()) {
                 try {
                     if (diagFile.exists()) LedgerCodec.writeUtf8Atomic(diagFile, android.text.TextUtils.join("\n", readDiagLinesLocked()));
@@ -170,7 +176,7 @@ public final class AutobkStore {
     }
 
     private void appendLog(String tag) {
-        synchronized (LOCK) {
+        synchronized (LOG_LOCK) {
             try {
                 SimpleDateFormat sdf = new SimpleDateFormat("HH:mm:ss", Locale.US);
                 String entry = sdf.format(new Date()) + " [" + tag + "]";
@@ -191,13 +197,13 @@ public final class AutobkStore {
     }
 
     public List<String> readLogs() {
-        synchronized (LOCK) {
+        synchronized (LOG_LOCK) {
             return readDiagLinesLocked();
         }
     }
 
     public void clearLogs() {
-        synchronized (LOCK) {
+        synchronized (LOG_LOCK) {
             try {
                 LedgerCodec.writeUtf8Atomic(diagFile, "");
             } catch (Exception ignored) {
@@ -213,8 +219,7 @@ public final class AutobkStore {
             if (!raw.isEmpty()) {
                 String[] parts = raw.split("\n");
                 for (String p : parts) {
-                    if (p.matches("\\d\\d:\\d\\d:\\d\\d \\[(?:[A-Z_]+|(?:PACKET|BILL)_FRAME_MS \\d{1,5}"
-                            + "|BILL_TIMING_MS \\d{1,5} \\d{1,5})\\]")) lines.add(p);
+                    if (DIAG_LINE.matcher(p).matches()) lines.add(p);
                 }
             }
         } catch (Exception ignored) {

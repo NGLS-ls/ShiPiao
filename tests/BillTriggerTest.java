@@ -30,6 +30,34 @@ public final class BillTriggerTest {
     }
 
     public static void main(String[] args) throws Exception {
+        WechatBillRoute path = new WechatBillRoute();
+        check(!WechatBillRoute.entry(WX), "generic web page must not start usage polling");
+        path.resume(true, WX, 10);
+        path.pause();
+        path.resume(true, WX, 20);
+        check(!path.inWallet(30), "two unrelated pages");
+        path.resume(true, WechatBillRoute.SERVICES, 100);
+        path.pause();
+        path.resume(true, WechatBillRoute.WALLET, 200);
+        path.pause();
+        path.resume(true, WX, 300);
+        check(path.inWallet(350) && path.candidate(350)==0, "wallet list alone");
+        path.pause();
+        path.resume(true, WX, 400);
+        check(path.candidate(500)==400, "nested webview");
+        check(path.candidate(399)==0 && path.candidate(60101)==0, "clock jump and expiration");
+        path.pause();
+        check(path.candidate(510)==0, "activity paused during OCR");
+        path.resume(false, WX, 600);
+        path.resume(true, WX, 700);
+        check(!path.inWallet(701), "switch apps invalidates");
+        path.resume(true, WechatBillRoute.SERVICES, 800);
+        path.pause();
+        path.resume(true, "com.tencent.mm.ui.LauncherUI", 900);
+        check(!path.inWallet(901), "leaving wallet");
+        path.resume(true, WechatBillRoute.SERVICES, 950);
+        path.reset();
+        check(!path.inWallet(960), "screen locked");
         check(CapturePolicy.sharedBillContainer(PKG_WECHAT, WX), "wechat exact activity");
         check(CapturePolicy.sharedBillContainer(PKG_ALIPAY, ALI), "alipay exact activity");
         check(!CapturePolicy.sharedBillContainer(PKG_WECHAT, ALI), "wrong package");
@@ -49,6 +77,14 @@ public final class BillTriggerTest {
         ParsedRecord node=ali(NODES);
         check(node!=null && node.amountFen==24 && TYPE_EXPENSE.equals(node.type), "Alipay spoken amount and late title");
         check("云服务".equals(node.merchant), "merchant precedes spoken amount");
+        check(ali(NODES.replace("0.24","20.4")).amountFen==2040, "Alipay omits trailing zero");
+        check(ali(NODES.replace("0.24","8")).amountFen==800, "whole yuan");
+        check(ali(NODES.replace("0.24","0.1")).amountFen==10, "one jiao");
+        check(ali(NODES.replace("支出0.24元","收入1,001.2元")).amountFen==100120, "grouped income");
+        check(ali(NODES.replace("0.24","0.019"))==null, "never round extra decimals");
+        check(ali(NODES.replace("0.24","7."))==null, "truncated amount");
+        check(ali(NODES.replace("支出0.24元","支出2.1"))==null, "missing unit");
+        check(parse(PKG_ALIPAY,ALI,CH_OCR,NODES.replace("0.24","7.5"),NOW)==null, "no OCR guessing");
         check(!CapturePolicy.mayAutoCommit(node.withAccountId("ali")), "always confirm history");
         check(TYPE_INCOME.equals(ali(NODES.replace("支出","收入").replace("付款方式","收款方式").replace("支付时间","收款时间")).type), "spoken credit");
         for(String state:new String[]{"处理中","已取消","交易关闭","待支付","支付失败","","收款成功","退款中"}) {
@@ -71,6 +107,18 @@ public final class BillTriggerTest {
         String income="微信红包-来自示例|+2.20|当前状态|已存入零钱|红包详情|收款时间|2026年12月27日 09:41:16|交易单号|12345678901234567890";
         ParsedRecord incoming=parse(PKG_WECHAT,WX,CH_ACCESSIBILITY,income,NOW);
         check(incoming!=null && incoming.isPacket() && incoming.amountFen==220 && TYPE_INCOME.equals(incoming.type), "received packet bill");
+        String returned = "微信红包-退款|+1.40|退款状态 已退款|退款时间 2026年12月27日 09:41:16|退款方式 零钱|退款单号 101234567890123|原订单 查看";
+        ParsedRecord refund = parse(PKG_WECHAT,WX,CH_OCR,returned,NOW);
+        check(refund!=null && refund.amountFen==140 && TYPE_INCOME.equals(refund.type)
+                && "refund".equals(refund.eventKind()) && "101234567890123".equals(refund.tradeNo)
+                && !CapturePolicy.mayAutoCommit(refund), "completed refund only, confirmation required");
+        check(BillImageParser.parse(Arrays.asList(returned.split("\\|")),new RuleEngine(),NOW).rows.size()==1, "refund import");
+        for (String invalid : new String[]{returned.replace("+","-"), returned.replace("已退款","退款中"),
+                returned.replace("已退款","已部分退款"),returned.replace("退款方式","支付方式"),
+                returned.replace("退款时间","创建时间"),returned.replace("退款单号","交易单号"),
+                returned.replace("已退款","退款失败"), returned + "|+2.40", returned + "|支付成功"}) {
+            check(parse(PKG_WECHAT,WX,CH_OCR,invalid,NOW)==null, "ambiguous refund");
+        }
         check(parse(PKG_WECHAT, WX,CH_OCR,DEBIT.replace("-1.00","+1.00"),NOW)==null, "wrong sign");
         check(parse(PKG_WECHAT, WX,CH_OCR,DEBIT.replace("微信红包-发给示例","便利店").replace("红包详情","账单服务"),NOW)!=null, "regular merchant");
         check(parse(PKG_WECHAT, "other.MMWebViewUI",CH_OCR,DEBIT,NOW)==null, "other webview rejected");

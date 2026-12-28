@@ -124,6 +124,18 @@ public final class AutobkConfig {
         prefs.edit().putBoolean(KEY_OCR_CAPTURE, v).apply();
     }
 
+    public boolean walletCompat() { return prefs.getBoolean("wx_wallet_compat", false); }
+
+    public void setWalletCompat(boolean enabled) {
+        prefs.edit().putBoolean("wx_wallet_compat", enabled).apply();
+    }
+
+    public boolean usageAllowed() {
+        android.app.AppOpsManager ops = app.getSystemService(android.app.AppOpsManager.class);
+        return ops != null && ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(), app.getPackageName()) == android.app.AppOpsManager.MODE_ALLOWED;
+    }
+
     /** Default TRUE per confirmed requirement: popup confirm before booking. */
     public boolean isPopupConfirmMode() {
         return prefs.getBoolean(KEY_POPUP_CONFIRM, true);
