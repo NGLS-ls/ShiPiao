@@ -55,6 +55,8 @@ public final class AutobkOcrEngine {
 
     private AutobkOcrEngine() {}
 
+    static boolean isBusy() { return BUSY.get(); }
+
     public static boolean ensureInitialized(Context context) {
         return PpOcrV5Engine.getInstance(context) != null;
     }
@@ -90,16 +92,28 @@ public final class AutobkOcrEngine {
      * Always calls callback exactly once and releases BUSY before invoking callback.
      */
     public static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap, final Callback callback) {
-        recognize(context, bitmap, recycleBitmap, false, callback);
+        recognize(context, bitmap, recycleBitmap, Mode.GENERAL, callback);
     }
 
     /** Takes ownership of a live packet frame. Keep the footer for refund and group guards. */
     public static void recognizePacket(Context context, Bitmap bitmap, Callback callback) {
-        recognize(context, bitmap, true, true, callback);
+        recognize(context, bitmap, true, Mode.PACKET, callback);
     }
 
+    static final String WALLET_NOT_READY = "wallet_layout";
+    static final String WALLET_LOADING = "wallet_loading";
+    static final String WALLET_LIST = "wallet_list";
+
+    /** Takes ownership. The caller may request normal detection on a later, stable frame. */
+    static void recognizeWallet(Context context, Bitmap bitmap, boolean manual, Callback callback) {
+        recognize(context, bitmap, true, manual ? Mode.TILE : Mode.WALLET, callback);
+    }
+
+    private enum Mode { GENERAL, PACKET, WALLET, TILE }
+
     private static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap,
-                                  final boolean packet, final Callback callback) {
+                                  final Mode mode, final Callback callback) {
+        boolean packet = mode == Mode.PACKET;
         if (context == null || bitmap == null || bitmap.isRecycled()) {
             if (recycleBitmap && bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
             callback.onResult(Collections.emptyList(), 0L, context == null ? "上下文为空" : "位图为空");
@@ -140,6 +154,25 @@ public final class AutobkOcrEngine {
                 if (safeBmp == null || safeBmp.isRecycled()) {
                     error = "位图转换失败";
                     return;
+                }
+
+                if (mode == Mode.WALLET || mode == Mode.TILE) {
+                    WechatBillLayout layout = WechatBillLayout.locate(safeBmp);
+                    if (layout.list || layout.loading || layout.amount == null && mode == Mode.WALLET) {
+                        error = layout.list ? WALLET_LIST : layout.loading ? WALLET_LOADING : WALLET_NOT_READY;
+                        return;
+                    }
+                    List<PpOcrV5Engine.OcrBox> fields = layout.amount == null ? Collections.emptyList()
+                            : engine.recognizeRegions(safeBmp, layout.regions);
+                    for (PpOcrV5Engine.OcrBox field : fields) {
+                        if (layout.amount.equals(field.box) && field.score >= .85f && field.minCharScore >= .65f
+                                && field.text.trim().matches("[+＋−－–—-]\\s*[0-9]{1,8}[.．][0-9]{2}")) {
+                            lines = groupByBaseline(fields);
+                            break;
+                        }
+                    }
+                    if (!lines.isEmpty() || mode == Mode.WALLET) return;
+                    // A tile click authorizes just one frame. Reuse it for nonstandard layouts.
                 }
 
                 // Crop status bar (top 4.5%) and gesture nav bar (bottom 4%) on full-screen captures

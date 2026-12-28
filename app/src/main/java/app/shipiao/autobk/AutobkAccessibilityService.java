@@ -75,9 +75,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     // TileService is bound by SystemUI. Its click grants one read of this visit only.
     static boolean requestBillFromTile() {
         AutobkAccessibilityService svc = instance;
-        if (svc == null || !svc.serviceActive || svc.locked()
-                || !CapturePolicy.billDetail(svc.foreground, svc.scene)
-                || ConfirmOverlayManager.isShowing() || !svc.boundWindowListed()) return false;
+        if (svc == null || !svc.serviceActive || svc.locked() || ConfirmOverlayManager.isShowing()) return false;
+        if (!CapturePolicy.billDetail(svc.foreground, svc.scene) || !svc.boundWindowListed()) {
+            if (svc.walletWatch == null) svc.walletWatch = new WechatBillWatch(svc, svc.ocrExecutor);
+            if (!svc.walletWatch.requestManual()) return false;
+            if (Build.VERSION.SDK_INT >= 31) svc.performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+            return true;
+        }
         AutobkConfig cfg = new AutobkConfig(svc);
         if (!cfg.isOcrCaptureEnabled() || !cfg.getWhitelistPackages().contains(svc.foreground)
                 || !cfg.trusted(svc.foreground)) return false;

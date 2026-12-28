@@ -226,6 +226,7 @@ public class Checks extends Instrumentation {
             p.setColor(Color.BLACK); c.drawText(values[i],310,920+i*90,p);
         }
         BlockingQueue<String> answer=new LinkedBlockingQueue<>();
+        WalletChecks.run(getTargetContext(),bmp);
         AutobkOcrEngine.recognize(getTargetContext(),bmp,true,(lines,elapsed,error)->{
             String pkg=ParsedRecord.PKG_WECHAT;
             ParsedRecord r=new RuleEngine().parse(new CaptureEvent(pkg,"SelectedPacketImage",lines,

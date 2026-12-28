@@ -412,7 +412,7 @@ public final class PpOcrV5Engine {
         }
     }
 
-    private List<OcrBox> recognizeRegions(Bitmap src, List<Rect> boxes) throws OrtException {
+    synchronized List<OcrBox> recognizeRegions(Bitmap src, List<Rect> boxes) throws OrtException {
         // Sort by target REC width so each dynamic batch has minimal right-padding waste.
         final List<int[]> indexed = new ArrayList<>(boxes.size());
         for (int i = 0; i < boxes.size(); i++) {

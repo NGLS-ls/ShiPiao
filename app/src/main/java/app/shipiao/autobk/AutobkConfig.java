@@ -127,7 +127,15 @@ public final class AutobkConfig {
     public boolean walletCompat() { return prefs.getBoolean("wx_wallet_compat", false); }
 
     public void setWalletCompat(boolean enabled) {
-        prefs.edit().putBoolean("wx_wallet_compat", enabled).apply();
+        android.content.SharedPreferences.Editor editor = prefs.edit().putBoolean("wx_wallet_compat", enabled);
+        if (!enabled) editor.remove("wx_wallet_session");
+        editor.apply();
+    }
+
+    public boolean walletSession() { return walletCompat() && prefs.getBoolean("wx_wallet_session", false); }
+
+    public void setWalletSession(boolean enabled) {
+        prefs.edit().putBoolean("wx_wallet_session", enabled && walletCompat()).apply();
     }
 
     public boolean usageAllowed() {

@@ -1,5 +1,34 @@
 # 自动记账修复与验证记录
 
+## 微信账单跨入口识别与连续核账
+
+### 哪些入口可以独立触发
+
+vivo V1981A 上，08:15:13 打开列表、08:15:19 进入详情、08:15:27 返回列表、08:15:29 再进详情，四次都是同一个 `MMWebViewUI` 类。此机未提供对应的无障碍应用窗口。Android [活动恢复事件](https://developer.android.com/reference/android/app/usage/UsageEvents.Event#ACTIVITY_RESUMED)提供包名和类名，无法区分这四次访问的内容。系统[窗口标题](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo#getTitle())也可能为空。Android 14 起的[按窗口截图](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#takeScreenshotOfWindow(int,%20java.util.concurrent.Executor,%20android.accessibilityservice.AccessibilityService.TakeScreenshotCallback))需要窗口 ID，不能补回本机缺失的窗口。
+
+| 入口 | 触发条件 | 限制 |
+| --- | --- | --- |
+| 新交易 | [支付通知](https://developer.android.com/reference/android/service/notification/NotificationListenerService)包含可验证的交易字段 | 摘要、折叠、静音或未发送凭证时可能缺字段，不能补查历史 |
+| 可读取的详情 | 已确认来源，窗口和详情字段一致 | 无窗口时不适用 |
+| 任意入口打开的微信详情 | 用户点[控制中心磁贴](https://developer.android.com/reference/android/service/quicksettings/TileService#onClick())，核对前台后识别一帧 | 无应用窗口时需微信兼容模式及使用情况访问。若过去一分钟未切换，单次查找最多回溯 24 小时。不能确认时可分享截图 |
+| 截图补记 | [分享一张或多张截图](https://developer.android.com/develop/ui/compose/sharing/receive) | 由用户选择，适合存量和多笔 |
+
+[AutoAccounting](https://github.com/AutoAccountingOrg/AutoAccounting/blob/master/README.md) 公开说明支持翻转和页面切换触发。两种信号只描述动作，无法证明当前网页内容。若后续需要从任意入口连续核账，建议增加一个显式的「从当前列表开始」动作，用一帧确认列表特征后跟踪当前会话。该建议尚未启用。直接对所有微信网页自动取图会覆盖文章、小程序及其他网页，当前版本没有扩大到此范围。
+
+### 本次改动
+
+原兼容模式仍默认关闭，已授权用户也不会自动延长识别时间。另行打开「连续核账」后，从已核实的服务和钱包路径进入，停留不设固定时长。仅在前台活动切换时尝试识别，不定时截屏。切换应用、锁屏、离开可核验路径或停用服务会使会话失效。微信内部若始终复用相同网页容器，系统事件不足以证明用户已经离开钱包，仍可能识别其他网页。控制中心单次识别不会开启自动会话。
+
+快速路径按画面定位居中金额和双栏明细，直接批量识别文字。未定位到版式、识别置信度不足或字段不全时允许有限补查。仍由同一套交易完成状态、金额方向、时间和重复规则把关。只允许用户核对后入账。前一个窗口的过期回调不显示确认卡。诊断只记标签和耗时。
+
+### 核验方法和边界
+
+- 对于历史账单，推荐先验证点一次磁贴后直接识别当前页。若希望在一个列表内逐笔核账，后续可以先验列表标题、筛选控件、月份及多行日期金额组合。以本次列表为起点，页面变化时复核同一微信前台，忽略回到列表的事件，退出立即清理。仅凭连着两次打开同类网页无法建立可信起点。
+- 若要求完全无操作并支持任意入口，在本机缺少节点的条件下，需要放宽截图范围。即使第一阶段只看缩略图版式，系统也已执行整屏截图。现有权限说明没有包含对微信所有网页的取样，本次未实现该方式。
+- 分开记录自动模式的活动恢复到首帧、主动模式的磁贴请求到首帧，以及静态画面的 OCR 时间。模拟器回放数据不能计作 vivo 出卡结果。同一页反复回放也不能用于推算覆盖不同账单的成功率。
+
+以下是早期版本验证记录。
+
 ## 微信账单兼容模式与支付宝节点识别（基于 a5ab9ef）
 
 ### 适用场景与权限
