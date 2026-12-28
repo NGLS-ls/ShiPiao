@@ -59,12 +59,22 @@ public class Checks extends Instrumentation {
     }
 
     private void checkWindowDelivery() throws Exception {
+        Context app = getTargetContext();
+        android.content.pm.ServiceInfo tile = app.getPackageManager().getServiceInfo(
+                new ComponentName(app, BillTileService.class), 0);
+        check("android.permission.BIND_QUICK_SETTINGS_TILE".equals(tile.permission), "tile is SystemUI only");
         try (android.content.res.XmlResourceParser config =
                      getTargetContext().getResources().getXml(R.xml.autobk_accessibility)) {
             int token;
             do { token = config.next(); }
             while (token != config.START_TAG && token != config.END_DOCUMENT);
             check(token == config.START_TAG, "missing accessibility service config");
+            int events = config.getAttributeIntValue("http://schemas.android.com/apk/res/android",
+                    "accessibilityEventTypes", 0);
+            int needed = android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    | android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    | android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED;
+            check((events & needed) == needed, "window signals for shared bill pages");
             check(config.getAttributeIntValue("http://schemas.android.com/apk/res/android",
                     "notificationTimeout", -1) == 0, "do not coalesce packet and pane state events");
         }

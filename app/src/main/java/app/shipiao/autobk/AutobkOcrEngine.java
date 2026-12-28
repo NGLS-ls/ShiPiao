@@ -185,11 +185,12 @@ public final class AutobkOcrEngine {
                 if (ownSafe && safeBmp != null && !safeBmp.isRecycled()) safeBmp.recycle();
                 if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
                 BUSY.set(false);
+                // Initialization and conversion errors also return through this block.
+                final long elapsed = SystemClock.elapsedRealtime() - startMs;
+                final List<String> finalLines = lines;
+                final String finalError = error;
+                MAIN_HANDLER.post(() -> callback.onResult(finalLines, elapsed, finalError));
             }
-            final long elapsed = SystemClock.elapsedRealtime() - startMs;
-            final List<String> finalLines = lines;
-            final String finalError = error;
-            MAIN_HANDLER.post(() -> callback.onResult(finalLines, elapsed, finalError));
             });
         } catch (Throwable submitError) {
             if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();

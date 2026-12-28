@@ -11,6 +11,9 @@ vm.runInNewContext(scripts.join('\n') + '\n(' + fixture.toString() + ')()', {
   Date: FixedDate, assert, esc: String, money: String, join: (xs, fn) => xs.map(fn).join(''),
 });
 function fixture() {
+  assert.match(explainCaptureLog('23:23:54 [BILL_TIMING_MS 1256 183]'), /等待 1256 毫秒.*解析 183 毫秒/);
+  assert.match(explainCaptureLog('23:23:54 [BILL_FRAME_MS 432]'), /账单详情事件到确认卡首帧 432 毫秒/);
+  assert.match(explainCaptureLog('23:23:54 [BILL_NODE_MATCH]'), /账单页面字段已匹配/);
   assert.match(explainCaptureLog('23:23:54 [PACKET_FRAME_MS 543]'), /首帧 543 毫秒/);
   assert.match(explainCaptureLog('23:23:54 [PACKET_OCR_MISS]'), /已读到文字/);
   assert.equal(explainCaptureLog('23:23:54 [OTHER_TAG]'), '23:23:54 [OTHER_TAG]');

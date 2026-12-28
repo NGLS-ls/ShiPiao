@@ -138,7 +138,7 @@ function autoPage() {
       card(
         toggle('nodes', '支付页面', '识别支付结果、账单和微信红包详情') +
           toggle('notify', '支付通知', '识别微信、支付宝的收付款凭证') +
-          toggle('ocr', '离线 OCR', '在支持的支付或红包详情页截图识别') +
+          toggle('ocr', '离线 OCR', '在支持的支付、账单和红包详情页截图识别') +
           toggle('popup', '确认后入账', '确认时可改金额、分类、账本和账户') +
           toggle('duplicate', '重复账单二次确认', '同额疑似重复需核对，关闭后跳过短时回显') +
           line('重复检测时间', cfg.seconds + ' 秒', () =>
@@ -163,6 +163,7 @@ function autoPage() {
         ),
       ) +
       '<p>识别支付页面需要无障碍服务，读取支付通知需要通知使用权。悬浮窗未授权时可通过通知或识别记录确认。若旧版仍在运行，请避免同时开启两套提醒。</p>' +
+      (cfg.ocr ? '<p>若账单详情没有弹卡，可在控制中心添加「拾票 · 识别账单」，停在详情页点一次。无法确认窗口时，可选已有截图补记。图片仅在本机识别，核对后入账。</p>' : '') +
       card(
         line('识别自检', '文本与 OCR', testPanel) +
           line('本机诊断日志', cfg.log ? '已开启' : '已关闭', logPage),
@@ -248,10 +249,20 @@ function rulesPage() {
   });
 }
 function explainCaptureLog(entry) {
+  if (/\[BILL_TIMING_MS \d{1,5} \d{1,5}\]$/.test(entry))
+    return entry.replace(/\[BILL_TIMING_MS (\d{1,5}) (\d{1,5})\]$/, '命中前等待 $1 毫秒，本次读取与解析 $2 毫秒');
+  if (/\[BILL_FRAME_MS \d{1,5}\]$/.test(entry))
+    return entry.replace(/\[BILL_FRAME_MS (\d{1,5})\]$/, '账单详情事件到确认卡首帧 $1 毫秒');
   if (/\[PACKET_FRAME_MS \d{1,5}\]$/.test(entry))
     return entry.replace(/\[PACKET_FRAME_MS (\d{1,5})\]$/, '红包详情事件到确认卡首帧 $1 毫秒');
   const reasons = {
-    BILL_OPEN: '已进入微信原生账单详情',
+    BILL_OPEN: '已进入原生账单详情',
+    BILL_CONTAINER: '已进入可能显示账单的窗口',
+    BILL_WAIT_FIELDS: '未获取账单特征，等待页面加载或主动识别',
+    BILL_NODE_MATCH: '账单页面字段已匹配',
+    BILL_EVENT_MATCH: '账单事件字段已匹配',
+    BILL_MANUAL: '已从控制中心请求单次账单识别',
+    BILL_NO_WINDOW: '未取得有效账单窗口，请分享截图补记',
     BILL_OCR_EMPTY: '账单画面未读到文字',
     BILL_OCR_MISS: '已读到文字，尚未匹配账单',
     BILL_OCR_MATCH: '已识别账单金额和方向',

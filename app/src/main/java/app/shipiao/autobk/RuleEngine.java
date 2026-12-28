@@ -84,7 +84,7 @@ public final class RuleEngine {
     private static final Pattern TRADE_NO_PATTERN = Pattern.compile(
             "(?:交易单号|交易号|流水号)\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})(?![A-Za-z0-9\\-])");
     private static final Pattern ORDER_NO_PATTERN = Pattern.compile(
-            "订单号\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})(?![A-Za-z0-9\\-])");
+            "(?<!商家)(?<!商户)订单号\\s*[:：]?\\s*([A-Za-z0-9\\-]{10,48})(?![A-Za-z0-9\\-])");
 
     // FlowLedger Merchants.kt patterns
     private static final Pattern MERCHANT_LABEL = Pattern.compile(
@@ -232,6 +232,8 @@ public final class RuleEngine {
         boolean isOcr = image || ParsedRecord.CH_OCR.equals(event.channel);
         List<String> lines = normalizeLines(event.texts, isOcr);
         if (lines.isEmpty()) return null;
+        if (ParsedRecord.CH_ACCESSIBILITY.equals(event.channel) && ParsedRecord.PKG_ALIPAY.equals(event.packageName)
+                && CapturePolicy.billDetail(event.packageName, event.className)) BillTrigger.normalizeAlipayNodes(lines);
         if (isOcr && ParsedRecord.PKG_WECHAT.equals(event.packageName)
                 && (image || CapturePolicy.packetDetail(event.className))) {
             // Correct labels only on a complete outgoing detail line. Never guess digits.
@@ -270,18 +272,29 @@ public final class RuleEngine {
             return null;
         }
 
-        if (!ParsedRecord.CH_NOTIFICATION.equals(event.channel) && CapturePolicy.excluded(event.className)) return null;
+        boolean shared = CapturePolicy.sharedBillContainer(event.packageName, event.className);
+        if (shared) {
+            String text = BillTrigger.compact(lines);
+            if (!(ParsedRecord.CH_ACCESSIBILITY.equals(event.channel) || ParsedRecord.CH_OCR.equals(event.channel))
+                    || !BillTrigger.evidence(event.packageName, text) || !BillTrigger.settled(text)
+                    || extractTransactionTimeMs(lines, event.timestampMs, true) <= 0) return null;
+        } else if (!ParsedRecord.CH_NOTIFICATION.equals(event.channel)) {
+            if (CapturePolicy.excluded(event.className)) return null;
+            if (CapturePolicy.billDetail(event.packageName, event.className)
+                    && !BillTrigger.settled(BillTrigger.compact(lines))) return null;
+        }
         if (FOREIGN.matcher(joined).find() || HARD_NEGATIVE_STATES.matcher(joined).find()
                 || containsAny(joined, "立即支付", "请确认支付", "待收款", "待对方确认收款", "转账已发起",
                     "等待收款", "待领取转账", "付款中", "交易失败", "交易取消", "交易已关闭", "退款中",
                     "收款中", "尚未付款", "未付款", "尚未到账", "未到账", "支付密码", "还款提醒")) return null;
 
+        ParsedRecord result;
         if (ParsedRecord.PKG_WECHAT.equals(event.packageName)) {
-            return parseWeChat(event, lines, joined, isOcr);
+            result = parseWeChat(event, lines, joined, isOcr);
         } else if (ParsedRecord.PKG_ALIPAY.equals(event.packageName)) {
-            return parseAlipay(event, lines, joined, isOcr);
-        }
-        return null;
+            result = parseAlipay(event, lines, joined, isOcr);
+        } else return null;
+        return shared && !BillTrigger.matches(result, lines) ? null : result;
     }
 
     private ParsedRecord parseWeChat(CaptureEvent event, List<String> lines, String joined, boolean isOcr) {
@@ -301,7 +314,8 @@ public final class RuleEngine {
                         && containsAny(joined, "已存入零钱", "已存入零线"))));
         // A user-selected image is never a live payment event. A bill must pass the
         // dedicated schema; do not fall through to ordinary packet totals on failure.
-        if ((image || CapturePolicy.allowedScene(event.packageName, event.className))
+        if ((image || CapturePolicy.allowedScene(event.packageName, event.className)
+                || CapturePolicy.sharedBillContainer(event.packageName, event.className))
                 && isBillDetail && containsAny(joined, "微信红包", "红包详情")) {
             return parsePacketBill(event, lines, joined, isOcr);
         }
@@ -784,6 +798,10 @@ public final class RuleEngine {
      * Falls back to capture timestamp if no valid in-range timestamp is present.
      */
     public static long extractTransactionTimeMs(List<String> lines, long fallbackMs) {
+        return extractTransactionTimeMs(lines, fallbackMs, false);
+    }
+
+    private static long extractTransactionTimeMs(List<String> lines, long fallbackMs, boolean requireBillTime) {
         if (lines == null || lines.isEmpty()) return fallbackMs;
         long refMs = fallbackMs > 0 ? fallbackMs : System.currentTimeMillis();
         long minValid = refMs - 5L * 366L * 24L * 60L * 60L * 1000L;
@@ -796,6 +814,7 @@ public final class RuleEngine {
             Matcher lm = TIME_LABEL_PREFIX.matcher(lines.get(i));
             if (!lm.find()) continue;
             String label = lm.group();
+            if (requireBillTime && (label.startsWith("创建时间") || label.startsWith("下单时间"))) continue;
             int rank = label.startsWith("退款时间") ? (refund ? 4 : 0)
                     : label.startsWith("创建时间") || label.startsWith("下单时间") ? 0
                     : label.startsWith("交易时间") ? 1 : 2;
@@ -805,6 +824,7 @@ public final class RuleEngine {
             if (ts > 0 && rank > priority) { priority = rank; best = ts; }
         }
         if (best > 0) return best;
+        if (requireBillTime) return -1L;
 
         // Pass 2: unlabeled full date-time (YYYY-MM-DD HH:mm[:ss] or YYYY年MM月DD日 HH:mm)
         for (String line : lines) {
@@ -814,8 +834,13 @@ public final class RuleEngine {
         return fallbackMs;
     }
 
+    private static final Pattern JOINED_DATE_TIME = Pattern.compile(
+            "^(20\\d{2}-\\d{2}-\\d{2})(\\d{2}:\\d{2}:\\d{2})$");
+
     private static long parseDateTimeCandidate(String text, long refMs, long minValid, long maxValid) {
         if (text == null || text.isEmpty()) return -1L;
+        // Only restore an omitted separator in an explicitly labelled, fixed-width field.
+        text = JOINED_DATE_TIME.matcher(text.trim()).replaceFirst("$1 $2");
         long full = parseFullDateTimeOnly(text, minValid, maxValid);
         if (full > 0) return full;
         Matcher sm = SHORT_DATE_TIME.matcher(text);
@@ -1070,6 +1095,10 @@ public final class RuleEngine {
     }
 
     private static String extractMerchant(List<String> lines, int anchorIdx, String joined) {
+        if (joined.contains("账单详情") && joined.contains("付款方式") && joined.contains("交易成功")) {
+            String header = cleanMerchant(BillTrigger.merchantAboveAmount(lines));
+            if (!header.isEmpty()) return header;
+        }
         // 1. FlowLedger Merchants.kt label pattern ("商户名称：xxx", "收款方：xxx", etc.)
         for (String line : lines) {
             Matcher m = MERCHANT_LABEL.matcher(line);

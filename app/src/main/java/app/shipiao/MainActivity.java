@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
+    public static final String OFFER_BILL_PICKER = "app.shipiao.action.OFFER_BILL_PICKER";
     private WebView web;
     private AssistantClient assistant;
     private AutomationPanel automation;
@@ -77,6 +78,16 @@ public final class MainActivity extends Activity {
     private AlertDialog billPrompt;
     private final BillImageImport billImport = new BillImageImport(this);
     private void offerBillImages(Intent intent){
+        if (intent != null && OFFER_BILL_PICKER.equals(intent.getAction())) {
+            if (billPrompt != null) billPrompt.dismiss();
+            billPrompt = new AlertDialog.Builder(this)
+                    .setTitle("选择账单截图补记？")
+                    .setMessage("未能确认可识别的账单窗口。可从相册选择已保存的账单截图，仅在本机识别，核对后入账。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("选择截图", (dialog, which) -> automation.pickBillImages())
+                    .show();
+            return;
+        }
         if(intent==null || !(Intent.ACTION_SEND.equals(intent.getAction())
                 || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))) return;
         java.util.List<android.net.Uri> images=billImport.images(intent,true);

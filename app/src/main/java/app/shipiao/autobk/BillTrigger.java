@@ -1,0 +1,101 @@
+package app.shipiao.autobk;
+
+import java.util.List;
+import java.util.regex.Pattern;
+
+/** Pure checks for live bill details. Window identity, OCR permission and posting are separate. */
+final class BillTrigger {
+    private BillTrigger() {}
+
+    private static final Pattern REJECT = Pattern.compile(
+            "筛选交易|查找交易|收支统计|账单列表|按住说话|公众号|服务号|小程序首页|https?://|"
+            + "输入密码|验证码|确认付款|立即付款|立即支付|待支付|待付款|处理中|支付中|"
+            + "交易关闭|已关闭|已取消|已撤销|支付失败|交易失败|退款中|未支付|尚未到账");
+    private static final Pattern TIME = Pattern.compile("(?:支付|交易|付款|收款|领取|退款)时间");
+    private static final Pattern METHOD = Pattern.compile("支付方式|支付万式|付款方式|收款方式");
+    private static final Pattern SETTLED = Pattern.compile(
+            "支付成功|交易成功|付款成功|收款成功|已存入零钱|已到账|已收款|退款成功|退款到账|已退款|已全额退款|还款成功|转账成功");
+    private static final Pattern SIGNED = Pattern.compile(
+            "^[|丨]?([+−－-])[¥￥]?((?:\\d{1,3}(?:,\\d{3})+|\\d{1,8})\\.\\d{2})元?$");
+    private static final Pattern SPOKEN_AMOUNT = Pattern.compile(
+            "^(支出|收入)[:：]?[¥￥]?((?:\\d{1,3}(?:,\\d{3})+|\\d{1,8})\\.\\d{2})元$");
+
+    static final String ALIPAY_TITLE_ID = "com.alipay.multiplatform.phone.xriver_integration:id/textView_title";
+
+    static void normalizeAlipayNodes(List<String> lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            java.util.regex.Matcher amount = SPOKEN_AMOUNT.matcher(lines.get(i).replaceAll("\\s+", ""));
+            if (amount.matches())
+                lines.set(i, ("支出".equals(amount.group(1)) ? "-" : "+") + amount.group(2));
+        }
+    }
+
+    static String merchantAboveAmount(List<String> lines) {
+        for (int i = 1; i < lines.size(); i++) {
+            if (SIGNED.matcher(lines.get(i).replaceAll("\\s+", "")).matches())
+                return lines.get(i - 1).replaceFirst("[>〉›》]+$", "").trim();
+        }
+        return "";
+    }
+
+    static String compact(List<String> lines) {
+        return String.join("", lines).replaceAll("\\s+", "");
+    }
+
+    static boolean blocked(String text) {
+        return REJECT.matcher(text).find();
+    }
+
+    static boolean detailTitle(CharSequence title) {
+        return "账单详情".contentEquals(title == null ? "" : title)
+                || "交易详情".contentEquals(title == null ? "" : title);
+    }
+
+    // Never use the title or an empty tree alone to authorize an automatic screenshot.
+    static boolean evidence(String pkg, String text) {
+        if (blocked(text) || !TIME.matcher(text).find()) return false;
+        boolean heading = text.contains("账单详情") || text.contains("交易详情");
+        if (ParsedRecord.PKG_WECHAT.equals(pkg)) {
+            return (heading || text.contains("当前状态"))
+                    && (text.contains("交易单号") || text.contains("账单服务") || METHOD.matcher(text).find());
+        }
+        return ParsedRecord.PKG_ALIPAY.equals(pkg) && heading
+                && (METHOD.matcher(text).find() || text.contains("账单分类") || text.contains("收款方全称"));
+    }
+
+    static boolean settled(String text) {
+        return !blocked(text) && SETTLED.matcher(text).find();
+    }
+
+    // A user click still cannot override a known sensitive screen or a list.
+    static boolean mayCapture(String pkg, String text, boolean titleWithWebContent, boolean manual) {
+        return !blocked(text) && (manual || (ParsedRecord.PKG_ALIPAY.equals(pkg) && titleWithWebContent)
+                || evidence(pkg, text));
+    }
+
+    // Cross-check the sign and amount against the single prominent amount in the header.
+    static boolean matches(ParsedRecord record, List<String> lines) {
+        if (record == null) return false;
+        String text = compact(lines);
+        int sign = 0;
+        for (String line : lines) {
+            java.util.regex.Matcher match = SIGNED.matcher(line.replaceAll("\\s+", ""));
+            if (!match.matches()) continue;
+            if (sign != 0 || RuleEngine.parseYuanToFen(match.group(2)) != record.amountFen) return false;
+            sign = match.group(1).equals("+") ? 1 : -1;
+        }
+        boolean credit = text.contains("收款成功") || text.contains("已存入零钱")
+                || text.contains("已收款") || text.contains("已到账");
+        boolean debit = text.contains("支付成功") || text.contains("付款成功");
+        if (text.contains("退款") || text.contains("退回") || text.contains("转账")
+                || text.contains("还款") || text.contains("提现")) return false;
+        return sign > 0 ? !debit && ParsedRecord.TYPE_INCOME.equals(record.type)
+                : sign < 0 && !credit && ParsedRecord.TYPE_EXPENSE.equals(record.type);
+    }
+
+    static String visitKey(ParsedRecord record) {
+        String key = record.dedupKey();
+        return record.tradeNo.isEmpty() && record.timestampMs != record.capturedAtMs
+                ? key + "|" + record.timestampMs : key;
+    }
+}

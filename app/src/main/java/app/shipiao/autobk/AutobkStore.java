@@ -159,9 +159,14 @@ public final class AutobkStore {
         appendLog(tag);
     }
 
-    void logPacketFrame(long elapsedMs) {
+    void logDetailFrame(boolean bill, long elapsedMs) {
         if (!config.isDebugLogEnabled() || elapsedMs < 0) return;
-        appendLog("PACKET_FRAME_MS " + Math.min(99999, elapsedMs));
+        appendLog((bill ? "BILL_FRAME_MS " : "PACKET_FRAME_MS ") + Math.min(99999, elapsedMs));
+    }
+
+    void logBillTiming(long wait, long read) {
+        if (!config.isDebugLogEnabled() || wait < 0 || read < 0) return;
+        appendLog("BILL_TIMING_MS " + Math.min(99999, wait) + " " + Math.min(99999, read));
     }
 
     private void appendLog(String tag) {
@@ -208,7 +213,8 @@ public final class AutobkStore {
             if (!raw.isEmpty()) {
                 String[] parts = raw.split("\n");
                 for (String p : parts) {
-                    if (p.matches("\\d\\d:\\d\\d:\\d\\d \\[(?:[A-Z_]+|PACKET_FRAME_MS \\d{1,5})\\]")) lines.add(p);
+                    if (p.matches("\\d\\d:\\d\\d:\\d\\d \\[(?:[A-Z_]+|(?:PACKET|BILL)_FRAME_MS \\d{1,5}"
+                            + "|BILL_TIMING_MS \\d{1,5} \\d{1,5})\\]")) lines.add(p);
                 }
             }
         } catch (Exception ignored) {
