@@ -108,10 +108,38 @@ final class BillTrigger {
         boolean debit = text.contains("支付成功") || text.contains("付款成功");
         if (ParsedRecord.PKG_WECHAT.equals(record.sourcePkg) && "refund".equals(record.category))
             return sign > 0 && ParsedRecord.TYPE_INCOME.equals(record.type) && packetRefund(text);
-        if (text.contains("退款") || text.contains("退回") || text.contains("转账")
-                || text.contains("还款") || text.contains("提现")) return false;
+        if (hasExcludedTransactionKind(lines)) return false;
         return sign > 0 ? !debit && ParsedRecord.TYPE_INCOME.equals(record.type)
                 : sign < 0 && !credit && ParsedRecord.TYPE_EXPENSE.equals(record.type);
+    }
+
+    private static final Pattern EXCLUDED_TXN_STATUS = Pattern.compile(
+            "(?:当前状态|退款状态|交易状态)[:：]?.*(?:退款|退回|转账|还款|提现)"
+            + "|^(?:已退款|已全额退款|部分退款|已部分退款|退款成功|退款到账|已退回|原路退回|转账成功|还款成功|提现成功|已发起提现|信用卡还款|花呗还款|零钱提现|微信转账)$"
+            + "|(?:微信转账|转账给|来自转账|发起转账|信用卡还款|花呗还款|借呗还款|零钱提现|已全额退款|部分退款|退款成功|退款到账|退款单号)");
+
+    private static final Pattern EXCLUDED_HEADER_KIND = Pattern.compile(
+            "(?:微信转账|向.*转账|转账给|信用卡还款|花呗还款|借呗还款|零钱提现|提现到|零钱充值|零钱通转|余额宝转|退款$|-退款)");
+
+    /** Reject transfers, repayments, withdrawals and non-packet refunds by header/status fields,
+     *  without false-rejecting normal merchant bills that mention "申请退款" or "退款记录" in footer services. */
+    private static boolean hasExcludedTransactionKind(List<String> lines) {
+        boolean beforeBody = true;
+        for (int i = 0; i < lines.size(); i++) {
+            String compact = stripSpaces(lines.get(i));
+            if (compact.isEmpty()) continue;
+            if (compact.startsWith("账单服务") || compact.startsWith("更多服务")) break;
+            if (SIGNED.matcher(compact).matches() || compact.contains("当前状态")) beforeBody = false;
+            if (beforeBody && EXCLUDED_HEADER_KIND.matcher(compact).find()) return true;
+            if (EXCLUDED_TXN_STATUS.matcher(compact).find()) return true;
+            // Handle split key/value rows: "当前状态" on line i, status text on line i+1.
+            if ((compact.equals("当前状态") || compact.equals("退款状态")) && i + 1 < lines.size()) {
+                String next = stripSpaces(lines.get(i + 1));
+                if (next.contains("退款") || next.contains("退回") || next.contains("转账")
+                        || next.contains("还款") || next.contains("提现")) return true;
+            }
+        }
+        return false;
     }
 
     static String visitKey(ParsedRecord record) {

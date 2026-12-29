@@ -101,9 +101,12 @@ public final class AutobkOcrEngine {
     }
 
     static final String WALLET_NOT_READY = "wallet_layout";
+    static final String WALLET_HINT = "wallet_hint";
     static final String WALLET_LOADING = "wallet_loading";
     static final String WALLET_LIST = "wallet_list";
     static final String WALLET_UNCHANGED = "wallet_unchanged";
+    private static final Pattern WALLET_AMOUNT_PATTERN = Pattern.compile(
+            "^[+＋−－–—-]\\s*[¥￥]?\\s*(?:\\d{1,3}(?:,\\d{3}){1,2}|\\d{1,8})[.．]\\d{2}$");
 
     /** Always check the current frame's geometry before allowing expensive detection. */
     static void recognizeWallet(Context context, Bitmap bitmap, boolean allowFallback,
@@ -160,8 +163,10 @@ public final class AutobkOcrEngine {
 
                 if (mode == Mode.WALLET || mode == Mode.WALLET_FALLBACK) {
                     WechatBillLayout layout = WechatBillLayout.locate(safeBmp);
-                    if (layout.list || layout.loading || layout.amount == null && mode == Mode.WALLET) {
-                        error = layout.list ? WALLET_LIST : layout.loading ? WALLET_LOADING : WALLET_NOT_READY;
+                    if (layout.list || layout.loading || (layout.amount == null && mode == Mode.WALLET)) {
+                        error = layout.list ? WALLET_LIST
+                                : layout.loading ? WALLET_LOADING
+                                : layout.receiptHint ? WALLET_HINT : WALLET_NOT_READY;
                         return;
                     }
                     labels.current = null;
@@ -171,12 +176,31 @@ public final class AutobkOcrEngine {
                     }
                     List<PpOcrV5Engine.OcrBox> fields = layout.amount == null ? Collections.emptyList()
                             : labels.read(engine, safeBmp, layout);
-                    for (PpOcrV5Engine.OcrBox field : fields) {
-                        if (layout.amount.equals(field.box) && field.score >= .85f && field.minCharScore >= .65f
-                                && field.text.trim().matches("[+＋−－–—-]\\s*[0-9]{1,8}[.．][0-9]{2}")) {
-                            lines = groupByBaseline(fields);
-                            break;
+                    boolean validHero = false;
+                    for (int fi = 0; fi < fields.size(); fi++) {
+                        PpOcrV5Engine.OcrBox field = fields.get(fi);
+                        if (!layout.amount.equals(field.box)) continue;
+                        String trimmed = field.text.trim();
+                        boolean matched = WALLET_AMOUNT_PATTERN.matcher(trimmed).matches();
+                        if (!matched || field.minCharScore < MICRO_REREAD_MIN_CHAR_SCORE) {
+                            PpOcrV5Engine.OcrBox reread = microRereadBox(engine, safeBmp, layout.amount, 10, 5, 1.25f);
+                            if (reread != null && WALLET_AMOUNT_PATTERN.matcher(reread.text.trim()).matches()
+                                    && reread.score >= 0.85f && reread.minCharScore >= 0.72f
+                                    && (!matched || (isSafeNumericReplacement(field.text, reread.text)
+                                            && reread.minCharScore > field.minCharScore + 0.03f))) {
+                                field = reread;
+                                fields.set(fi, reread);
+                                matched = true;
+                            }
                         }
+                        if (matched && field.score >= .85f && field.minCharScore >= .65f) {
+                            validHero = true;
+                        }
+                        break;
+                    }
+                    if (validHero) {
+                        fields = refineLowConfidenceBoxes(engine, safeBmp, fields, false);
+                        lines = groupByBaseline(fields);
                     }
                     if (mode == Mode.WALLET) return;
                     String text = BillTrigger.compact(lines);

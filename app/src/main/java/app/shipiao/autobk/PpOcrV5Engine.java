@@ -62,7 +62,7 @@ public final class PpOcrV5Engine {
     private static final float DB_BOX_THRESH = 0.45f;
     private static final float DB_UNCLIP_RATIO = 1.55f;
     private static final int REC_HEIGHT = 48;
-    private static final int REC_MAX_WIDTH = 1024;
+    private static final int REC_MAX_WIDTH = 768;
     private static final int REC_BATCH_SIZE = 8;
     private static final int MAX_BOXES = 128;
 
@@ -431,7 +431,7 @@ public final class PpOcrV5Engine {
             int end = start + 1;
             while (end < indexed.size() && (end - start) < REC_BATCH_SIZE) {
                 int candW = indexed.get(end)[1];
-                if (candW > firstW * 1.45f && candW - firstW > 64) break;
+                if (candW > firstW * 1.75f && candW - firstW > 96) break;
                 end++;
             }
             int batchSize = end - start;

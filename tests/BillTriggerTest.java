@@ -88,6 +88,58 @@ public final class BillTriggerTest {
         route.pause();
         route.resume(true, WX, 400);
         check(!route.reachedList() && route.candidate(401,true)==0, "incomplete path cannot resume");
+
+        // P1-1: Back to Wallet from bill list/detail must preserve session (step -> 2), not reset.
+        route = wallet(true);
+        route.pause(410);
+        route.resume(true, WechatBillRoute.WALLET, 420);
+        check(route.inWallet(430, true) && route.candidate(430, true) == 0, "back to wallet stays in session");
+        route.pause(440);
+        route.resume(true, WX, 450);
+        check(route.reachedList() && route.candidate(455, true) == 0, "re-enter bill list from wallet");
+        route.pause(460);
+        route.resume(true, WX, 470);
+        check(route.candidate(475, true) == 470, "re-enter bill detail after wallet roundtrip");
+
+        // P1-1: Wallet -> Balance (零钱) -> 零钱明细 -> 详情 must stay in wallet session.
+        route = new WechatBillRoute(true);
+        route.resume(true, WechatBillRoute.SERVICES, 1000);
+        route.pause(1010);
+        route.resume(true, WechatBillRoute.WALLET, 1020);
+        route.pause(1030);
+        route.resume(true, WechatBillRoute.BALANCE, 1040);
+        route.pause(1050);
+        route.resume(true, WX, 1060);
+        check(route.reachedList() && route.candidate(1065, true) == 0, "balance list reached");
+        route.pause(1070);
+        route.resume(true, WX, 1080);
+        check(route.candidate(1085, true) == 1080, "balance detail candidate");
+
+        // P1-1: markOnList() prevents list-after-detail from triggering false restored shot after app switch.
+        route = wallet(true);
+        route.pause(410);
+        route.resume(true, WX, 420); // back to list -> step became 5
+        route.markOnList();          // layout confirmed list -> step back to 3
+        route.pause(430);
+        route.resume(false, null, 440);
+        route.resume(true, WX, 900); // return to list
+        check(route.candidate(905, true) == 0, "returned list stays silent after markOnList");
+        route.pause(910);
+        route.resume(true, WX, 920); // open next detail
+        check(route.candidate(925, true) == 920, "next detail fires after marked list");
+
+        // P2-1: Quick Settings pull-down may pause MMWebViewUI briefly before TileService.onClick().
+        route = new WechatBillRoute();
+        route.resume(true, WX, 2000);
+        route.pause(2100);
+        check(route.webVisit(2200) == 0 && route.webVisitForTile(2200) == 2000, "tile allows brief shade pause");
+        check(route.webVisitForTile(8000) == 0, "tile expires stale pause");
+
+        // P2-2: Direct unlock onto unchanged WebView without fresh ACTIVITY_RESUMED.
+        route = wallet(true);
+        route.suspend(500);
+        check(route.resumeFromUnlock(1500) && route.restoredVisit(1500) && route.candidate(1505, true) == 1500,
+                "unlock restores suspended bill without activity event");
     }
 
     public static void main(String[] args) throws Exception {
@@ -220,6 +272,16 @@ public final class BillTriggerTest {
         }
         check(parse(PKG_WECHAT, WX,CH_OCR,DEBIT.replace("-1.00","+1.00"),NOW)==null, "wrong sign");
         check(parse(PKG_WECHAT, WX,CH_OCR,DEBIT.replace("微信红包-发给示例","便利店").replace("红包详情","账单服务"),NOW)!=null, "regular merchant");
+        // P1-2 & P1-4: Large comma-grouped merchant bill with "申请退款/退款记录" in footer services must succeed!
+        String largeWithFooter = "瑞幸咖啡|-1,280.50|当前状态|支付成功|商品|咖啡礼盒|支付时间|2026年12月28日 10:15:30|支付方式|零钱|交易单号|42000098765432101234|账单服务|对订单有疑惑|申请退款|转账给朋友";
+        ParsedRecord largeBill = parse(PKG_WECHAT, WX, CH_OCR, largeWithFooter, NOW);
+        check(largeBill != null && largeBill.amountFen == 128050 && TYPE_EXPENSE.equals(largeBill.type),
+                "large comma amount with footer refund link");
+        // Real transfers / repayments / withdrawals must still be rejected.
+        String wxTransfer = "微信转账-转给朋友|-50.00|当前状态|对方已收钱|转账时间|2026年12月28日 10:15:30|支付方式|零钱|交易单号|42000011112222333344";
+        check(parse(PKG_WECHAT, WX, CH_OCR, wxTransfer, NOW) == null, "wechat transfer still excluded");
+        String wxRepay = "信用卡还款|-500.00|当前状态|还款成功|支付时间|2026年12月28日 10:15:30|支付方式|零钱|交易单号|42000011112222333345";
+        check(parse(PKG_WECHAT, WX, CH_OCR, wxRepay, NOW) == null, "repayment still excluded");
         check(parse(PKG_WECHAT, "other.MMWebViewUI",CH_OCR,DEBIT,NOW)==null, "other webview rejected");
         check(!BillTrigger.visitKey(node).equals(BillTrigger.visitKey(ali(NODES.replace("20:12","20:13")))), "same window next bill");
         File file=File.createTempFile("bill-trigger", ".json");

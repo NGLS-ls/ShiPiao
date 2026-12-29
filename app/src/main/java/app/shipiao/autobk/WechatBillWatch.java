@@ -33,6 +33,8 @@ final class WechatBillWatch {
     private String lastReceipt;
     private String lastPixels;
     private boolean reconnectOnUnlock;
+    private boolean suspendedByScreenOff;
+    private boolean receiptHintSeen;
 
     WechatBillWatch(AccessibilityService service, Executor worker) {
         this.service = service;
@@ -49,6 +51,8 @@ final class WechatBillWatch {
         automatic = continuous = waiting = manual = busy = false;
         lastReceipt = lastPixels = null;
         reconnectOnUnlock = false;
+        suspendedByScreenOff = false;
+        receiptHintSeen = false;
         bootstrapUntil = lastRead = pausedSince = visit = 0;
     }
 
@@ -63,23 +67,28 @@ final class WechatBillWatch {
             if (waiting || WechatBillRoute.entry(cls) || WechatBillRoute.WEB.equals(cls)) schedule(0);
             return;
         }
-        if (WechatBillRoute.entry(cls)) startWatch(false);
+        if (WechatBillRoute.entry(cls)) startWatch(false, WechatBillRoute.walletNode(cls));
     }
 
     // Rebind only replays a recent, complete wallet path. A standalone WebView never arms the watch.
     void reconnect() {
         if (!cfg.walletSession() || automatic || manual) return;
         reconnectOnUnlock = !awake();
-        if (!reconnectOnUnlock) startWatch(true);
+        if (!reconnectOnUnlock) startWatch(true, false);
     }
 
-    private void startWatch(boolean reconnect) {
+    private void startWatch(boolean reconnect, boolean fromWalletNode) {
         if (!enabled() || !awake() || !cfg.trusted(PKG_WECHAT)) return;
         continuous = cfg.walletSession();
         route = new WechatBillRoute(continuous);
-        if (reconnect && (!readEvents(WechatBillRoute.RETURN_MS) || !route.reachedList())) {
-            stop();
-            return;
+        if (reconnect) {
+            if (!readEvents(WechatBillRoute.RETURN_MS) || !route.reachedList()) {
+                stop();
+                return;
+            }
+        } else if (fromWalletNode) {
+            // User may have lingered in MallIndexUIv2 for >60s before tapping Wallet.
+            readEvents(WechatBillRoute.BOOTSTRAP_LOOKBACK_MS);
         }
         automatic = true;
         // UsageStats can trail the accessibility event that starts this check.
@@ -90,6 +99,7 @@ final class WechatBillWatch {
 
     void screenOff() {
         if (!automatic || !continuous || !route.reachedList()) { stop(); return; }
+        suspendedByScreenOff = true;
         route.suspend(System.currentTimeMillis());
         pauseVisit();
         handler.removeCallbacks(tick);
@@ -98,7 +108,13 @@ final class WechatBillWatch {
     void unlocked() {
         if (!awake()) return;
         if (reconnectOnUnlock) reconnect();
-        else if (automatic && waiting) schedule(0);
+        else if (automatic && waiting) {
+            if (suspendedByScreenOff && refresh() && route.suspended(System.currentTimeMillis()) && onlySystemWindows()) {
+                route.resumeFromUnlock(System.currentTimeMillis());
+            }
+            suspendedByScreenOff = false;
+            schedule(0);
+        }
     }
 
     private void pauseVisit() {
@@ -121,7 +137,7 @@ final class WechatBillWatch {
                 return false;
             }
         }
-        long current = refresh() ? route.webVisit(System.currentTimeMillis()) : 0;
+        long current = refresh() ? route.webVisitForTile(System.currentTimeMillis()) : 0;
         if (current == 0) {
             if (!automatic) stop();
             return false;
@@ -157,7 +173,7 @@ final class WechatBillWatch {
                 if (type == UsageEvents.Event.ACTIVITY_RESUMED) {
                     boolean wx = PKG_WECHAT.equals(e.getPackageName());
                     route.resume(wx, wx ? e.getClassName() : null, stamp);
-                } else if (type == UsageEvents.Event.ACTIVITY_PAUSED) route.pause();
+                } else if (type == UsageEvents.Event.ACTIVITY_PAUSED) route.pause(stamp);
                 else route.suspend(stamp);
             }
             lastRead = now;
@@ -181,6 +197,7 @@ final class WechatBillWatch {
         start = since;
         captures = throttles = misses = 0;
         blankStart = false;
+        receiptHintSeen = false;
         if (current != 0) {
             boolean restored = !manual && route.restoredVisit(current);
             if (!restored) lastPixels = null;
@@ -196,7 +213,7 @@ final class WechatBillWatch {
         if (!refresh()) { stop(); return; }
         long now = System.currentTimeMillis();
         long up = SystemClock.uptimeMillis();
-        if (manual && (done || visit != route.webVisit(now))) {
+        if (manual && (done || visit != route.webVisitForTile(now))) {
             manual = false;
             if (!automatic) { stop(); return; }
         }
@@ -245,7 +262,7 @@ final class WechatBillWatch {
         if (!enabled() || !awake() || ConfirmOverlayManager.isShowing() || !cfg.trusted(PKG_WECHAT)) return false;
         if (!onlySystemWindows() || !refresh()) return false;
         long now = System.currentTimeMillis();
-        return visit > 0 && visit == (manual ? route.webVisit(now) : route.candidate(now, continuous));
+        return visit > 0 && visit == (manual ? route.webVisitForTile(now) : route.candidate(now, continuous));
     }
 
     private boolean onlySystemWindows() {
@@ -313,7 +330,9 @@ final class WechatBillWatch {
                         return;
                     }
                     // A restored shared WebView must pass layout checks before any OCR.
-                    boolean fast = route.restoredVisit(visit) || misses < 2;
+                    // Never run full-screen DET fallback on a populated non-bill page without receipt geometry hints.
+                    boolean allowFallback = manual || (!route.restoredVisit(visit) && misses >= 2 && receiptHintSeen);
+                    boolean fast = !allowFallback;
                     long readStart = SystemClock.uptimeMillis();
                     AutobkOcrEngine.Callback reply = (lines, duration, error) -> {
                         if (token != epoch) return;
@@ -323,7 +342,7 @@ final class WechatBillWatch {
                             new AutobkStore(service).logBillSample(shot - start, readStart - shot, duration);
                         handle(lines, error, shot, fast);
                     };
-                    AutobkOcrEngine.recognizeWallet(service, image, manual || !fast, labels, reply);
+                    AutobkOcrEngine.recognizeWallet(service, image, allowFallback, labels, reply);
                 });
             }
         };
@@ -341,11 +360,17 @@ final class WechatBillWatch {
             finish(true);
             return;
         }
-        if (AutobkOcrEngine.WALLET_LIST.equals(error) && captures == 1 && !manual) {
+        if (AutobkOcrEngine.WALLET_LIST.equals(error) && captures == 1 && !manual && shot - start < 700) {
             schedule(0); // the previous list can still be visible during the opening animation
             return;
         }
-        if (AutobkOcrEngine.WALLET_LIST.equals(error) || AutobkAccessibilityService.sensitive(lines)
+        if (AutobkOcrEngine.WALLET_LIST.equals(error)) {
+            if (!manual) route.markOnList();
+            log("WX_WALLET_SKIP");
+            finish(false);
+            return;
+        }
+        if (AutobkAccessibilityService.sensitive(lines)
                 || BillTrigger.blocked(BillTrigger.compact(lines))) {
             log("WX_WALLET_SKIP");
             finish(false);
@@ -353,9 +378,13 @@ final class WechatBillWatch {
         }
         if (error != null) {
             if (AutobkOcrEngine.WALLET_LOADING.equals(error)) log("WX_WALLET_LOADING");
-            else if (AutobkOcrEngine.WALLET_NOT_READY.equals(error)) log("WX_WALLET_READY");
+            else if (AutobkOcrEngine.WALLET_HINT.equals(error)) {
+                receiptHintSeen = true;
+                log("WX_WALLET_READY");
+            } else if (AutobkOcrEngine.WALLET_NOT_READY.equals(error)) log("WX_WALLET_READY");
             else if (!AutobkOcrEngine.BUSY_ERROR.equals(error)) log("DETAIL_OCR_ERROR");
         } else {
+            receiptHintSeen = true;
             ParsedRecord r = new RuleEngine(cfg.getMerchantMemory(PKG_WECHAT)).parse(
                     new CaptureEvent(PKG_WECHAT, WechatBillRoute.WEB, lines,
                             ParsedRecord.CH_OCR, manual ? System.currentTimeMillis() : visit), cfg.getWhitelistPackages());
@@ -387,8 +416,16 @@ final class WechatBillWatch {
         if (captures == 1 && AutobkOcrEngine.WALLET_LOADING.equals(error)) blankStart = true;
         // An opening animation can also have rows without a usable receipt.
         // Don't spend a fallback attempt until it has had time to settle.
-        if (!loading && !(AutobkOcrEngine.WALLET_NOT_READY.equals(error) && shot - start < 700)) misses++;
-        if (route.restoredVisit(visit) && misses >= 2 && AutobkOcrEngine.WALLET_NOT_READY.equals(error)) {
+        boolean layoutNotReady = AutobkOcrEngine.WALLET_NOT_READY.equals(error)
+                || AutobkOcrEngine.WALLET_HINT.equals(error);
+        if (!loading && !(layoutNotReady && shot - start < 700)) misses++;
+        if (misses >= 2 && AutobkOcrEngine.WALLET_NOT_READY.equals(error) && !receiptHintSeen) {
+            // Circuit-break populated non-bill pages (FAQ / help / articles) without full-screen OCR.
+            log("WX_WALLET_SKIP");
+            finish(false);
+            return;
+        }
+        if (route.restoredVisit(visit) && misses >= 2 && layoutNotReady) {
             log("WX_WALLET_SKIP");
             finish(false);
             return;
