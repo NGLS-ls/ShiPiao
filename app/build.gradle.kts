@@ -10,8 +10,8 @@ android {
         }
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.6"
+        versionCode = 8
+        versionName = "1.0.7"
         testInstrumentationRunner = "app.shipiao.Checks"
     }
     signingConfigs {
