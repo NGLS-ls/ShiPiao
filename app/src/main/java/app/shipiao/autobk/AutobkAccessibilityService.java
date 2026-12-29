@@ -218,6 +218,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         return CapturePolicy.sharedBillContainer(foreground, scene);
     }
 
+    /** Lets WechatBillWatch respect node-level sensitive/blocked/already-handled verdicts
+     *  on devices (e.g. Android 14-16) where WeChat MMWebViewUI exposes an active app window. */
+    boolean isWalletWindowBlocked(int winId) {
+        if (winId < 0 || winId != windowId || !ParsedRecord.PKG_WECHAT.equals(foreground)) return false;
+        return inputPresent || rejectedContainer || !lastHit.isEmpty();
+    }
+
     private void resetWindow() {
         resetVisit();
         foreground = scene = "";

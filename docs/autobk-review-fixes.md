@@ -1,5 +1,25 @@
 # 自动记账修复与验证记录
 
+## RMX5010（Android 16 / API 36）微信账单可见窗口兼容修复
+
+### 根因
+- 在 `vivo V1981A`（Android 12）上，微信 `MMWebViewUI` 会从无障碍 `getWindows()` 列表消失（`windowId == -1`，列表仅剩系统栏），因此 `WechatBillWatch.onlySystemWindows()` 返回 `true` 并接管识屏；
+- 但在 `RMX5010`（Android 16 / API 36，及主流 Android 14–16 机型）上，微信 `MMWebViewUI` 会作为正常的活跃全屏 `TYPE_APPLICATION` 窗口出现在 `getWindows()` 中，同时微信 8.0.81 / XWeb 隐藏了账单正文字段，导致两条链路互斥死锁：`AutobkAccessibilityService` 因读不到字段停在 `BILL_WAIT_FIELDS`（“未获取账单特征，等待页面加载或主动识别”），而 `WechatBillWatch` 因 `onlySystemWindows()` 检测到应用窗口返回 `false` 拒绝取帧。
+
+### 修复
+- 将 `WechatBillWatch.onlySystemWindows()` 升级为 `resolveSafeCaptureTarget()` + 纯 JVM 决策门禁 `WechatBillRoute.selectCaptureTarget()`：
+  - `appWindows == 0`（如 vivo Android 12）保持 `TARGET_DISPLAY` 整屏取帧；
+  - `appWindows == 1`（如 RMX5010 Android 16）校验唯一活跃聚焦全屏 `com.tencent.mm` 窗口（排除分屏、画中画、输入法、系统栏聚焦、非微信应用与敏感/已拦截/已命中窗口），在 API 34+ 直接调用按窗口截图 `takeScreenshotOfWindow(windowId)`；
+  - 对 API 34+ 窗口切换瞬态 `ERROR_TAKE_SCREENSHOT_INVALID_WINDOW` 增加有限重试；
+  - `AutobkAccessibilityService` 暴露 `isWalletWindowBlocked(winId)`，确保节点层已命中的账单、密码输入框与已拦截页面不会被重复或越权截屏。
+
+### 真机实测（`RMX5010` Android 16 / 骁龙 8 Elite / 1264×2780 / 微信 8.0.81）
+- 本地回归 `./test.ps1` 全绿（`BillTriggerTest` 扩充至 **138/138**），`gradlew :app:lintDebug :app:assembleRelease` 0 错误。
+- `RMX5010` 覆盖安装签名修复包后，走「服务 → 钱包 → 账单 → 详情」实时验收：
+  - 有效详情 #1：命中 `WX_WALLET_FAST`（按窗口截图），**版式与 OCR 仅 `212 ms`、读取与解析 `258 ms`、像素就绪至确认卡首帧 `327 ms`（总计 `2155 ms` 含微信 1828ms H5 加载）**；
+  - 已全额退款的原支出红包 #2：正确识别并静默拦截，零误记账；
+  - 有效详情 #3：正常弹出确认卡，全部忽略未写入测试脏数据。
+
 ## PR #8 状态机修复、高精度优化与真机性能验收（基于 e4d865b）
 
 针对 `feat/bill-detail-triggers`（PR #8）完成状态机边界修复、版式/OCR 提速与准确率加固，并在 `vivo V1981A`（高通骁龙 765G / Android 12 / ARM64 / 微信 8.0.81）及 `emulator-5554` 独立隔离包实测验收：

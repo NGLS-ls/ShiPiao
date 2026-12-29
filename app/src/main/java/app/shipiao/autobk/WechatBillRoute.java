@@ -149,4 +149,21 @@ final class WechatBillRoute {
     long candidate(long now, boolean continuous) {
         return inWallet(now, continuous) && step >= 4 ? webVisit(now) : 0;
     }
+
+    static final int TARGET_INVALID = -2;
+    static final int TARGET_DISPLAY = -1;
+
+    /** Pure decision gate for window-list eligibility across OEMs:
+     *  - Android 12 vivo (appWindows == 0): WeChat hides from getWindows() -> TARGET_DISPLAY.
+     *  - Android 14-16 ColorOS/Realme/MIUI (appWindows == 1): active full-screen com.tencent.mm window -> windowId.
+     *  - Split-screen / PiP / keyboard / focused system shade / other app -> TARGET_INVALID. */
+    static int selectCaptureTarget(int appWindows, int appWindowId, boolean hasDisallowedWindow,
+                                   boolean activeFullWeChat, boolean serviceBlocked) {
+        if (hasDisallowedWindow) return TARGET_INVALID;
+        if (appWindows == 0) return TARGET_DISPLAY;
+        if (appWindows == 1 && appWindowId >= 0 && activeFullWeChat && !serviceBlocked) {
+            return appWindowId;
+        }
+        return TARGET_INVALID;
+    }
 }
