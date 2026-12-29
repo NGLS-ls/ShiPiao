@@ -8,7 +8,7 @@ final class WechatBillRoute {
     static final long LIMIT_MS = 60_000;
     private int step;
     private long entered, lastResume;
-    private boolean resumed, currentWeb;
+    private boolean resumed, currentWeb, inWechat;
     private long cursor;
     private int occurrence;
 
@@ -41,6 +41,7 @@ final class WechatBillRoute {
         else if (step == 1 && WALLET.equals(cls)) step = 2;
         else if (step >= 2 && WEB.equals(cls) && !resumed && time > lastResume) step++;
         else reset();
+        inWechat = true;
         currentWeb = WEB.equals(cls);
         lastResume = time;
         resumed = true;
@@ -48,17 +49,18 @@ final class WechatBillRoute {
 
     void pause() { resumed = false; }
     boolean paused() { return !resumed; }
-    void reset() { step = 0; resumed = currentWeb = false; entered = lastResume = 0; }
+    void reset() { step = 0; resumed = currentWeb = inWechat = false; entered = lastResume = 0; }
+    boolean inWechat(long now) { return inWechat && now >= lastResume; }
     boolean inWallet(long now, boolean continuous) {
         return step != 0 && now >= lastResume && (continuous || now - entered <= LIMIT_MS);
     }
 
-    long manualVisit(long now) {
-        return resumed && currentWeb && now >= lastResume ? lastResume : 0;
+    long webVisit(long now) {
+        return inWechat(now) && resumed && currentWeb ? lastResume : 0;
     }
 
     // A nested WebView is only a candidate. Back navigation can also resume the list.
     long candidate(long now, boolean continuous) {
-        return inWallet(now, continuous) && step >= 4 ? manualVisit(now) : 0;
+        return inWallet(now, continuous) && step >= 4 ? webVisit(now) : 0;
     }
 }

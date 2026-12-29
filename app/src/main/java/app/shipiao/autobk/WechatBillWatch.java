@@ -21,12 +21,14 @@ final class WechatBillWatch {
     private final AccessibilityService service;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::poll;
+    private final Runnable checkWindows = this::checkWindows;
     private final AutobkConfig cfg;
     private final Executor worker;
     private WechatBillRoute route;
     private long bootstrapUntil, epoch, visit, start, nextShot, pausedSince;
     private int captures, throttles;
-    private boolean automatic, continuous, manual, busy, done, useDetector;
+    private boolean automatic, continuous, direct, manual, busy, done, useDetector;
+    private long lastRead;
 
     WechatBillWatch(AccessibilityService service, Executor worker) {
         this.service = service;
@@ -35,10 +37,16 @@ final class WechatBillWatch {
     }
 
     void stop() {
+        handler.removeCallbacks(checkWindows);
+        endVisit();
+    }
+
+    private void endVisit() {
         epoch++;
         handler.removeCallbacks(tick); // queued frame callbacks must still recycle their images
         route = null;
-        automatic = manual = busy = false;
+        automatic = direct = manual = busy = false;
+        lastRead = 0;
         pausedSince = visit = 0;
     }
 
@@ -47,18 +55,45 @@ final class WechatBillWatch {
                 && cfg.isOcrCaptureEnabled() && cfg.usageAllowed();
     }
 
+    // On some devices switching back to the hidden WebView produces NO WeChat
+    // accessibility event at all. Only inspect window types while idle. Do not
+    // query usage for a visible application, read its nodes or take a snapshot.
+    void armDirect() {
+        handler.removeCallbacks(checkWindows);
+        if (cfg.webBill() && cfg.isEnabled() && cfg.isWeChatAllowed()
+                && cfg.isOcrCaptureEnabled() && cfg.trusted(PKG_WECHAT)) handler.post(checkWindows);
+    }
+
+    private void checkWindows() {
+        if (!cfg.webBill()) return;
+        boolean screenOn = awake();
+        if (!running() && screenOn && onlySystemWindows() && enabled()) {
+            route = new WechatBillRoute();
+            if (readEvents(2500) && route.webVisit(System.currentTimeMillis()) != 0
+                    && cfg.trusted(PKG_WECHAT)) {
+                automatic = direct = true;
+                log("WX_WEB_WATCH");
+                schedule(0);
+            } else endVisit();
+        }
+        handler.postDelayed(checkWindows, screenOn ? 410 : 1500);
+    }
+
     void onScene(String cls) {
-        if (!WechatBillRoute.entry(cls) || !enabled() || !cfg.trusted(PKG_WECHAT)) return;
-        if (automatic && refresh() && route.inWallet(System.currentTimeMillis(), continuous)) return;
-        stop();
+        if (automatic || manual || (!cfg.webBill() && !WechatBillRoute.entry(cls))
+                || !enabled() || !awake() || !cfg.trusted(PKG_WECHAT)) return;
+        endVisit();
         route = new WechatBillRoute();
         automatic = true;
         continuous = cfg.walletSession();
+        direct = cfg.webBill();
         // UsageStats can trail the accessibility event that starts this check.
         bootstrapUntil = SystemClock.uptimeMillis() + 1000;
-        log("WX_WALLET_WATCH");
+        log(direct ? "WX_WEB_WATCH" : "WX_WALLET_WATCH");
         schedule(0);
     }
+
+    boolean running() { return automatic || manual; }
 
     boolean requestManual() {
         if (!enabled() || !awake() || !cfg.trusted(PKG_WECHAT) || busy || manual) return false;
@@ -67,13 +102,13 @@ final class WechatBillWatch {
             // Only on a tile click, look back for an unchanged foreground Activity.
             // Do not start an automatic watch from this history.
             if (!readEvents(WechatBillRoute.LIMIT_MS) || route.cursor() == 0 && !readEvents(86_400_000L)) {
-                stop();
+                endVisit();
                 return false;
             }
         }
-        long current = refresh() ? route.manualVisit(System.currentTimeMillis()) : 0;
+        long current = refresh() ? route.webVisit(System.currentTimeMillis()) : 0;
         if (current == 0) {
-            if (!automatic) stop();
+            if (!automatic) endVisit();
             return false;
         }
         manual = true;
@@ -87,7 +122,8 @@ final class WechatBillWatch {
 
     private boolean readEvents(long initialSpan) {
         long now = System.currentTimeMillis();
-        long from = route.cursor() == 0 ? now - initialSpan : route.cursor();
+        if (lastRead > now) return false;
+        long from = route.cursor() == 0 ? now - initialSpan : Math.max(route.cursor(), lastRead - 2000);
         if (from > now) return false;
         try {
             UsageStatsManager mgr = service.getSystemService(UsageStatsManager.class);
@@ -109,6 +145,7 @@ final class WechatBillWatch {
                 } else if (type == UsageEvents.Event.ACTIVITY_PAUSED) route.pause();
                 else route.reset();
             }
+            lastRead = now;
             return true;
         } catch (RuntimeException unavailable) { return false; }
     }
@@ -132,31 +169,32 @@ final class WechatBillWatch {
     }
 
     private void poll() {
-        if (!enabled() || !awake() || !refresh()) { stop(); return; }
+        if (!enabled() || direct && !cfg.webBill() || !awake() || !refresh()) { endVisit(); return; }
         long now = System.currentTimeMillis();
         long up = SystemClock.uptimeMillis();
-        if (manual && (done || visit != route.manualVisit(now))) {
+        if (manual && (done || visit != route.webVisit(now))) {
             manual = false;
-            if (!automatic) { stop(); return; }
+            if (!automatic) { endVisit(); return; }
         }
         if (!manual) {
-            if (!route.inWallet(now, continuous)) {
+            if (!(direct ? route.inWechat(now) : route.inWallet(now, continuous))) {
                 if (up < bootstrapUntil) schedule(90);
-                else stop();
+                else endVisit();
                 return;
             }
             bootstrapUntil = 0;
             if (route.paused()) {
                 if (pausedSince == 0) pausedSince = up;
-                if (up - pausedSince > 2000) { stop(); return; }
+                if (up - pausedSince > 2000) { endVisit(); return; }
             } else pausedSince = 0;
-            long current = route.candidate(now, continuous);
+            long current = direct ? route.webVisit(now) : route.candidate(now, continuous);
             if (visit != current) begin(current, up - (now - current));
         }
-        if (visit == 0 || done || busy) { schedule(busy ? 100 : 210); return; }
+        if (visit == 0 || done || busy) { schedule(busy ? 100 : visit == 0 && direct ? 380 : 210); return; }
         long age = up - start;
         long target = Math.max(nextShot - start, WechatBillRoute.shotTarget(captures));
         if (age > 5500) {
+            if (captures == 0) log("WX_WEB_WINDOW_SKIP");
             finish(false);
         } else if (age >= target && up >= nextShot && !AutobkOcrEngine.isBusy() && safe()) {
             busy = true;
@@ -168,6 +206,13 @@ final class WechatBillWatch {
     // No keyboard, overlay, focused system window or secondary display is accepted.
     private boolean safe() {
         if (!enabled() || !awake() || ConfirmOverlayManager.isShowing() || !cfg.trusted(PKG_WECHAT)) return false;
+        if (!onlySystemWindows() || !refresh()) return false;
+        long now = System.currentTimeMillis();
+        if (direct && !cfg.webBill()) return false;
+        return visit > 0 && visit == (manual || direct ? route.webVisit(now) : route.candidate(now, continuous));
+    }
+
+    private boolean onlySystemWindows() {
         List<AccessibilityWindowInfo> windows = service.getWindows();
         if (windows == null || windows.isEmpty()) return false;
         boolean clear = true;
@@ -178,9 +223,7 @@ final class WechatBillWatch {
                         || w.getDisplayId() != Display.DEFAULT_DISPLAY) clear = false;
             } finally { w.recycle(); }
         }
-        if (!clear || !refresh()) return false;
-        long now = System.currentTimeMillis();
-        return visit > 0 && visit == (manual ? route.manualVisit(now) : route.candidate(now, continuous));
+        return clear;
     }
 
     private void finish(boolean hit) {
@@ -213,14 +256,15 @@ final class WechatBillWatch {
                         return;
                     }
                     captures++;
-                    boolean fast = !useDetector;
+                    // Cross-entry web pages must pass layout gating on EVERY frame.
+                    boolean fast = direct || !useDetector;
                     AutobkOcrEngine.Callback reply = (lines, duration, error) -> {
                         if (token != epoch) return;
                         busy = false;
                         if (!safe()) { finish(false); return; }
                         handle(lines, error, shot, fast);
                     };
-                    if (fast) AutobkOcrEngine.recognizeWallet(service, image, manual, reply);
+                    if (fast) AutobkOcrEngine.recognizeWallet(service, image, manual && !direct, reply);
                     else AutobkOcrEngine.recognize(service, image, true, reply);
                 });
             }
@@ -268,7 +312,12 @@ final class WechatBillWatch {
         }
         // A blank WebView isn't a recognition failure. Keep the cheap recognizer
         // for the first populated frame even if loading took multiple captures.
-        useDetector = captures >= 2 && !AutobkOcrEngine.WALLET_LOADING.equals(error)
+        if (direct && captures >= 2 && AutobkOcrEngine.WALLET_NOT_READY.equals(error)) {
+            log("WX_WEB_LAYOUT_SKIP");
+            finish(false);
+            return;
+        }
+        useDetector = !direct && captures >= 2 && !AutobkOcrEngine.WALLET_LOADING.equals(error)
                 && !AutobkOcrEngine.BUSY_ERROR.equals(error);
         if (!fast || manual || captures >= 5) finish(false);
         else schedule(0);

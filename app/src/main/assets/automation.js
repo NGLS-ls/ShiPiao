@@ -73,6 +73,16 @@ function autoPage() {
             },
             '开启兼容模式',
           );
+        if (k === 'webBill' && !cfg.webBill)
+          return confirmAction(
+            '无需从钱包进入。微信在前台时检查页面切换，进入微信网页后会在本机截取整屏，可能包含文章等非账单内容。仅在版式符合详情特征时识别字段。切出微信或锁屏即停止，不保存截图或使用记录，入账仍需确认。',
+            () => {
+              back();
+              change();
+              if (!cfg.usage) Automation.permission('usage');
+            },
+            '开启跨入口自动识别',
+          );
         if (k === 'walletSession' && !cfg.walletSession)
           return confirmAction(
             '从微信「服务 → 钱包 → 账单」进入后，持续在本机检查前台切换，取消 60 秒限制。进入新网页时可能整屏识别列表或其他钱包页。离开微信、离开已核实的路径或锁屏即停止。图片和使用记录不保存，入账仍需确认。',
@@ -160,8 +170,10 @@ function autoPage() {
           toggle('ocr', '离线 OCR', '在支持的支付、账单和红包详情页截图识别') +
           (cfg.walletCompat || (cfg.wx && cfg.ocr)
             ? toggle('walletCompat', '微信账单兼容模式',
-                !cfg.wx || !cfg.ocr ? '需同时开启微信来源和离线 OCR' : '从微信「我 → 服务 → 钱包 → 账单」进入') : '') +
-          (cfg.walletCompat ? toggle('walletSession', '连续核账',
+                !cfg.wx || !cfg.ocr ? '需同时开启微信来源和离线 OCR' : '用于系统无法读取账单窗口的设备') : '') +
+          (cfg.walletCompat ? toggle('webBill', '微信跨入口自动识别',
+              '打开账单详情自动识别，无需经过钱包或点击磁贴') : '') +
+          (cfg.walletCompat && !cfg.webBill ? toggle('walletSession', '连续核账',
               cfg.walletSession ? '离开微信钱包或锁屏时停止' : '当前仅在进入服务后 60 秒内自动识别') : '') +
           (cfg.walletCompat ? line('使用情况访问', cfg.usage ? '已授权 · 管理' : '去授权', () => Automation.permission('usage')) : '') +
           toggle('popup', '确认后入账', '确认时可改金额、分类、账本和账户') +
@@ -293,6 +305,9 @@ function explainCaptureLog(entry) {
     BILL_MANUAL: '已从控制中心请求单次账单识别',
     BILL_NO_WINDOW: '未取得有效账单窗口，请分享截图补记',
     WX_WALLET_WATCH: '已开始核对微信钱包路径',
+    WX_WEB_WATCH: '已开始核对微信前台切换',
+    WX_WEB_LAYOUT_SKIP: '页面不符合账单版式，未读取文字',
+    WX_WEB_WINDOW_SKIP: '未能核实前台窗口，未截图',
     WX_WALLET_LOADING: '微信网页仍在加载',
     WX_WALLET_READY: '还未定位到完整账单版式',
     WX_WALLET_FAST: '已通过账单字段快速识别',

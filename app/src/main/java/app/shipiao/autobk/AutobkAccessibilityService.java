@@ -244,6 +244,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             info.packageNames = new String[0];
         }
         setServiceInfo(info);
+        if (cfg.webBill() && apps.contains(ParsedRecord.PKG_WECHAT)) {
+            if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
+            walletWatch.armDirect();
+        }
         if (!apps.isEmpty() && !ocrExecutor.isShutdown())
             ocrExecutor.execute(() -> {
                 if (cfg.isNodeCaptureEnabled()) new RuleEngine();
@@ -267,6 +271,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
         int type = event.getEventType();
+        // Some builds return to WeChat without a window-state change. A content
+        // event can wake the foreground check, never authorize a screenshot.
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && ParsedRecord.PKG_WECHAT.equals(pkg)
+                && (walletWatch == null || !walletWatch.running())) {
+            AutobkConfig settings = new AutobkConfig(this);
+            if (settings.webBill()) {
+                if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
+                walletWatch.onScene("");
+            }
+        }
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && ConfirmOverlayManager.isShowing()) return;
         // Keep the framework timeout at zero: a subsequent pane event can otherwise
         // replace the Activity event. Throttle content locally before querying the signer.

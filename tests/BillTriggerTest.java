@@ -52,21 +52,21 @@ public final class BillTriggerTest {
         path.resume(true, WX, 475);
         check(path.candidate(500, true)==475, "replace previous visit before OCR finishes");
         path.pause();
-        check(path.manualVisit(510)==0 && path.candidate(510, true)==0, "no paused tile or automatic capture");
+        check(path.webVisit(510)==0 && path.candidate(510, true)==0, "no paused tile or automatic capture");
         check(path.candidate(510, false)==0, "activity paused during OCR");
         path.resume(false, WX, 600);
         path.resume(true, WX, 700);
         check(!path.inWallet(701, false), "switch apps invalidates");
-        check(path.candidate(701, true)==0 && path.manualVisit(120000)==700, "only tile after switching back");
+        check(path.candidate(701, true)==0 && path.webVisit(120000)==700, "only tile after switching back");
         path.resume(true, WechatBillRoute.SERVICES, 800);
         path.pause();
         path.resume(true, "com.tencent.mm.ui.LauncherUI", 900);
         check(!path.inWallet(901, false), "leaving wallet");
-        check(!path.inWallet(901, true) && path.manualVisit(901)==0, "continuous ends outside wallet");
+        check(!path.inWallet(901, true) && path.webVisit(901)==0, "continuous ends outside wallet");
         path.resume(true, WechatBillRoute.SERVICES, 950);
         path.reset();
         check(!path.inWallet(960, false), "screen locked");
-        check(!path.inWallet(960, true) && path.manualVisit(960)==0, "lock invalidates session and tile");
+        check(!path.inWallet(960, true) && path.webVisit(960)==0, "lock invalidates session and tile");
         check(path.advance(970,1) && !path.advance(970,1) && path.advance(970,2), "pause/resume share timestamp");
         check(!path.advance(969,1) && path.advance(990,1) && path.cursor()==990, "ignore old events");
         check(WechatBillRoute.shotTarget(0) < 500 && WechatBillRoute.shotTarget(1) < 1000,
@@ -75,10 +75,21 @@ public final class BillTriggerTest {
             check(WechatBillRoute.shotTarget(i) - WechatBillRoute.shotTarget(i-1) >= 380,
                     "space wallet requests");
         path.resume(true, WX, 2000);
-        check(path.manualVisit(3_602_000)==2000 && path.candidate(3_602_000, true)==0,
-                "a direct WebView may only be captured by an explicit click");
+        check(path.webVisit(3_602_000)==2000 && path.candidate(3_602_000, true)==0,
+                "direct WebView only in opted-in mode or by explicit click");
+        check(path.inWechat(3_602_000), "foreground check, no wallet chain");
+        path.pause();
+        check(path.webVisit(3_602_001)==0, "cancel stale web frame on pause");
+        path.resume(true, "com.tencent.mm.ui.LauncherUI", 3_602_010);
+        check(path.inWechat(3_602_011) && path.webVisit(3_602_011)==0, "do not screenshot chats");
+        path.pause();
+        path.resume(true, WX, 3_602_020);
+        check(path.webVisit(3_602_021)==3_602_020 && path.candidate(3_602_021, true)==0, "detail from chat");
+        path.pause();
+        path.resume(true, WX, 3_602_030);
+        check(path.webVisit(3_602_031)==3_602_030, "direct route prioritizes latest visit");
         path.resume(false, WX, 3_603_000);
-        check(path.manualVisit(3_603_001)==0, "other app cannot impersonate WeChat");
+        check(path.webVisit(3_603_001)==0, "other app cannot impersonate WeChat");
         check(CapturePolicy.sharedBillContainer(PKG_WECHAT, WX), "wechat exact activity");
         check(CapturePolicy.sharedBillContainer(PKG_ALIPAY, ALI), "alipay exact activity");
         check(!CapturePolicy.sharedBillContainer(PKG_WECHAT, ALI), "wrong package");
