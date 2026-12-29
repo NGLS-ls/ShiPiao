@@ -38,6 +38,13 @@ public final class AutobkConfig {
     public AutobkConfig(Context context) {
         app = context.getApplicationContext();
         this.prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        // Replace the wider experimental mode once, preserving the user's OCR opt-in.
+        if (prefs.contains("wx_web_bill")) {
+            SharedPreferences.Editor migration = prefs.edit().remove("wx_web_bill");
+            if (walletCompat() && prefs.getBoolean("wx_web_bill", false))
+                migration.putBoolean("wx_wallet_session", true);
+            migration.apply();
+        }
     }
 
     // Local opt-in binds the installed signer set and build, not an assertion of vendor identity.
@@ -128,17 +135,11 @@ public final class AutobkConfig {
 
     public void setWalletCompat(boolean enabled) {
         android.content.SharedPreferences.Editor editor = prefs.edit().putBoolean("wx_wallet_compat", enabled);
-        if (!enabled) editor.remove("wx_wallet_session").remove("wx_web_bill");
+        if (!enabled) editor.remove("wx_wallet_session");
         editor.apply();
     }
 
     public boolean walletSession() { return walletCompat() && prefs.getBoolean("wx_wallet_session", false); }
-
-    public boolean webBill() { return walletCompat() && prefs.getBoolean("wx_web_bill", false); }
-
-    public void setWebBill(boolean enabled) {
-        prefs.edit().putBoolean("wx_web_bill", enabled && walletCompat()).apply();
-    }
 
     public void setWalletSession(boolean enabled) {
         prefs.edit().putBoolean("wx_wallet_session", enabled && walletCompat()).apply();

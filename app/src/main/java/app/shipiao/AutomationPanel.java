@@ -45,7 +45,6 @@ final class AutomationPanel {
         m.put("ocr",cfg.isOcrCaptureEnabled());
         m.put("walletCompat",cfg.walletCompat());
         m.put("walletSession",cfg.walletSession());
-        m.put("webBill",cfg.webBill());
         m.put("usage",cfg.usageAllowed());
         m.put("popup",cfg.isPopupConfirmMode());
         m.put("duplicate",cfg.isDupConfirmEnabled());
@@ -91,7 +90,6 @@ final class AutomationPanel {
             case "ocr":cfg.setOcrCaptureEnabled(enabled);break;
             case "walletCompat":cfg.setWalletCompat(enabled);break;
             case "walletSession":cfg.setWalletSession(enabled);break;
-            case "webBill":cfg.setWebBill(enabled);break;
             case "popup":cfg.setPopupConfirmMode(enabled);break;
             case "duplicate":cfg.setDupConfirmEnabled(enabled);break;
             case "balance":cfg.setUpdateBalanceEnabled(enabled);break;

@@ -2,6 +2,10 @@ package app.shipiao.autobk;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
@@ -67,6 +71,15 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private boolean conservativeSpacing;
     private final Runnable trailingRead = () -> readDetail(generation);
     private WechatBillWatch walletWatch;
+    private boolean screenReceiverRegistered;
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!serviceActive || walletWatch == null) return;
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) walletWatch.screenOff();
+            else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())
+                    || Intent.ACTION_USER_PRESENT.equals(intent.getAction())) walletWatch.unlocked();
+        }
+    };
 
     public static boolean isConnected() {
         return instance != null;
@@ -144,6 +157,19 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         serviceActive = true;
         instance = this;
         applyWhitelistConfig();
+        if (!screenReceiverRegistered) {
+            IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenReceiver, filter);
+            screenReceiverRegistered = true;
+        }
+        AutobkConfig config = new AutobkConfig(this);
+        if (config.walletSession() && config.isEnabled()) {
+            walletWatch = new WechatBillWatch(this, ocrExecutor);
+            walletWatch.reconnect();
+        }
         // Load the UI classes and themed resources off the first bill's critical path.
         Looper.myQueue().addIdleHandler(() -> {
             if (serviceActive && !new AutobkConfig(this).getWhitelistPackages().isEmpty()) {
@@ -168,6 +194,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        if (screenReceiverRegistered) unregisterReceiver(screenReceiver);
         if (walletWatch != null) walletWatch.stop();
         serviceActive = false;
         instance = null;
@@ -244,10 +271,6 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             info.packageNames = new String[0];
         }
         setServiceInfo(info);
-        if (cfg.webBill() && apps.contains(ParsedRecord.PKG_WECHAT)) {
-            if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
-            walletWatch.armDirect();
-        }
         if (!apps.isEmpty() && !ocrExecutor.isShutdown())
             ocrExecutor.execute(() -> {
                 if (cfg.isNodeCaptureEnabled()) new RuleEngine();
@@ -271,16 +294,6 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
         int type = event.getEventType();
-        // Some builds return to WeChat without a window-state change. A content
-        // event can wake the foreground check, never authorize a screenshot.
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && ParsedRecord.PKG_WECHAT.equals(pkg)
-                && (walletWatch == null || !walletWatch.running())) {
-            AutobkConfig settings = new AutobkConfig(this);
-            if (settings.webBill()) {
-                if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
-                walletWatch.onScene("");
-            }
-        }
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && ConfirmOverlayManager.isShowing()) return;
         // Keep the framework timeout at zero: a subsequent pane event can otherwise
         // replace the Activity event. Throttle content locally before querying the signer.
@@ -314,7 +327,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             String cls = String.valueOf(event.getClassName());
-            if (ParsedRecord.PKG_WECHAT.equals(pkg) && cfg.walletCompat()) {
+            if (ParsedRecord.PKG_WECHAT.equals(pkg) && cfg.walletCompat()
+                    && (WechatBillRoute.entry(cls) || walletWatch != null)) {
                 if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
                 walletWatch.onScene(cls);
             }

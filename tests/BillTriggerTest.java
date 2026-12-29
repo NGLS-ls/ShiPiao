@@ -29,7 +29,69 @@ public final class BillTriggerTest {
         count++;
     }
 
+    private static WechatBillRoute wallet(boolean detail) {
+        WechatBillRoute route = new WechatBillRoute(true);
+        route.resume(true, WechatBillRoute.SERVICES, 100);
+        route.pause();
+        route.resume(true, WechatBillRoute.WALLET, 200);
+        route.pause();
+        route.resume(true, WX, 300);
+        if (detail) {
+            route.pause();
+            route.resume(true, WX, 400);
+        }
+        return route;
+    }
+
+    private static void checkWalletSessions() {
+        WechatBillRoute route = wallet(false);
+        check(route.reachedList() && route.candidate(700_000,true)==0, "list remains a list after 10 minutes");
+        route.pause();
+        route.resume(false, null, 700_010);
+        check(route.suspended(700_020) && route.webVisit(700_020)==0, "other app cannot capture");
+        check(route.returnCheckDelay(700_020) < route.returnCheckDelay(760_100), "background backoff");
+        route.resume(true, WX, 750_000);
+        check(route.candidate(750_000,true)==0, "return to list after switching");
+        route.pause();
+        route.resume(true, WX, 750_100);
+        check(route.candidate(750_101,true)==750_100, "next detail after list resume");
+        route = wallet(true);
+        route.pause();
+        route.resume(false, null, 500);
+        route.resume(false, null, 600);
+        check(!route.inWallet(650,true) && route.candidate(650,true)==0, "pending image invalidated");
+        route.resume(true, WX, 300_500);
+        check(route.restoredVisit(300_500) && route.candidate(300_501,true)==300_500, "five minute return");
+        route.pause();
+        route.resume(true, WX, 300_600);
+        check(!route.restoredVisit(300_600), "subsequent detail is a fresh visit");
+        route.suspend(300_700);
+        check(route.candidate(300_701,true)==0 && route.webVisit(300_701)==0, "no capture during lock");
+        route.resume(true, WX, 301_000);
+        check(route.restoredVisit(301_000) && route.candidate(301_000,true)==301_000, "unlock restores verified route");
+        route = wallet(true);
+        route.suspend(500);
+        route.resume(false,null,500_000);
+        check(route.returnCheckDelay(600_499)==1 && route.returnCheckDelay(600_500)==0, "other apps cannot extend timeout");
+        route.resume(true, WX, 600_500);
+        check(route.candidate(600_501,true)==0 && !route.reachedList(), "expired session cannot restart");
+        route = wallet(true);
+        route.suspend(500);
+        route.resume(true, "com.tencent.mm.ui.LauncherUI", 600);
+        route.pause();
+        route.resume(true, WX, 700);
+        check(route.candidate(701,true)==0, "chat or unrelated page after app switch");
+        route = new WechatBillRoute(true);
+        route.resume(true, WechatBillRoute.SERVICES, 100);
+        route.suspend(200);
+        route.resume(true, WX, 300);
+        route.pause();
+        route.resume(true, WX, 400);
+        check(!route.reachedList() && route.candidate(401,true)==0, "incomplete path cannot resume");
+    }
+
     public static void main(String[] args) throws Exception {
+        checkWalletSessions();
         WechatBillRoute path = new WechatBillRoute();
         check(!WechatBillRoute.entry(WX), "generic web page must not start usage polling");
         path.resume(true, WX, 10);
@@ -76,7 +138,7 @@ public final class BillTriggerTest {
                     "space wallet requests");
         path.resume(true, WX, 2000);
         check(path.webVisit(3_602_000)==2000 && path.candidate(3_602_000, true)==0,
-                "direct WebView only in opted-in mode or by explicit click");
+                "a direct WebView cannot arm automatic capture");
         check(path.inWechat(3_602_000), "foreground check, no wallet chain");
         path.pause();
         check(path.webVisit(3_602_001)==0, "cancel stale web frame on pause");
@@ -87,7 +149,7 @@ public final class BillTriggerTest {
         check(path.webVisit(3_602_021)==3_602_020 && path.candidate(3_602_021, true)==0, "detail from chat");
         path.pause();
         path.resume(true, WX, 3_602_030);
-        check(path.webVisit(3_602_031)==3_602_030, "direct route prioritizes latest visit");
+        check(path.candidate(3_602_031,true)==0, "two generic web pages cannot start a watch");
         path.resume(false, WX, 3_603_000);
         check(path.webVisit(3_603_001)==0, "other app cannot impersonate WeChat");
         check(CapturePolicy.sharedBillContainer(PKG_WECHAT, WX), "wechat exact activity");

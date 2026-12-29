@@ -6,12 +6,16 @@ const ready = (x) =>
     ((x.a11y && (x.nodes || x.ocr)) || ((x.connected || x.a11y) && x.notify)));
 function captureStatus(x) {
   if (!x.enabled) return '已暂停';
+  if (x.wx && x.wxVersion && !x.wxTrusted) return '微信需确认版本';
+  if (x.ali && x.aliVersion && !x.aliTrusted) return '支付宝需确认版本';
   if (!ready(x)) return '请检查权限和来源';
   if (!x.a11y || !(x.nodes || x.ocr)) return '仅通知可用';
   return x.ocr ? '页面 OCR 可用' : '页面文字可用';
 }
 const autoStatus = () => {
   let x = autoState();
+  if (x.enabled && ((x.wx && x.wxVersion && !x.wxTrusted) || (x.ali && x.aliVersion && !x.aliTrusted)))
+    return captureStatus(x);
   return x.pending ? x.pending + ' 笔待核对' : !x.enabled ? '未启用' : ready(x) ? '已启用' : '待配置';
 };
 function control(title, note, on, fn) {
@@ -73,19 +77,9 @@ function autoPage() {
             },
             '开启兼容模式',
           );
-        if (k === 'webBill' && !cfg.webBill)
-          return confirmAction(
-            '无需从钱包进入。微信在前台时检查页面切换，进入微信网页后会在本机截取整屏，可能包含文章等非账单内容。仅在版式符合详情特征时识别字段。切出微信或锁屏即停止，不保存截图或使用记录，入账仍需确认。',
-            () => {
-              back();
-              change();
-              if (!cfg.usage) Automation.permission('usage');
-            },
-            '开启跨入口自动识别',
-          );
         if (k === 'walletSession' && !cfg.walletSession)
           return confirmAction(
-            '从微信「服务 → 钱包 → 账单」进入后，持续在本机检查前台切换，取消 60 秒限制。进入新网页时可能整屏识别列表或其他钱包页。离开微信、离开已核实的路径或锁屏即停止。图片和使用记录不保存，入账仍需确认。',
+            '从微信「服务 → 钱包 → 账单」进入后，连续核账不限时。切屏或锁屏暂停识别，10 分钟内直接返回时重新核验。亮屏等待返回期间会降低检查频率。可能整屏识别列表或其他钱包页。图片和使用记录不保存，入账仍需确认。',
             () => {
               back();
               change();
@@ -160,6 +154,8 @@ function autoPage() {
       (cfg.enabled && (cfg.nodes || cfg.ocr) && !cfg.a11y
         ? card(line('页面识别已暂停', '连接无障碍服务', () => Automation.permission('a11y')))
         : '') +
+      (cfg.enabled && cfg.wx && cfg.wxVersion && !cfg.wxTrusted
+        ? '<p>微信识别已暂停。请点下方「微信」，核对当前版本后恢复识别。</p>' : '') +
       label('支付来源', captureStatus(cfg)) +
       card(toggleSource('wx', '微信', 'wechat') + toggleSource('ali', '支付宝', 'alipay')) +
       '<p>请确认本人安装的应用及版本。首次使用、签名或版本变化后需重新确认。微信红包请打开详情页，核对本人实收或发出金额。</p>' +
@@ -170,11 +166,9 @@ function autoPage() {
           toggle('ocr', '离线 OCR', '在支持的支付、账单和红包详情页截图识别') +
           (cfg.walletCompat || (cfg.wx && cfg.ocr)
             ? toggle('walletCompat', '微信账单兼容模式',
-                !cfg.wx || !cfg.ocr ? '需同时开启微信来源和离线 OCR' : '用于系统无法读取账单窗口的设备') : '') +
-          (cfg.walletCompat ? toggle('webBill', '微信跨入口自动识别',
-              '打开账单详情自动识别，无需经过钱包或点击磁贴') : '') +
-          (cfg.walletCompat && !cfg.webBill ? toggle('walletSession', '连续核账',
-              cfg.walletSession ? '离开微信钱包或锁屏时停止' : '当前仅在进入服务后 60 秒内自动识别') : '') +
+                !cfg.wx || !cfg.ocr ? '需同时开启微信来源和离线 OCR' : '从微信「我 → 服务 → 钱包 → 账单」进入') : '') +
+          (cfg.walletCompat ? toggle('walletSession', '连续核账',
+              cfg.walletSession ? '切屏或锁屏后，10 分钟内直接返回可恢复' : '当前仅在进入服务后 60 秒内自动识别') : '') +
           (cfg.walletCompat ? line('使用情况访问', cfg.usage ? '已授权 · 管理' : '去授权', () => Automation.permission('usage')) : '') +
           toggle('popup', '确认后入账', '确认时可改金额、分类、账本和账户') +
           toggle('duplicate', '重复账单二次确认', '同额疑似重复需核对，关闭后跳过短时回显') +
@@ -201,7 +195,6 @@ function autoPage() {
       ) +
       '<p>识别支付页面需要无障碍服务，读取支付通知需要通知使用权。悬浮窗未授权时可通过通知或识别记录确认。若旧版仍在运行，请避免同时开启两套提醒。</p>' +
       (cfg.ocr ? '<p>若账单详情没有弹卡，可在控制中心添加「拾票 · 识别账单」，停在详情页点一次。' +
-        (cfg.walletCompat ? '切回微信后也可点磁贴，核实前台微信网页后单次整屏识别，不限进入时间。' : '') +
         '无法确认窗口时，可选已有截图补记。图片仅在本机识别，核对后入账。</p>' : '') +
       card(
         line('识别自检', '文本与 OCR', testPanel) +
@@ -305,10 +298,11 @@ function explainCaptureLog(entry) {
     BILL_MANUAL: '已从控制中心请求单次账单识别',
     BILL_NO_WINDOW: '未取得有效账单窗口，请分享截图补记',
     WX_WALLET_WATCH: '已开始核对微信钱包路径',
-    WX_WEB_WATCH: '已开始核对微信前台切换',
-    WX_WEB_LAYOUT_SKIP: '页面不符合账单版式，未读取文字',
-    WX_WEB_WINDOW_SKIP: '未能核实前台窗口，未截图',
+    WX_WALLET_PAUSE: '已暂停微信核账，等待返回原路径',
+    WX_WALLET_RESUME: '已重新核验微信钱包路径',
+    WX_WALLET_END: '微信核账已结束，停止检查',
     WX_WALLET_LOADING: '微信网页仍在加载',
+    WX_WALLET_WINDOW_SKIP: '未能核实前台窗口，未截图',
     WX_WALLET_READY: '还未定位到完整账单版式',
     WX_WALLET_FAST: '已通过账单字段快速识别',
     WX_WALLET_SHOT: '微信账单兼容模式已请求本机识别',

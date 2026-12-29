@@ -56,5 +56,7 @@ function fixture() {
   assert.equal(captureStatus({...listener, a11y:true}), '页面 OCR 可用');
   assert.equal(captureStatus({...listener, a11y:true, ocr:false, nodes:true}), '页面文字可用');
   assert.equal(captureStatus({...listener, enabled:false}), '已暂停');
+  assert.equal(captureStatus({...listener, a11y:true, wxTrusted:false, ali:true, aliVersion:'12', aliTrusted:true}), '微信需确认版本');
+  assert.equal(captureStatus({...listener, a11y:true, ali:true, aliVersion:'12', aliTrusted:false}), '支付宝需确认版本');
 }
 console.log('Amount search, category references, annual comparison and capture readiness passed.');

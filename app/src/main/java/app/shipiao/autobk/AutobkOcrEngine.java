@@ -104,12 +104,12 @@ public final class AutobkOcrEngine {
     static final String WALLET_LOADING = "wallet_loading";
     static final String WALLET_LIST = "wallet_list";
 
-    /** Takes ownership. The caller may request normal detection on a later, stable frame. */
-    static void recognizeWallet(Context context, Bitmap bitmap, boolean manual, Callback callback) {
-        recognize(context, bitmap, true, manual ? Mode.TILE : Mode.WALLET, callback);
+    /** Always check the current frame's geometry before allowing expensive detection. */
+    static void recognizeWallet(Context context, Bitmap bitmap, boolean allowFallback, Callback callback) {
+        recognize(context, bitmap, true, allowFallback ? Mode.WALLET_FALLBACK : Mode.WALLET, callback);
     }
 
-    private enum Mode { GENERAL, PACKET, WALLET, TILE }
+    private enum Mode { GENERAL, PACKET, WALLET, WALLET_FALLBACK }
 
     private static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap,
                                   final Mode mode, final Callback callback) {
@@ -156,7 +156,7 @@ public final class AutobkOcrEngine {
                     return;
                 }
 
-                if (mode == Mode.WALLET || mode == Mode.TILE) {
+                if (mode == Mode.WALLET || mode == Mode.WALLET_FALLBACK) {
                     WechatBillLayout layout = WechatBillLayout.locate(safeBmp);
                     if (layout.list || layout.loading || layout.amount == null && mode == Mode.WALLET) {
                         error = layout.list ? WALLET_LIST : layout.loading ? WALLET_LOADING : WALLET_NOT_READY;
@@ -171,8 +171,11 @@ public final class AutobkOcrEngine {
                             break;
                         }
                     }
-                    if (!lines.isEmpty() || mode == Mode.WALLET) return;
-                    // A tile click authorizes just one frame. Reuse it for nonstandard layouts.
+                    if (mode == Mode.WALLET) return;
+                    String text = BillTrigger.compact(lines);
+                    if (AutobkAccessibilityService.sensitive(lines) || BillTrigger.blocked(text)
+                            || (BillTrigger.evidence(ParsedRecord.PKG_WECHAT, text) && BillTrigger.settled(text))) return;
+                    // Reuse this same frame for nonstandard layouts.
                 }
 
                 // Crop status bar (top 4.5%) and gesture nav bar (bottom 4%) on full-screen captures
