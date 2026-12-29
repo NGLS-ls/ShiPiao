@@ -218,6 +218,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         return CapturePolicy.sharedBillContainer(foreground, scene);
     }
 
+    /** Lets WechatBillWatch respect node-level sensitive/blocked/already-handled verdicts
+     *  on devices (e.g. Android 14-16) where WeChat MMWebViewUI exposes an active app window. */
+    boolean isWalletWindowBlocked(int winId) {
+        if (winId < 0 || winId != windowId || !ParsedRecord.PKG_WECHAT.equals(foreground)) return false;
+        return inputPresent || rejectedContainer || !lastHit.isEmpty();
+    }
+
     private void resetWindow() {
         resetVisit();
         foreground = scene = "";
@@ -509,6 +516,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         });
     }
 
+    static android.graphics.Rect physicalDisplayBounds(Context ctx) {
+        android.view.WindowManager wm = ctx.getSystemService(android.view.WindowManager.class);
+        if (wm != null) {
+            android.graphics.Rect max = wm.getMaximumWindowMetrics().getBounds();
+            if (max.width() > 0 && max.height() > 0) return max;
+        }
+        android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        return new android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels);
+    }
+
     private boolean locked() {
         android.app.KeyguardManager km = getSystemService(android.app.KeyguardManager.class);
         android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
@@ -597,6 +614,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         // Before API 34, only accept a single full-screen application on the default display.
         if (Build.VERSION.SDK_INT < 34) {
             android.graphics.Rect bounds = new android.graphics.Rect();
+            android.graphics.Rect displayBounds = physicalDisplayBounds(this);
             boolean found = false;
             boolean disallowed = false;
             List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
@@ -608,14 +626,22 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         if (w.isActive() || w.isFocused()) disallowed = true;
                         continue;
                     }
+                    if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                        w.getBoundsInScreen(bounds);
+                        if (!WechatBillRoute.isIgnorableEdgeOverlay(w.isFocused(), w.isActive(),
+                                bounds.width(), bounds.height(), displayBounds.width(), displayBounds.height())) {
+                            disallowed = true;
+                        }
+                        continue;
+                    }
                     if (disallowed) continue;
                     if (w.getId() != windowId || !w.isActive() || w.getDisplayId() != Display.DEFAULT_DISPLAY) {
                         disallowed = true;
                         continue;
                     }
                     w.getBoundsInScreen(bounds);
-                    found = bounds.width() >= getResources().getDisplayMetrics().widthPixels
-                            && bounds.height() >= getResources().getDisplayMetrics().heightPixels * .85;
+                    found = bounds.width() >= displayBounds.width() * .95f
+                            && bounds.height() >= displayBounds.height() * .85f;
                 } finally {
                     try { w.recycle(); } catch (Throwable ignored) {}
                 }
@@ -717,7 +743,19 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     static Bitmap copyFrame(ScreenshotResult result) {
         try (HardwareBuffer hb = result.getHardwareBuffer()) {
             if (hb == null) return null;
-            Bitmap hardware = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+            Bitmap hardware = null;
+            try {
+                hardware = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+            } catch (IllegalArgumentException ignored) {
+                // Some Android 14-16 HDR/wide-gamut surfaces report color spaces rejected by wrapHardwareBuffer.
+            }
+            if (hardware == null) {
+                try {
+                    hardware = Bitmap.wrapHardwareBuffer(hb, null);
+                } catch (IllegalArgumentException ignored) {
+                    return null;
+                }
+            }
             if (hardware == null) return null;
             try { return hardware.copy(Bitmap.Config.ARGB_8888, false); }
             finally { hardware.recycle(); }

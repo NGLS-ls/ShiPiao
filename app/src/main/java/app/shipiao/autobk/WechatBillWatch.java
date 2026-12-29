@@ -5,11 +5,14 @@ import android.app.KeyguardManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Display;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Toast;
 import java.util.List;
@@ -35,6 +38,9 @@ final class WechatBillWatch {
     private boolean reconnectOnUnlock;
     private boolean suspendedByScreenOff;
     private boolean receiptHintSeen;
+    private boolean conservativeSpacing = Build.VERSION.SDK_INT == 30;
+    private boolean windowShotFallback;
+    private int targetWindowId = WechatBillRoute.TARGET_INVALID;
 
     WechatBillWatch(AccessibilityService service, Executor worker) {
         this.service = service;
@@ -53,6 +59,8 @@ final class WechatBillWatch {
         reconnectOnUnlock = false;
         suspendedByScreenOff = false;
         receiptHintSeen = false;
+        windowShotFallback = false;
+        targetWindowId = WechatBillRoute.TARGET_INVALID;
         bootstrapUntil = lastRead = pausedSince = visit = 0;
     }
 
@@ -109,7 +117,8 @@ final class WechatBillWatch {
         if (!awake()) return;
         if (reconnectOnUnlock) reconnect();
         else if (automatic && waiting) {
-            if (suspendedByScreenOff && refresh() && route.suspended(System.currentTimeMillis()) && onlySystemWindows()) {
+            if (suspendedByScreenOff && refresh() && route.suspended(System.currentTimeMillis())
+                    && resolveSafeCaptureTarget() != WechatBillRoute.TARGET_INVALID) {
                 route.resumeFromUnlock(System.currentTimeMillis());
             }
             suspendedByScreenOff = false;
@@ -198,6 +207,7 @@ final class WechatBillWatch {
         captures = throttles = misses = 0;
         blankStart = false;
         receiptHintSeen = false;
+        windowShotFallback = false;
         if (current != 0) {
             boolean restored = !manual && route.restoredVisit(current);
             if (!restored) lastPixels = null;
@@ -257,26 +267,83 @@ final class WechatBillWatch {
         schedule(age >= target ? 120 : target - age);
     }
 
-    // No keyboard, overlay, focused system window or secondary display is accepted.
+    // No keyboard, overlay, focused system window, split-screen, PiP or secondary display is accepted.
     private boolean safe() {
         if (!enabled() || !awake() || ConfirmOverlayManager.isShowing() || !cfg.trusted(PKG_WECHAT)) return false;
-        if (!onlySystemWindows() || !refresh()) return false;
+        int target = resolveSafeCaptureTarget();
+        if (target == WechatBillRoute.TARGET_INVALID || !refresh()) return false;
         long now = System.currentTimeMillis();
-        return visit > 0 && visit == (manual ? route.webVisitForTile(now) : route.candidate(now, continuous));
+        boolean ok = visit > 0 && visit == (manual ? route.webVisitForTile(now) : route.candidate(now, continuous));
+        if (ok) targetWindowId = target;
+        return ok;
     }
 
-    private boolean onlySystemWindows() {
+    /** Accepts either:
+     *  1) Devices where WeChat MMWebViewUI disappears from getWindows() (0 app windows -> TARGET_DISPLAY), OR
+     *  2) Modern Android 14-16 devices where a single active full-screen com.tencent.mm window is exposed
+     *     while XWeb/WeChat hides bill content nodes (1 verified WeChat window -> windowId for takeScreenshotOfWindow). */
+    private int resolveSafeCaptureTarget() {
         List<AccessibilityWindowInfo> windows = service.getWindows();
-        if (windows == null || windows.isEmpty()) return false;
-        boolean clear = true;
+        if (windows == null || windows.isEmpty()) return WechatBillRoute.TARGET_INVALID;
+        Rect displayBounds = AutobkAccessibilityService.physicalDisplayBounds(service);
+        Rect bounds = new Rect();
+        boolean disallowed = false;
+        int appWindows = 0;
+        int appWindowId = WechatBillRoute.TARGET_INVALID;
+        boolean activeFullWeChat = false;
         for (AccessibilityWindowInfo w : windows) {
-            if (w == null) { clear = false; continue; }
+            if (w == null) { disallowed = true; continue; }
             try {
-                if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || w.isFocused() || w.isActive()
-                        || w.getDisplayId() != Display.DEFAULT_DISPLAY) clear = false;
+                if (w.getDisplayId() != Display.DEFAULT_DISPLAY) {
+                    disallowed = true;
+                    continue;
+                }
+                int type = w.getType();
+                if (type == AccessibilityWindowInfo.TYPE_SYSTEM) {
+                    if (w.isFocused() || w.isActive()) disallowed = true;
+                    continue;
+                }
+                if (type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                    w.getBoundsInScreen(bounds);
+                    if (!WechatBillRoute.isIgnorableEdgeOverlay(w.isFocused(), w.isActive(),
+                            bounds.width(), bounds.height(), displayBounds.width(), displayBounds.height())) {
+                        disallowed = true;
+                    }
+                    continue;
+                }
+                if (type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    appWindows++;
+                    if (appWindows > 1) { disallowed = true; continue; }
+                    boolean pip = Build.VERSION.SDK_INT >= 33 && w.isInPictureInPictureMode();
+                    w.getBoundsInScreen(bounds);
+                    boolean full = bounds.width() >= displayBounds.width() * 0.95f
+                            && bounds.height() >= displayBounds.height() * 0.85f;
+                    boolean wechatOwner = true;
+                    AccessibilityNodeInfo root = null;
+                    try {
+                        root = w.getRoot();
+                        if (root != null) {
+                            CharSequence pkg = root.getPackageName();
+                            wechatOwner = pkg != null && PKG_WECHAT.contentEquals(pkg);
+                        }
+                    } catch (RuntimeException ignored) {
+                        wechatOwner = false;
+                    } finally {
+                        if (root != null) root.recycle();
+                    }
+                    appWindowId = w.getId();
+                    // Require isActive() rather than isFocused(): MIUI/HyperOS/HarmonyOS WebViews often report isFocused()==false.
+                    activeFullWeChat = w.isActive() && !pip && full && wechatOwner;
+                } else {
+                    // Reject IME keyboards, split dividers, magnification overlays.
+                    disallowed = true;
+                }
             } finally { w.recycle(); }
         }
-        return clear;
+        boolean serviceBlocked = appWindowId >= 0
+                && service instanceof AutobkAccessibilityService
+                && ((AutobkAccessibilityService) service).isWalletWindowBlocked(appWindowId);
+        return WechatBillRoute.selectCaptureTarget(appWindows, appWindowId, disallowed, activeFullWeChat, serviceBlocked);
     }
 
     private void finish(boolean hit) {
@@ -295,15 +362,29 @@ final class WechatBillWatch {
     }
 
     private void capture(long token, long shot) {
-        nextShot = shot + 380;
+        nextShot = shot + (conservativeSpacing ? 1050 : 380);
+        final boolean useWindowShot = Build.VERSION.SDK_INT >= 34 && targetWindowId >= 0 && !windowShotFallback;
         AccessibilityService.TakeScreenshotCallback callback = new AccessibilityService.TakeScreenshotCallback() {
             @Override public void onFailure(int code) {
                 handler.post(() -> {
                     if (token != epoch) return;
                     busy = false;
-                    if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && ++throttles <= 2)
+                    boolean secure = Build.VERSION.SDK_INT >= 34
+                            && code == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW;
+                    if (secure) {
+                        log("WX_WALLET_BLOCKED");
+                        finish(false);
+                    } else if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && ++throttles <= 3) {
+                        // Latch 1050ms spacing for Android 11 (API 30) and OEMs with 1s screenshot cooldowns.
+                        conservativeSpacing = true;
                         nextShot = shot + 1050;
-                    else {
+                    } else if (useWindowShot && ++throttles <= 2
+                            && (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW
+                                || code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR)) {
+                        // Fall back to default display capture on OEMs whose window surface re-layers mid-transition.
+                        windowShotFallback = true;
+                        nextShot = shot + 220;
+                    } else {
                         log("WX_WALLET_BLOCKED");
                         finish(false);
                     }
@@ -317,6 +398,7 @@ final class WechatBillWatch {
                         if (image != null) image.recycle();
                         return;
                     }
+                    throttles = 0;
                     captures++;
                     if (image == null) {
                         busy = false;
@@ -346,8 +428,13 @@ final class WechatBillWatch {
                 });
             }
         };
+        final int captureTarget = targetWindowId;
         try {
-            service.takeScreenshot(Display.DEFAULT_DISPLAY, worker, callback);
+            if (useWindowShot) {
+                service.takeScreenshotOfWindow(captureTarget, worker, callback);
+            } else {
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, worker, callback);
+            }
             log(captures == 0 ? "WX_WALLET_SHOT" : "WX_WALLET_RETRY");
         } catch (RuntimeException unavailable) {
             callback.onFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);

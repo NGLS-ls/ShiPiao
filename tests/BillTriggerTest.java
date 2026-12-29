@@ -140,6 +140,37 @@ public final class BillTriggerTest {
         route.suspend(500);
         check(route.resumeFromUnlock(1500) && route.restoredVisit(1500) && route.candidate(1505, true) == 1500,
                 "unlock restores suspended bill without activity event");
+
+        // Cross-OEM window target selection (Android 12 vivo hidden app window vs Android 14-16 RMX5010 visible WeChat window).
+        check(WechatBillRoute.selectCaptureTarget(0, -2, false, false, false) == WechatBillRoute.TARGET_DISPLAY,
+                "hidden app window falls back to display capture");
+        check(WechatBillRoute.selectCaptureTarget(1, 1124, false, true, false) == 1124,
+                "single active full-screen WeChat window selects windowId");
+        check(WechatBillRoute.selectCaptureTarget(1, 1124, false, true, true) == WechatBillRoute.TARGET_INVALID,
+                "service-blocked sensitive/handled WeChat window rejected");
+        check(WechatBillRoute.selectCaptureTarget(1, 1124, false, false, false) == WechatBillRoute.TARGET_INVALID,
+                "non-WeChat, PiP, or non-fullscreen app window rejected");
+        check(WechatBillRoute.selectCaptureTarget(2, 1124, false, true, false) == WechatBillRoute.TARGET_INVALID,
+                "split-screen multiple app windows rejected");
+        check(WechatBillRoute.selectCaptureTarget(1, 1124, true, true, false) == WechatBillRoute.TARGET_INVALID,
+                "IME keyboard or focused system shade rejected");
+
+        // OEM omitted ACTIVITY_PAUSED (consecutive ACTIVITY_RESUMED of MMWebViewUI >= 250ms apart on HarmonyOS/HyperOS).
+        route = wallet(false);
+        route.resume(true, WX, 600); // omitted pause between list @ 300 and detail @ 600
+        check(route.candidate(605, true) == 600, "omitted pause between list and detail still advances");
+        route = wallet(false);
+        route.resume(true, WX, 400); // duplicate burst < 250ms must NOT falsely advance
+        check(route.candidate(405, true) == 0, "short duplicate resume without pause rejected");
+
+        // Tiny unfocused edge overlays (floating Accessibility button / Edge Panel / Smart Sidebar) allowed;
+        // focused or large overlays rejected.
+        check(WechatBillRoute.isIgnorableEdgeOverlay(false, false, 48, 180, 1264, 2780),
+                "tiny unfocused edge handle ignored");
+        check(!WechatBillRoute.isIgnorableEdgeOverlay(true, false, 48, 180, 1264, 2780),
+                "focused overlay rejected");
+        check(!WechatBillRoute.isIgnorableEdgeOverlay(false, false, 600, 1200, 1264, 2780),
+                "large screen-covering overlay rejected");
     }
 
     public static void main(String[] args) throws Exception {

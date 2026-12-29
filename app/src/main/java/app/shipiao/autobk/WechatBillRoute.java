@@ -65,7 +65,8 @@ final class WechatBillRoute {
             step = 2;
             if (entered == 0) entered = time;
         }
-        else if (step >= 2 && WEB.equals(cls) && !resumed && time > lastResume) step++;
+        else if (step >= 2 && WEB.equals(cls) && time > lastResume
+                && (!resumed || (currentWeb && time - lastResume >= 250))) step++;
         else reset();
         awaySince = 0;
         pausedAt = 0;
@@ -148,5 +149,32 @@ final class WechatBillRoute {
     // A nested WebView is only a candidate. Back navigation can also resume the list.
     long candidate(long now, boolean continuous) {
         return inWallet(now, continuous) && step >= 4 ? webVisit(now) : 0;
+    }
+
+    static final int TARGET_INVALID = -2;
+    static final int TARGET_DISPLAY = -1;
+
+    /** Pure decision gate for window-list eligibility across OEMs:
+     *  - Android 12 vivo (appWindows == 0): WeChat hides from getWindows() -> TARGET_DISPLAY.
+     *  - Android 14-16 ColorOS/Realme/MIUI (appWindows == 1): active full-screen com.tencent.mm window -> windowId.
+     *  - Split-screen / PiP / keyboard / focused system shade / other app -> TARGET_INVALID. */
+    static int selectCaptureTarget(int appWindows, int appWindowId, boolean hasDisallowedWindow,
+                                   boolean activeFullWeChat, boolean serviceBlocked) {
+        if (hasDisallowedWindow) return TARGET_INVALID;
+        if (appWindows == 0) return TARGET_DISPLAY;
+        if (appWindows == 1 && appWindowId >= 0 && activeFullWeChat && !serviceBlocked) {
+            return appWindowId;
+        }
+        return TARGET_INVALID;
+    }
+
+    /** Ignore tiny, unfocused edge handles (Android floating Accessibility button, Samsung Edge Panel,
+     *  ColorOS Smart Sidebar, MIUI toolbox) while rejecting focused or screen-covering overlays. */
+    static boolean isIgnorableEdgeOverlay(boolean focused, boolean active,
+                                          int overlayW, int overlayH, int displayW, int displayH) {
+        if (focused || active || overlayW <= 0 || overlayH <= 0 || displayW <= 0 || displayH <= 0) return false;
+        long overlayArea = (long) overlayW * overlayH;
+        long displayArea = (long) displayW * displayH;
+        return overlayArea * 25L <= displayArea; // <= 4% of screen area
     }
 }
