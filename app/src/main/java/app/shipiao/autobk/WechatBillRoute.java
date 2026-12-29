@@ -65,7 +65,8 @@ final class WechatBillRoute {
             step = 2;
             if (entered == 0) entered = time;
         }
-        else if (step >= 2 && WEB.equals(cls) && !resumed && time > lastResume) step++;
+        else if (step >= 2 && WEB.equals(cls) && time > lastResume
+                && (!resumed || (currentWeb && time - lastResume >= 250))) step++;
         else reset();
         awaySince = 0;
         pausedAt = 0;
@@ -165,5 +166,15 @@ final class WechatBillRoute {
             return appWindowId;
         }
         return TARGET_INVALID;
+    }
+
+    /** Ignore tiny, unfocused edge handles (Android floating Accessibility button, Samsung Edge Panel,
+     *  ColorOS Smart Sidebar, MIUI toolbox) while rejecting focused or screen-covering overlays. */
+    static boolean isIgnorableEdgeOverlay(boolean focused, boolean active,
+                                          int overlayW, int overlayH, int displayW, int displayH) {
+        if (focused || active || overlayW <= 0 || overlayH <= 0 || displayW <= 0 || displayH <= 0) return false;
+        long overlayArea = (long) overlayW * overlayH;
+        long displayArea = (long) displayW * displayH;
+        return overlayArea * 25L <= displayArea; // <= 4% of screen area
     }
 }

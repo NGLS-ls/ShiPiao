@@ -13,8 +13,16 @@
   - 对 API 34+ 窗口切换瞬态 `ERROR_TAKE_SCREENSHOT_INVALID_WINDOW` 增加有限重试；
   - `AutobkAccessibilityService` 暴露 `isWalletWindowBlocked(winId)`，确保节点层已命中的账单、密码输入框与已拦截页面不会被重复或越权截屏。
 
+### 跨 Android 11–16、主流厂商 ROM 与折叠屏泛化加固
+- **Android 11（API 30）与 1 秒冷却 ROM**：`WechatBillWatch` 默认在 API 30 启用 `conservativeSpacing`（`1050ms`），并在首次遇到 `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT` 时自动锁存，避免频繁撞限流提前中止。
+- **MIUI / HyperOS / HarmonyOS 3–4**：活跃微信窗口校验放宽为 `w.isActive()`（不再强依赖 WebView 偶发缺失的 `isFocused()`）；容忍 ROM 偶发省略中间 `ACTIVITY_PAUSED` 的连续 `MMWebViewUI` 恢复事件（间隔 `>= 250ms`）。
+- **Android 14–16 HDR / 宽色域与按窗口截图降级**：`copyFrame()` 在 `HardwareBuffer` 附带异常色域时自动回退 sRGB；`takeScreenshotOfWindow` 遇到非 `FLAG_SECURE` 的窗口重分层瞬态错误时，自动降级为单次整屏取帧（保留单全屏微信窗口守卫）。
+- **三星 OneUI / ColorOS / MIUI 边缘浮标与物理屏尺寸**：改用 `WindowManager.getMaximumWindowMetrics().getBounds()`；忽略未聚焦且面积 `<= 4%` 的系统无障碍快捷球/侧边栏把手（继续拦截输入法、分屏线与大面积遮挡悬浮窗）。
+- **折叠屏展开态 / 平板方屏**：`WechatBillLayout` 兼容 `width / height > 0.70` 画面，自动提取居中竖屏账单列并反算原图坐标（已在 API 30 模拟器实测 `2176×1812` 折叠屏样本通过）。
+- **Android 13–16 侧载受限设置提示**：`automation.js` 补充「受限设置」放行步骤与各品牌后台保活提示。
+
 ### 真机实测（`RMX5010` Android 16 / 骁龙 8 Elite / 1264×2780 / 微信 8.0.81）
-- 本地回归 `./test.ps1` 全绿（`BillTriggerTest` 扩充至 **138/138**），`gradlew :app:lintDebug :app:assembleRelease` 0 错误。
+- 本地回归 `./test.ps1` 全绿（`BillTriggerTest` 扩充至 **143/143**），`gradlew :app:lintDebug :app:assembleRelease` 0 错误；API 30 模拟器 `Checks` + 折叠屏 `WalletChecks` 全通过。
 - `RMX5010` 覆盖安装签名修复包后，走「服务 → 钱包 → 账单 → 详情」实时验收：
   - 有效详情 #1：命中 `WX_WALLET_FAST`（按窗口截图），**版式与 OCR 仅 `212 ms`、读取与解析 `258 ms`、像素就绪至确认卡首帧 `327 ms`（总计 `2155 ms` 含微信 1828ms H5 加载）**；
   - 已全额退款的原支出红包 #2：正确识别并静默拦截，零误记账；

@@ -119,6 +119,49 @@ public final class WalletChecks {
         } finally {
             largeDark.recycle();
         }
+
+        // Verify unfolded foldable / square screen (e.g. Samsung Z Fold / Huawei Mate X 2176x1812) centered bill layout!
+        Bitmap foldable = Bitmap.createBitmap(2176, 1812, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas c = new Canvas(foldable);
+            c.drawColor(Color.WHITE);
+            int colW = Math.round(1812 * 0.56f);
+            int colLeft = (2176 - colW) / 2;
+            c.save();
+            c.translate(colLeft, 0);
+            c.scale(colW / 1080f, 1812 / 2408f);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setColor(Color.BLACK);
+            p.setTextSize(48);
+            c.drawText("星巴克咖啡", 540, 520, p);
+            p.setTextSize(100);
+            p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            c.drawText("-38.00", 540, 675, p);
+            p.setTypeface(android.graphics.Typeface.DEFAULT);
+            p.setTextAlign(Paint.Align.LEFT);
+            p.setTextSize(42);
+            String[] keys = {"当前状态", "商品", "支付时间", "支付方式", "交易单号"};
+            String[] vals = {"支付成功", "美式咖啡", "2026-12-28 09:15:00", "零钱", "42000011122233344455"};
+            for (int i = 0; i < keys.length; i++) {
+                p.setColor(Color.GRAY); c.drawText(keys[i], 70, 920 + i * 92, p);
+                p.setColor(Color.BLACK); c.drawText(vals[i], 330, 920 + i * 92, p);
+            }
+            c.restore();
+            ArrayBlockingQueue<String> res = new ArrayBlockingQueue<>(1);
+            AutobkOcrEngine.recognizeWallet(context, foldable.copy(Bitmap.Config.ARGB_8888, false), false,
+                    new WalletLabels(null), (lines, duration, error) -> {
+                        String pkg = ParsedRecord.PKG_WECHAT;
+                        ParsedRecord r = new RuleEngine().parse(new CaptureEvent(pkg, WechatBillRoute.WEB, lines,
+                                ParsedRecord.CH_OCR, System.currentTimeMillis()), Collections.singleton(pkg));
+                        res.offer(r != null && r.amountFen == 3800 && ParsedRecord.TYPE_EXPENSE.equals(r.type)
+                                ? "OK" : "foldable " + error + " " + lines);
+                    });
+            String actual = res.poll(30, TimeUnit.SECONDS);
+            if (!"OK".equals(actual)) throw new AssertionError(actual);
+        } finally {
+            foldable.recycle();
+        }
     }
 
     /** Multi-archetype WeChat MMWebViewUI bill benchmark (accuracy >= 99.5% & < 1s fast path). */

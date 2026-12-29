@@ -15,23 +15,38 @@ final class WechatBillLayout {
     Rect amount;
     boolean list, loading, receiptHint;
     private int height;
+    private int cropLeft, cropWidth;
     private int[] pixels;
     private boolean dark;
 
     static WechatBillLayout locate(Bitmap source) {
         WechatBillLayout layout = new WechatBillLayout();
-        if (source.getWidth() < W || source.getHeight() < source.getWidth()
-                || source.getHeight() > source.getWidth() * 3) return layout;
-        layout.height = Math.round(source.getHeight() * (float) W / source.getWidth());
+        int sw = source.getWidth(), sh = source.getHeight();
+        if (sw < W || sh * 2 < sw || sh > sw * 3) return layout;
+        // On unfolded foldables or square/tablet screens (width/height > 0.70), WeChat centers
+        // the bill card inside a portrait column; inspect that central column and map rects back.
+        Bitmap working = source;
+        boolean ownWorking = false;
+        if (sw > Math.round(sh * 0.70f)) {
+            layout.cropWidth = Math.min(sw, Math.max(W, Math.round(sh * 0.56f)));
+            layout.cropLeft = (sw - layout.cropWidth) / 2;
+            working = Bitmap.createBitmap(source, layout.cropLeft, 0, layout.cropWidth, sh);
+            ownWorking = true;
+        } else {
+            layout.cropLeft = 0;
+            layout.cropWidth = sw;
+        }
+        layout.height = Math.round(sh * (float) W / layout.cropWidth);
         // Nearest-neighbor downsample is 5-8x faster and preserves sharp glyph edges for ink scans.
-        Bitmap small = Bitmap.createScaledBitmap(source, W, layout.height, false);
+        Bitmap small = Bitmap.createScaledBitmap(working, W, layout.height, false);
         try {
             layout.pixels = new int[W * layout.height];
             small.getPixels(layout.pixels, 0, W, 0, 0, W, layout.height);
             layout.findRows(source);
         } finally {
             layout.pixels = null;
-            if (small != source) small.recycle();
+            if (small != working) small.recycle();
+            if (ownWorking) working.recycle();
         }
         return layout;
     }
@@ -74,10 +89,10 @@ final class WechatBillLayout {
     private Rect padded(Rect r, Bitmap src) {
         int dy = Math.max(3, r.height() / 4);
         int dx = Math.max(4, r.height() / 3);
-        float scale = (float) src.getWidth() / W;
-        return new Rect(Math.max(0, Math.round((r.left - dx) * scale)),
+        float scale = (float) cropWidth / W;
+        return new Rect(Math.max(0, cropLeft + Math.round((r.left - dx) * scale)),
                 Math.max(0, Math.round((r.top - dy) * scale)),
-                Math.min(src.getWidth(), Math.round((r.right + dx) * scale)),
+                Math.min(src.getWidth(), cropLeft + Math.round((r.right + dx) * scale)),
                 Math.min(src.getHeight(), Math.round((r.bottom + dy) * scale)));
     }
 
