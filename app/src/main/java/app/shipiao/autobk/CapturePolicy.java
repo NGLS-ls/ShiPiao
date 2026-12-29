@@ -27,6 +27,20 @@ public final class CapturePolicy {
         return ParsedRecord.PKG_WECHAT.equals(pkg) &&
                 scene(cls).matches("(?:walletbill|wallettransaction|bill)detail(?:ui|activity)");
     }
+    // These containers also host unrelated pages. A match only binds a window.
+    public static boolean sharedBillContainer(String pkg, String cls) {
+        return (ParsedRecord.PKG_WECHAT.equals(pkg)
+                && "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI".equals(cls))
+                || (ParsedRecord.PKG_ALIPAY.equals(pkg)
+                && "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity".equals(cls));
+    }
+
+    public static boolean billDetail(String pkg, String cls) {
+        return sharedBillContainer(pkg, cls) || wechatBillDetail(pkg, cls)
+                || (ParsedRecord.PKG_ALIPAY.equals(pkg)
+                && scene(cls).matches("(?:bill|trade|transaction)detail(?:activity|ui)"));
+    }
+
     public static boolean allowedScene(String pkg, String cls) {
         if (excluded(cls)) return false;
         String name = scene(cls);

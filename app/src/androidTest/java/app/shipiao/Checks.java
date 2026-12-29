@@ -34,10 +34,12 @@ public class Checks extends Instrumentation {
     }
     private int packetBench;
     private int fullBench;
+    private int walletBench;
     @Override public void onCreate(Bundle args){
         if (args != null) {
             packetBench = parseBenchArg(args.getString("packetBench", "0"));
             fullBench = parseBenchArg(args.getString("fullBench", "0"));
+            walletBench = parseBenchArg(args.getString("walletBench", "0"));
         }
         start();
     }
@@ -59,12 +61,22 @@ public class Checks extends Instrumentation {
     }
 
     private void checkWindowDelivery() throws Exception {
+        Context app = getTargetContext();
+        android.content.pm.ServiceInfo tile = app.getPackageManager().getServiceInfo(
+                new ComponentName(app, BillTileService.class), 0);
+        check("android.permission.BIND_QUICK_SETTINGS_TILE".equals(tile.permission), "tile is SystemUI only");
         try (android.content.res.XmlResourceParser config =
                      getTargetContext().getResources().getXml(R.xml.autobk_accessibility)) {
             int token;
             do { token = config.next(); }
             while (token != config.START_TAG && token != config.END_DOCUMENT);
             check(token == config.START_TAG, "missing accessibility service config");
+            int events = config.getAttributeIntValue("http://schemas.android.com/apk/res/android",
+                    "accessibilityEventTypes", 0);
+            int needed = android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    | android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    | android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED;
+            check((events & needed) == needed, "window signals for shared bill pages");
             check(config.getAttributeIntValue("http://schemas.android.com/apk/res/android",
                     "notificationTimeout", -1) == 0, "do not coalesce packet and pane state events");
         }
@@ -84,6 +96,11 @@ public class Checks extends Instrumentation {
         try {
             AutobkConfig cfg = new AutobkConfig(isolated);
             check(cfg.isDupConfirmEnabled() && cfg.isUpdateBalanceEnabled() && !cfg.isEnabled(), "safe defaults");
+            check(!cfg.walletCompat(), "wallet fallback requires opt-in");
+            cfg.setWalletCompat(true);
+            check(new AutobkConfig(isolated).walletCompat() && !cfg.isOcrCaptureEnabled()
+                    && !cfg.isEnabled(), "wallet preference cannot enable capture");
+            cfg.setWalletCompat(false);
             check(!cfg.trusted(ParsedRecord.PKG_WECHAT) && !cfg.approveInstalled("example.other"), "unapproved source");
             String pkg = ParsedRecord.PKG_WECHAT;
             LedgerBridge.ensureLedgerFileExists(isolated, LedgerBridge.ID_PERSONAL);
@@ -211,6 +228,7 @@ public class Checks extends Instrumentation {
             p.setColor(Color.BLACK); c.drawText(values[i],310,920+i*90,p);
         }
         BlockingQueue<String> answer=new LinkedBlockingQueue<>();
+        WalletChecks.run(getTargetContext(),bmp);
         AutobkOcrEngine.recognize(getTargetContext(),bmp,true,(lines,elapsed,error)->{
             String pkg=ParsedRecord.PKG_WECHAT;
             ParsedRecord r=new RuleEngine().parse(new CaptureEvent(pkg,"SelectedPacketImage",lines,
@@ -224,9 +242,11 @@ public class Checks extends Instrumentation {
 
     @Override public void onStart(){
         Bundle result=new Bundle();
-        if (packetBench != 0 || fullBench != 0) {
+        if (packetBench != 0 || fullBench != 0 || walletBench != 0) {
             try {
-                String report = packetBench != 0
+                String report = walletBench != 0
+                        ? WalletChecks.benchmarkWalletBills(getTargetContext(), walletBench)
+                        : packetBench != 0
                         ? PacketBenchmark.run(getTargetContext(), packetBench)
                         : PacketBenchmark.runAllScenes(getTargetContext(), fullBench);
                 result.putString("benchmark", report);

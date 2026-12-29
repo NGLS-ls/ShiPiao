@@ -176,27 +176,32 @@ public final class ConfirmUiBuilder {
             actions.addView(b, lp);
         }
         card.addView(actions, full(0));
-        render();
-        expand(missing || needsAccount());
+        // Only build the category / ledger / account buttons when the editor is visible.
+        boolean editing = batchEdit || missing || needsAccount();
+        render(editing);
+        expand(editing);
     }
 
     private void loadLedger(String id) {
         boolean original = ledgerId == null || id.equals(record.ledgerId);
         ledgerId = id;
-        accounts = id.isEmpty() ? Collections.emptyList() : LedgerBridge.listAccounts(ctx, id);
-        accountId = resolveInitialAccountId(original ? record : record.withAccountId(""), accounts);
         document = Collections.emptyMap();
         if (!id.isEmpty()) {
             try {
-                document = MiniJson.parseObject(LedgerCodec.readUtf8(LedgerBridge.file(ctx, id)));
+                synchronized (LedgerBridge.LOCK) {
+                    document = MiniJson.parseObject(LedgerCodec.readUtf8(LedgerBridge.file(ctx, id)));
+                }
             } catch (Exception ignored) { /* The writer revalidates the document before posting. */ }
         }
+        accounts = LedgerCodec.accountsFromDocument(document);
+        accountId = resolveInitialAccountId(original ? record : record.withAccountId(""), accounts);
     }
 
     private boolean needsAccount() { return !accounts.isEmpty() && accountId.isEmpty(); }
     private boolean editorHidden() { return editor.getVisibility() != View.VISIBLE; }
 
     private void expand(boolean open) {
+        if (open && selectors.getChildCount() == 0) render();
         editor.setVisibility(open ? View.VISIBLE : View.GONE);
         summary.setVisibility(open ? View.GONE : View.VISIBLE);
         edit.setText(open ? "收起" : "编辑");
@@ -228,11 +233,18 @@ public final class ConfirmUiBuilder {
     }
 
     private void render() {
+        render(true);
+    }
+
+    private void render(boolean buildSelectors) {
         boolean income = ParsedRecord.TYPE_INCOME.equals(type), transfer = ParsedRecord.TYPE_TRANSFER.equals(type);
         sign.setText((income ? "+" : transfer ? "" : "−") + ("CNY".equals(record.currency) ? "¥" : record.currency));
         int tone = income ? GREEN : transfer ? BLUE : ACCENT;
         amount.setTextColor(tone);
         sign.setTextColor(tone);
+        Map<String, String> choices = categories();
+        if (!choices.containsKey(category)) category = choices.keySet().iterator().next();
+        if (!buildSelectors) return;
         selectors.removeAllViews();
         LinearLayout types = row();
         for (String t : new String[]{ParsedRecord.TYPE_EXPENSE, ParsedRecord.TYPE_INCOME, ParsedRecord.TYPE_TRANSFER}) {
@@ -246,8 +258,6 @@ public final class ConfirmUiBuilder {
             types.addView(option, weight(1));
         }
         selectors.addView(types, full(0));
-        Map<String, String> choices = categories();
-        if (!choices.containsKey(category)) category = choices.keySet().iterator().next();
         LinearLayout cats = options("分类");
         for (Map.Entry<String, String> entry : choices.entrySet()) {
             Button option = choice(entry.getValue(), entry.getKey().equals(category), INK);

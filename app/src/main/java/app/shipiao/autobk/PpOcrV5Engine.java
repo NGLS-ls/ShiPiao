@@ -16,6 +16,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.FloatBuffer;
+import java.nio.LongBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -25,7 +26,7 @@ import java.util.Map;
 /**
  * 100%-offline PaddleOCR PP-OCRv5 mobile inference engine backed by ONNX Runtime Mobile.
  * Pipeline: DBNet text detection (ch_PP-OCRv5_det_mobile) -> aspect-ratio-batched SVTR
- * recognition (ch_PP-OCRv5_rec_mobile) with zero-copy FloatBuffer CTC decoding.
+ * recognition (ch_PP-OCRv5_rec_mobile) with in-graph top-1 CTC selection.
  */
 public final class PpOcrV5Engine {
     public static final class OcrBox {
@@ -46,7 +47,7 @@ public final class PpOcrV5Engine {
     private static final String DET_FILE = "ch_PP-OCRv5_det_mobile.onnx";
     private static final String REC_FILE = "ch_PP-OCRv5_rec_mobile.onnx";
     private static final long DET_EXPECTED_BYTES = 4819576L;
-    private static final long REC_EXPECTED_BYTES = 16631306L;
+    private static final long REC_EXPECTED_BYTES = 16631456L; // tools/compact_rec.py
 
     // ImageNet BGR normalization used by PP-OCRv5 DBNet
     private static final float DET_MEAN_B = 0.485f, DET_MEAN_G = 0.456f, DET_MEAN_R = 0.406f;
@@ -61,7 +62,7 @@ public final class PpOcrV5Engine {
     private static final float DB_BOX_THRESH = 0.45f;
     private static final float DB_UNCLIP_RATIO = 1.55f;
     private static final int REC_HEIGHT = 48;
-    private static final int REC_MAX_WIDTH = 1024;
+    private static final int REC_MAX_WIDTH = 768;
     private static final int REC_BATCH_SIZE = 8;
     private static final int MAX_BOXES = 128;
 
@@ -233,12 +234,8 @@ public final class PpOcrV5Engine {
         input.rewind();
         try (OnnxTensor tensor = OnnxTensor.createTensor(env, input, new long[]{1, 3, REC_HEIGHT, rw});
              OrtSession.Result res = recSession.run(Collections.singletonMap(recInputName, tensor))) {
-            OnnxTensor out = (OnnxTensor) res.get(0);
-            long[] shape = out.getInfo().getShape();
-            int steps = (int) shape[1];
-            int classes = (int) shape[2];
-            FloatBuffer fb = out.getFloatBuffer();
-            return decodeSingle(fb, 0, steps, classes, originalBox == null ? new Rect(0, 0, crop.getWidth(), crop.getHeight()) : originalBox);
+            return decodeBatch(res, 1).next(originalBox == null
+                    ? new Rect(0, 0, crop.getWidth(), crop.getHeight()) : originalBox);
         }
     }
 
@@ -412,7 +409,7 @@ public final class PpOcrV5Engine {
         }
     }
 
-    private List<OcrBox> recognizeRegions(Bitmap src, List<Rect> boxes) throws OrtException {
+    synchronized List<OcrBox> recognizeRegions(Bitmap src, List<Rect> boxes) throws OrtException {
         // Sort by target REC width so each dynamic batch has minimal right-padding waste.
         final List<int[]> indexed = new ArrayList<>(boxes.size());
         for (int i = 0; i < boxes.size(); i++) {
@@ -434,7 +431,7 @@ public final class PpOcrV5Engine {
             int end = start + 1;
             while (end < indexed.size() && (end - start) < REC_BATCH_SIZE) {
                 int candW = indexed.get(end)[1];
-                if (candW > firstW * 1.45f && candW - firstW > 64) break;
+                if (candW > firstW * 1.75f && candW - firstW > 96) break;
                 end++;
             }
             int batchSize = end - start;
@@ -468,15 +465,10 @@ public final class PpOcrV5Engine {
 
         try (OnnxTensor tensor = OnnxTensor.createTensor(env, input, new long[]{batchSize, 3, REC_HEIGHT, maxW});
              OrtSession.Result res = recSession.run(Collections.singletonMap(recInputName, tensor))) {
-            OnnxTensor out = (OnnxTensor) res.get(0);
-            long[] shape = out.getInfo().getShape();
-            int steps = (int) shape[1];
-            int classes = (int) shape[2];
-            FloatBuffer fb = out.getFloatBuffer();
-            int batchStride = steps * classes;
+            CtcBatch batch = decodeBatch(res, batchSize);
             for (int b = 0; b < batchSize; b++) {
                 Rect origRect = boxes.get(indexed.get(start + b)[0]);
-                OcrBox decoded = decodeSingle(fb, b * batchStride, steps, classes, origRect);
+                OcrBox decoded = batch.next(origRect);
                 if (decoded != null && !decoded.text.isEmpty() && decoded.score >= 0.35f) {
                     outList.add(decoded);
                 }
@@ -516,26 +508,27 @@ public final class PpOcrV5Engine {
         }
     }
 
-    private OcrBox decodeSingle(FloatBuffer fb, int offset, int steps, int classes, Rect box) {
+    private CtcBatch decodeBatch(OrtSession.Result result, int size) {
+        FloatBuffer scores = ((OnnxTensor) result.get("ctc_scores").get()).getFloatBuffer();
+        LongBuffer indices = ((OnnxTensor) result.get("ctc_indices").get()).getLongBuffer();
+        if (scores.remaining() != indices.remaining() || scores.remaining() % size != 0)
+            throw new IllegalStateException("Invalid CTC output");
+        int steps = scores.remaining() / size;
+        return box -> decodeSingle(scores, indices, steps, box);
+    }
+
+    private interface CtcBatch { OcrBox next(Rect box); }
+
+    private OcrBox decodeSingle(FloatBuffer scores, LongBuffer indices, int steps, Rect box) {
         StringBuilder sb = new StringBuilder();
         int prev = 0;
         float scoreSum = 0f;
         float minScore = 1f;
         int charCount = 0;
-        float[] row = new float[classes];
 
         for (int t = 0; t < steps; t++) {
-            fb.position(offset + t * classes);
-            fb.get(row, 0, classes);
-            int bestIdx = 0;
-            float bestVal = row[0];
-            for (int c = 1; c < classes; c++) {
-                float v = row[c];
-                if (v > bestVal) {
-                    bestVal = v;
-                    bestIdx = c;
-                }
-            }
+            int bestIdx = (int) indices.get();
+            float bestVal = scores.get();
             if (bestIdx != 0 && bestIdx != prev && bestIdx < dict.length) {
                 String ch = dict[bestIdx];
                 if (!ch.isEmpty()) {

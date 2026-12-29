@@ -33,7 +33,7 @@ public final class BillImageParser {
         String text = String.join("\n",lines);
         if (text.contains("支付密码") || text.contains("验证码") || text.contains("确认入账")) return result;
         boolean detail = text.contains("当前状态") || text.contains("交易单号") || text.contains("订单号")
-                || text.contains("账单详情") || text.contains("交易详情");
+                || text.contains("账单详情") || text.contains("交易详情") || text.contains("退款状态");
         if (!detail) result.readList(lines, engine, pkg, now);
         if (result.list) return result;
         String provider = UNKNOWN.equals(pkg) ? PKG_WECHAT : pkg;

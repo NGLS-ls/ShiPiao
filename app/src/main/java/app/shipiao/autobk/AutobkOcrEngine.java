@@ -55,6 +55,8 @@ public final class AutobkOcrEngine {
 
     private AutobkOcrEngine() {}
 
+    static boolean isBusy() { return BUSY.get(); }
+
     public static boolean ensureInitialized(Context context) {
         return PpOcrV5Engine.getInstance(context) != null;
     }
@@ -90,16 +92,33 @@ public final class AutobkOcrEngine {
      * Always calls callback exactly once and releases BUSY before invoking callback.
      */
     public static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap, final Callback callback) {
-        recognize(context, bitmap, recycleBitmap, false, callback);
+        recognize(context, bitmap, recycleBitmap, Mode.GENERAL, null, callback);
     }
 
     /** Takes ownership of a live packet frame. Keep the footer for refund and group guards. */
     public static void recognizePacket(Context context, Bitmap bitmap, Callback callback) {
-        recognize(context, bitmap, true, true, callback);
+        recognize(context, bitmap, true, Mode.PACKET, null, callback);
     }
 
+    static final String WALLET_NOT_READY = "wallet_layout";
+    static final String WALLET_HINT = "wallet_hint";
+    static final String WALLET_LOADING = "wallet_loading";
+    static final String WALLET_LIST = "wallet_list";
+    static final String WALLET_UNCHANGED = "wallet_unchanged";
+    private static final Pattern WALLET_AMOUNT_PATTERN = Pattern.compile(
+            "^[+＋−－–—-]\\s*[¥￥]?\\s*(?:\\d{1,3}(?:,\\d{3}){1,2}|\\d{1,8})[.．]\\d{2}$");
+
+    /** Always check the current frame's geometry before allowing expensive detection. */
+    static void recognizeWallet(Context context, Bitmap bitmap, boolean allowFallback,
+                                WalletLabels labels, Callback callback) {
+        recognize(context, bitmap, true, allowFallback ? Mode.WALLET_FALLBACK : Mode.WALLET, labels, callback);
+    }
+
+    private enum Mode { GENERAL, PACKET, WALLET, WALLET_FALLBACK }
+
     private static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap,
-                                  final boolean packet, final Callback callback) {
+                                  final Mode mode, final WalletLabels labels, final Callback callback) {
+        boolean packet = mode == Mode.PACKET;
         if (context == null || bitmap == null || bitmap.isRecycled()) {
             if (recycleBitmap && bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
             callback.onResult(Collections.emptyList(), 0L, context == null ? "上下文为空" : "位图为空");
@@ -140,6 +159,54 @@ public final class AutobkOcrEngine {
                 if (safeBmp == null || safeBmp.isRecycled()) {
                     error = "位图转换失败";
                     return;
+                }
+
+                if (mode == Mode.WALLET || mode == Mode.WALLET_FALLBACK) {
+                    WechatBillLayout layout = WechatBillLayout.locate(safeBmp);
+                    if (layout.list || layout.loading || (layout.amount == null && mode == Mode.WALLET)) {
+                        error = layout.list ? WALLET_LIST
+                                : layout.loading ? WALLET_LOADING
+                                : layout.receiptHint ? WALLET_HINT : WALLET_NOT_READY;
+                        return;
+                    }
+                    labels.current = null;
+                    if (layout.amount != null && labels.unchanged(safeBmp, layout)) {
+                        error = WALLET_UNCHANGED;
+                        return;
+                    }
+                    List<PpOcrV5Engine.OcrBox> fields = layout.amount == null ? Collections.emptyList()
+                            : labels.read(engine, safeBmp, layout);
+                    boolean validHero = false;
+                    for (int fi = 0; fi < fields.size(); fi++) {
+                        PpOcrV5Engine.OcrBox field = fields.get(fi);
+                        if (!layout.amount.equals(field.box)) continue;
+                        String trimmed = field.text.trim();
+                        boolean matched = WALLET_AMOUNT_PATTERN.matcher(trimmed).matches();
+                        if (!matched || field.minCharScore < MICRO_REREAD_MIN_CHAR_SCORE) {
+                            PpOcrV5Engine.OcrBox reread = microRereadBox(engine, safeBmp, layout.amount, 10, 5, 1.25f);
+                            if (reread != null && WALLET_AMOUNT_PATTERN.matcher(reread.text.trim()).matches()
+                                    && reread.score >= 0.85f && reread.minCharScore >= 0.72f
+                                    && (!matched || (isSafeNumericReplacement(field.text, reread.text)
+                                            && reread.minCharScore > field.minCharScore + 0.03f))) {
+                                field = reread;
+                                fields.set(fi, reread);
+                                matched = true;
+                            }
+                        }
+                        if (matched && field.score >= .85f && field.minCharScore >= .65f) {
+                            validHero = true;
+                        }
+                        break;
+                    }
+                    if (validHero) {
+                        fields = refineLowConfidenceBoxes(engine, safeBmp, fields, false);
+                        lines = groupByBaseline(fields);
+                    }
+                    if (mode == Mode.WALLET) return;
+                    String text = BillTrigger.compact(lines);
+                    if (AutobkAccessibilityService.sensitive(lines) || BillTrigger.blocked(text)
+                            || (BillTrigger.evidence(ParsedRecord.PKG_WECHAT, text) && BillTrigger.settled(text))) return;
+                    // Reuse this same frame for nonstandard layouts.
                 }
 
                 // Crop status bar (top 4.5%) and gesture nav bar (bottom 4%) on full-screen captures
@@ -185,11 +252,12 @@ public final class AutobkOcrEngine {
                 if (ownSafe && safeBmp != null && !safeBmp.isRecycled()) safeBmp.recycle();
                 if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();
                 BUSY.set(false);
+                // Initialization and conversion errors also return through this block.
+                final long elapsed = SystemClock.elapsedRealtime() - startMs;
+                final List<String> finalLines = lines;
+                final String finalError = error;
+                MAIN_HANDLER.post(() -> callback.onResult(finalLines, elapsed, finalError));
             }
-            final long elapsed = SystemClock.elapsedRealtime() - startMs;
-            final List<String> finalLines = lines;
-            final String finalError = error;
-            MAIN_HANDLER.post(() -> callback.onResult(finalLines, elapsed, finalError));
             });
         } catch (Throwable submitError) {
             if (recycleBitmap && !bitmap.isRecycled()) bitmap.recycle();

@@ -1,0 +1,302 @@
+package app.shipiao.autobk;
+
+import java.io.File;
+import java.util.Arrays;
+import java.util.Collections;
+import static app.shipiao.autobk.ParsedRecord.*;
+
+public final class BillTriggerTest {
+    private static final String WX = "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI";
+    private static final String ALI = "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity";
+    private static final long NOW = java.time.LocalDateTime.of(2026,12,28,14,0)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+    private static final String NODES = "云服务|支出0.24元|交易成功|支付时间|2026-12-17 20:12:03|付款方式|花呗|商品说明|示例商品|账单管理|账单分类|账单详情";
+    private static final String IMAGE = "账单详情|天猫|漫花**店|-3.01|交易成功|支付时间 2026-12-1417:03:37|付款方式 花呗|交易详情|更多|账单分类 日用百货";
+    private static final String DEBIT = "微信红包-发给示例|-1.00|当前状态|支付成功|红包详情|支付时间|2026年12月26日 09:30:43|支付方式|零钱|交易单号|12345678901234567890";
+    private static int count;
+
+    private static ParsedRecord parse(String pkg, String scene, String channel, String fields, long time) {
+        return new RuleEngine().parse(new CaptureEvent(pkg,scene,Arrays.asList(fields.split("\\|")),channel,time),
+                Collections.singleton(pkg));
+    }
+
+    private static ParsedRecord ali(String fields) {
+        return parse(PKG_ALIPAY, ALI, CH_ACCESSIBILITY, fields, NOW);
+    }
+
+    private static void check(boolean test, String name) {
+        if (!test) throw new AssertionError(name);
+        count++;
+    }
+
+    private static WechatBillRoute wallet(boolean detail) {
+        WechatBillRoute route = new WechatBillRoute(true);
+        route.resume(true, WechatBillRoute.SERVICES, 100);
+        route.pause();
+        route.resume(true, WechatBillRoute.WALLET, 200);
+        route.pause();
+        route.resume(true, WX, 300);
+        if (detail) {
+            route.pause();
+            route.resume(true, WX, 400);
+        }
+        return route;
+    }
+
+    private static void checkWalletSessions() {
+        WechatBillRoute route = wallet(false);
+        check(route.reachedList() && route.candidate(700_000,true)==0, "list remains a list after 10 minutes");
+        route.pause();
+        route.resume(false, null, 700_010);
+        check(route.suspended(700_020) && route.webVisit(700_020)==0, "other app cannot capture");
+        check(route.returnCheckDelay(700_020) < route.returnCheckDelay(760_100), "background backoff");
+        route.resume(true, WX, 750_000);
+        check(route.candidate(750_000,true)==0, "return to list after switching");
+        route.pause();
+        route.resume(true, WX, 750_100);
+        check(route.candidate(750_101,true)==750_100, "next detail after list resume");
+        route = wallet(true);
+        route.pause();
+        route.resume(false, null, 500);
+        route.resume(false, null, 600);
+        check(!route.inWallet(650,true) && route.candidate(650,true)==0, "pending image invalidated");
+        route.resume(true, WX, 300_500);
+        check(route.restoredVisit(300_500) && route.candidate(300_501,true)==300_500, "five minute return");
+        route.pause();
+        route.resume(true, WX, 300_600);
+        check(!route.restoredVisit(300_600), "subsequent detail is a fresh visit");
+        route.suspend(300_700);
+        check(route.candidate(300_701,true)==0 && route.webVisit(300_701)==0, "no capture during lock");
+        route.resume(true, WX, 301_000);
+        check(route.restoredVisit(301_000) && route.candidate(301_000,true)==301_000, "unlock restores verified route");
+        route = wallet(true);
+        route.suspend(500);
+        route.resume(false,null,500_000);
+        check(route.returnCheckDelay(600_499)==1 && route.returnCheckDelay(600_500)==0, "other apps cannot extend timeout");
+        route.resume(true, WX, 600_500);
+        check(route.candidate(600_501,true)==0 && !route.reachedList(), "expired session cannot restart");
+        route = wallet(true);
+        route.suspend(500);
+        route.resume(true, "com.tencent.mm.ui.LauncherUI", 600);
+        route.pause();
+        route.resume(true, WX, 700);
+        check(route.candidate(701,true)==0, "chat or unrelated page after app switch");
+        route = new WechatBillRoute(true);
+        route.resume(true, WechatBillRoute.SERVICES, 100);
+        route.suspend(200);
+        route.resume(true, WX, 300);
+        route.pause();
+        route.resume(true, WX, 400);
+        check(!route.reachedList() && route.candidate(401,true)==0, "incomplete path cannot resume");
+
+        // P1-1: Back to Wallet from bill list/detail must preserve session (step -> 2), not reset.
+        route = wallet(true);
+        route.pause(410);
+        route.resume(true, WechatBillRoute.WALLET, 420);
+        check(route.inWallet(430, true) && route.candidate(430, true) == 0, "back to wallet stays in session");
+        route.pause(440);
+        route.resume(true, WX, 450);
+        check(route.reachedList() && route.candidate(455, true) == 0, "re-enter bill list from wallet");
+        route.pause(460);
+        route.resume(true, WX, 470);
+        check(route.candidate(475, true) == 470, "re-enter bill detail after wallet roundtrip");
+
+        // P1-1: Wallet -> Balance (零钱) -> 零钱明细 -> 详情 must stay in wallet session.
+        route = new WechatBillRoute(true);
+        route.resume(true, WechatBillRoute.SERVICES, 1000);
+        route.pause(1010);
+        route.resume(true, WechatBillRoute.WALLET, 1020);
+        route.pause(1030);
+        route.resume(true, WechatBillRoute.BALANCE, 1040);
+        route.pause(1050);
+        route.resume(true, WX, 1060);
+        check(route.reachedList() && route.candidate(1065, true) == 0, "balance list reached");
+        route.pause(1070);
+        route.resume(true, WX, 1080);
+        check(route.candidate(1085, true) == 1080, "balance detail candidate");
+
+        // P1-1: markOnList() prevents list-after-detail from triggering false restored shot after app switch.
+        route = wallet(true);
+        route.pause(410);
+        route.resume(true, WX, 420); // back to list -> step became 5
+        route.markOnList();          // layout confirmed list -> step back to 3
+        route.pause(430);
+        route.resume(false, null, 440);
+        route.resume(true, WX, 900); // return to list
+        check(route.candidate(905, true) == 0, "returned list stays silent after markOnList");
+        route.pause(910);
+        route.resume(true, WX, 920); // open next detail
+        check(route.candidate(925, true) == 920, "next detail fires after marked list");
+
+        // P2-1: Quick Settings pull-down may pause MMWebViewUI briefly before TileService.onClick().
+        route = new WechatBillRoute();
+        route.resume(true, WX, 2000);
+        route.pause(2100);
+        check(route.webVisit(2200) == 0 && route.webVisitForTile(2200) == 2000, "tile allows brief shade pause");
+        check(route.webVisitForTile(8000) == 0, "tile expires stale pause");
+
+        // P2-2: Direct unlock onto unchanged WebView without fresh ACTIVITY_RESUMED.
+        route = wallet(true);
+        route.suspend(500);
+        check(route.resumeFromUnlock(1500) && route.restoredVisit(1500) && route.candidate(1505, true) == 1500,
+                "unlock restores suspended bill without activity event");
+    }
+
+    public static void main(String[] args) throws Exception {
+        checkWalletSessions();
+        WechatBillRoute path = new WechatBillRoute();
+        check(!WechatBillRoute.entry(WX), "generic web page must not start usage polling");
+        path.resume(true, WX, 10);
+        path.pause();
+        path.resume(true, WX, 20);
+        check(!path.inWallet(30, false), "two unrelated pages");
+        path.resume(true, WechatBillRoute.SERVICES, 100);
+        path.pause();
+        path.resume(true, WechatBillRoute.WALLET, 200);
+        path.pause();
+        path.resume(true, WX, 300);
+        check(path.inWallet(350, false) && path.candidate(350, false)==0, "wallet list alone");
+        path.pause();
+        path.resume(true, WX, 400);
+        check(path.candidate(500, false)==400, "nested webview");
+        check(path.candidate(399, false)==0 && path.candidate(60101, false)==0, "clock jump and expiration");
+        check(path.candidate(3_600_000, true)==400, "continuous wallet after an hour");
+        check(path.candidate(399, true)==0, "continuous still rejects clock changes");
+        path.pause();
+        path.resume(true, WX, 475);
+        check(path.candidate(500, true)==475, "replace previous visit before OCR finishes");
+        path.pause();
+        check(path.webVisit(510)==0 && path.candidate(510, true)==0, "no paused tile or automatic capture");
+        check(path.candidate(510, false)==0, "activity paused during OCR");
+        path.resume(false, WX, 600);
+        path.resume(true, WX, 700);
+        check(!path.inWallet(701, false), "switch apps invalidates");
+        check(path.candidate(701, true)==0 && path.webVisit(120000)==700, "only tile after switching back");
+        path.resume(true, WechatBillRoute.SERVICES, 800);
+        path.pause();
+        path.resume(true, "com.tencent.mm.ui.LauncherUI", 900);
+        check(!path.inWallet(901, false), "leaving wallet");
+        check(!path.inWallet(901, true) && path.webVisit(901)==0, "continuous ends outside wallet");
+        path.resume(true, WechatBillRoute.SERVICES, 950);
+        path.reset();
+        check(!path.inWallet(960, false), "screen locked");
+        check(!path.inWallet(960, true) && path.webVisit(960)==0, "lock invalidates session and tile");
+        check(path.advance(970,1) && !path.advance(970,1) && path.advance(970,2), "pause/resume share timestamp");
+        check(!path.advance(969,1) && path.advance(990,1) && path.cursor()==990, "ignore old events");
+        check(WechatBillRoute.shotTarget(0,false,false) < 500 && WechatBillRoute.shotTarget(1,false,false) < 1000,
+                "two early opportunities for a ready detail");
+        check(WechatBillRoute.shotTarget(0,true,false) < 200, "early check on a restored page");
+        check(WechatBillRoute.shotTarget(1,false,true) > 1000, "skip a redundant blank frame");
+        for (boolean blank : new boolean[]{false,true}) {
+            for (int i=1; i<5; i++)
+                check(WechatBillRoute.shotTarget(i,false,blank) - WechatBillRoute.shotTarget(i-1,false,blank) >= 380,
+                        "space wallet requests");
+            check(WechatBillRoute.shotTarget(4,false,blank) >= 2900,"slow page retains a late check");
+        }
+        path.resume(true, WX, 2000);
+        check(path.webVisit(3_602_000)==2000 && path.candidate(3_602_000, true)==0,
+                "a direct WebView cannot arm automatic capture");
+        check(path.inWechat(3_602_000), "foreground check, no wallet chain");
+        path.pause();
+        check(path.webVisit(3_602_001)==0, "cancel stale web frame on pause");
+        path.resume(true, "com.tencent.mm.ui.LauncherUI", 3_602_010);
+        check(path.inWechat(3_602_011) && path.webVisit(3_602_011)==0, "do not screenshot chats");
+        path.pause();
+        path.resume(true, WX, 3_602_020);
+        check(path.webVisit(3_602_021)==3_602_020 && path.candidate(3_602_021, true)==0, "detail from chat");
+        path.pause();
+        path.resume(true, WX, 3_602_030);
+        check(path.candidate(3_602_031,true)==0, "two generic web pages cannot start a watch");
+        path.resume(false, WX, 3_603_000);
+        check(path.webVisit(3_603_001)==0, "other app cannot impersonate WeChat");
+        check(CapturePolicy.sharedBillContainer(PKG_WECHAT, WX), "wechat exact activity");
+        check(CapturePolicy.sharedBillContainer(PKG_ALIPAY, ALI), "alipay exact activity");
+        check(!CapturePolicy.sharedBillContainer(PKG_WECHAT, ALI), "wrong package");
+        check(!CapturePolicy.sharedBillContainer(PKG_WECHAT,"other.MMWebViewUI"), "unrelated webview");
+        check(!CapturePolicy.allowScreenshot(PKG_WECHAT,WX) && !CapturePolicy.allowScreenshot(PKG_ALIPAY,ALI),
+                "no unconditional screenshots");
+        check(CapturePolicy.billDetail(PKG_ALIPAY, "BillDetailActivity"), "native Alipay detail");
+        check(!BillTrigger.mayCapture(PKG_ALIPAY, "账单详情", false, false), "title without evidence");
+        check(!BillTrigger.mayCapture(PKG_WECHAT, "", false, false), "empty webview");
+        check(!BillTrigger.mayCapture(PKG_WECHAT, "公众号账单详情支付时间付款方式", false, false), "article");
+        check(BillTrigger.mayCapture(PKG_ALIPAY, "账单详情", true, false), "native title and web content");
+        check(!BillTrigger.mayCapture(PKG_WECHAT, "", true, false), "wrong platform for title proof");
+        check(BillTrigger.mayCapture(PKG_WECHAT, "", false, true), "explicit tile request");
+        check(!BillTrigger.mayCapture(PKG_WECHAT, "输入密码", false, true), "manual still blocks sensitive");
+        check(!BillTrigger.mayCapture(PKG_ALIPAY, "筛选交易", true, true), "manual still blocks list");
+        check(ali("账单详情")==null, "loading");
+        ParsedRecord node=ali(NODES);
+        check(node!=null && node.amountFen==24 && TYPE_EXPENSE.equals(node.type), "Alipay spoken amount and late title");
+        check("云服务".equals(node.merchant), "merchant precedes spoken amount");
+        check(ali(NODES.replace("0.24","20.4")).amountFen==2040, "Alipay omits trailing zero");
+        check(ali(NODES.replace("0.24","8")).amountFen==800, "whole yuan");
+        check(ali(NODES.replace("0.24","0.1")).amountFen==10, "one jiao");
+        check(ali(NODES.replace("支出0.24元","收入1,001.2元")).amountFen==100120, "grouped income");
+        check(ali(NODES.replace("0.24","0.019"))==null, "never round extra decimals");
+        check(ali(NODES.replace("0.24","7."))==null, "truncated amount");
+        check(ali(NODES.replace("支出0.24元","支出2.1"))==null, "missing unit");
+        check(parse(PKG_ALIPAY,ALI,CH_OCR,NODES.replace("0.24","7.5"),NOW)==null, "no OCR guessing");
+        check(!CapturePolicy.mayAutoCommit(node.withAccountId("ali")), "always confirm history");
+        check(TYPE_INCOME.equals(ali(NODES.replace("支出","收入").replace("付款方式","收款方式").replace("支付时间","收款时间")).type), "spoken credit");
+        for(String state:new String[]{"处理中","已取消","交易关闭","待支付","支付失败","","收款成功","退款中"}) {
+            check(ali(NODES.replace("交易成功",state))==null,"bad status "+state);
+        }
+        check(ali(NODES+"|筛选交易")==null,"list");
+        check(ali(NODES+"|验证码")==null,"sensitive");
+        check(ali(NODES+"|-0.24")==null,"two amounts");
+        check(ali(NODES+"|实付金额 ¥20.00")==null, "conflicting primary field");
+        check(ali(NODES.replace("12-17","02-31"))==null,"bad date");
+        check(ali(NODES.replace("支付时间","创建时间"))==null,"creation time alone");
+        check(ali(NODES+"|商家订单号 12345678901234567890").tradeNo.isEmpty(),"merchant ID");
+        check(parse(PKG_ALIPAY,"BillDetailActivity",CH_OCR,IMAGE.replace("交易成功","处理中"),NOW)==null, "native pending");
+        ParsedRecord ocr=parse(PKG_ALIPAY, ALI,CH_OCR,IMAGE,NOW);
+        check(ocr!=null && ocr.amountFen==301 && ocr.merchant.equals("漫花**店"), "OCR merchant, not icon");
+        check(LedgerCodec.formatIso(ocr.timestampMs).startsWith("2026-12-14T17:03:37"),"joined time");
+        check(parse(PKG_ALIPAY,ALI,CH_OCR,IMAGE.replace("1417:","1427:"),NOW)==null,"invalid hour");
+        ParsedRecord wx=parse(PKG_WECHAT,WX,CH_OCR,DEBIT,NOW);
+        check(wx!=null && wx.isPacket() && wx.amountFen==100 && TYPE_EXPENSE.equals(wx.type), "sent packet bill");
+        String income="微信红包-来自示例|+2.20|当前状态|已存入零钱|红包详情|收款时间|2026年12月27日 09:41:16|交易单号|12345678901234567890";
+        ParsedRecord incoming=parse(PKG_WECHAT,WX,CH_ACCESSIBILITY,income,NOW);
+        check(incoming!=null && incoming.isPacket() && incoming.amountFen==220 && TYPE_INCOME.equals(incoming.type), "received packet bill");
+        String returned = "微信红包-退款|+1.40|退款状态 已退款|退款时间 2026年12月27日 09:41:16|退款方式 零钱|退款单号 101234567890123|原订单 查看";
+        ParsedRecord refund = parse(PKG_WECHAT,WX,CH_OCR,returned,NOW);
+        check(refund!=null && refund.amountFen==140 && TYPE_INCOME.equals(refund.type)
+                && "refund".equals(refund.eventKind()) && "101234567890123".equals(refund.tradeNo)
+                && !CapturePolicy.mayAutoCommit(refund), "completed refund only, confirmation required");
+        check(BillImageParser.parse(Arrays.asList(returned.split("\\|")),new RuleEngine(),NOW).rows.size()==1, "refund import");
+        for (String invalid : new String[]{returned.replace("+","-"), returned.replace("已退款","退款中"),
+                returned.replace("已退款","已部分退款"),returned.replace("退款方式","支付方式"),
+                returned.replace("退款时间","创建时间"),returned.replace("退款单号","交易单号"),
+                returned.replace("已退款","退款失败"), returned + "|+2.40", returned + "|支付成功"}) {
+            check(parse(PKG_WECHAT,WX,CH_OCR,invalid,NOW)==null, "ambiguous refund");
+        }
+        check(parse(PKG_WECHAT, WX,CH_OCR,DEBIT.replace("-1.00","+1.00"),NOW)==null, "wrong sign");
+        check(parse(PKG_WECHAT, WX,CH_OCR,DEBIT.replace("微信红包-发给示例","便利店").replace("红包详情","账单服务"),NOW)!=null, "regular merchant");
+        // P1-2 & P1-4: Large comma-grouped merchant bill with "申请退款/退款记录" in footer services must succeed!
+        String largeWithFooter = "瑞幸咖啡|-1,280.50|当前状态|支付成功|商品|咖啡礼盒|支付时间|2026年12月28日 10:15:30|支付方式|零钱|交易单号|42000098765432101234|账单服务|对订单有疑惑|申请退款|转账给朋友";
+        ParsedRecord largeBill = parse(PKG_WECHAT, WX, CH_OCR, largeWithFooter, NOW);
+        check(largeBill != null && largeBill.amountFen == 128050 && TYPE_EXPENSE.equals(largeBill.type),
+                "large comma amount with footer refund link");
+        // Real transfers / repayments / withdrawals must still be rejected.
+        String wxTransfer = "微信转账-转给朋友|-50.00|当前状态|对方已收钱|转账时间|2026年12月28日 10:15:30|支付方式|零钱|交易单号|42000011112222333344";
+        check(parse(PKG_WECHAT, WX, CH_OCR, wxTransfer, NOW) == null, "wechat transfer still excluded");
+        String wxRepay = "信用卡还款|-500.00|当前状态|还款成功|支付时间|2026年12月28日 10:15:30|支付方式|零钱|交易单号|42000011112222333345";
+        check(parse(PKG_WECHAT, WX, CH_OCR, wxRepay, NOW) == null, "repayment still excluded");
+        check(parse(PKG_WECHAT, "other.MMWebViewUI",CH_OCR,DEBIT,NOW)==null, "other webview rejected");
+        check(!BillTrigger.visitKey(node).equals(BillTrigger.visitKey(ali(NODES.replace("20:12","20:13")))), "same window next bill");
+        File file=File.createTempFile("bill-trigger", ".json");
+        try {
+            LedgerCodec.writeUtf8Atomic(file,"{\"version\":3,\"methods\":[],\"txns\":[],\"rates\":{\"CNY\":1}}");
+            check(LedgerCodec.appendRecordToFile(file,node,true).success, "first confirmed write");
+            ParsedRecord replay=parse(PKG_ALIPAY,ALI,CH_OCR,NODES.replace("支出0.24元","-0.24"),NOW+60000);
+            check(LedgerCodec.hasSimilar(file,replay,10000),"cross channel historical match");
+            check(!LedgerCodec.appendRecordToFile(file,replay,true).success, "no second debit");
+            ParsedRecord other=parse(PKG_ALIPAY,ALI,CH_ACCESSIBILITY,NODES.replace("20:12","20:13"),NOW+60000);
+            check(!LedgerCodec.hasSimilar(file,other,10000), "same amount but different transaction minute");
+        } finally {
+            file.delete();
+            new File(file+".autobk.bak").delete();
+        }
+        System.out.println("Bill detail triggers passed: "+count);
+    }
+}

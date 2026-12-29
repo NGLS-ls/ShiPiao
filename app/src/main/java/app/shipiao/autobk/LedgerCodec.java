@@ -96,11 +96,18 @@ public final class LedgerCodec {
 
     @SuppressWarnings("unchecked")
     public static List<AccountOption> listAccounts(File ledgerFile) {
+        if (ledgerFile != null && ledgerFile.exists()) {
+            try {
+                return accountsFromDocument(MiniJson.parseObject(readUtf8(ledgerFile)));
+            } catch (Exception ignored) {}
+        }
+        return new java.util.ArrayList<>();
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<AccountOption> accountsFromDocument(Map<String, Object> doc) {
         List<AccountOption> out = new java.util.ArrayList<AccountOption>();
-        if (ledgerFile == null || !ledgerFile.exists()) return out;
-        try {
-            Map<String, Object> doc = MiniJson.parseObject(readUtf8(ledgerFile));
-            if (!(doc.get("methods") instanceof List)) return out;
+        if (doc.get("methods") instanceof List) {
             for (Object item : (List<Object>) doc.get("methods")) {
                 if (!(item instanceof Map)) continue;
                 Map<String, Object> m = (Map<String, Object>) item;
@@ -111,7 +118,6 @@ public final class LedgerCodec {
                     out.add(new AccountOption(id, name, icon));
                 }
             }
-        } catch (Throwable ignored) {
         }
         return out;
     }
@@ -353,7 +359,11 @@ public final class LedgerCodec {
                     || distinctImageIds(record.tradeNo,priorNo))) return false;
         // Historical list rows are scanned together. Compare their transaction minute,
         // not the import time, or two same-value purchases hours apart collide.
-        if (ParsedRecord.CH_IMAGE.equals(record.channel) && record.timestampMs != record.capturedAtMs) {
+        boolean image = ParsedRecord.CH_IMAGE.equals(record.channel);
+        boolean liveDetail = (ParsedRecord.CH_OCR.equals(record.channel)
+                || ParsedRecord.CH_ACCESSIBILITY.equals(record.channel))
+                && record.sourcePkg.equals(txn.get("sourcePkg"));
+        if ((image || liveDetail) && record.timestampMs != record.capturedAtMs) {
             String minute = formatIso(record.timestampMs).substring(0,16);
             if (String.valueOf(txn.get("time")).startsWith(minute)
                     && record.eventKind().equals(txn.get("eventKind")!=null?txn.get("eventKind"):txn.get("type"))
@@ -361,7 +371,7 @@ public final class LedgerCodec {
                     && txn.get("amount") instanceof Number
                     && Math.round(((Number)txn.get("amount")).doubleValue()*100)==record.amountFen)
                 return true;
-            if (Boolean.TRUE.equals(txn.get("datedImage"))) return false;
+            if (image && Boolean.TRUE.equals(txn.get("datedImage"))) return false;
         }
         // Packet detail pages often expose no ID. Reopening a receipt should prompt,
         // without discarding a legitimate second gift of the same amount.

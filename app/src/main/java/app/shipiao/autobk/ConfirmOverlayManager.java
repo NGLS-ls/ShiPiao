@@ -47,11 +47,11 @@ public final class ConfirmOverlayManager {
      * Supports optional secondary confirmation for suspected duplicate transactions.
      */
     public static void dispatchCandidate(Context context, ParsedRecord record, AutobkConfig cfg, AutobkStore store) {
-        dispatchCandidate(context, record, cfg, store, 0);
+        dispatchCandidate(context, record, cfg, store, 0, false);
     }
 
     static void dispatchCandidate(Context context, ParsedRecord record, AutobkConfig cfg,
-                                  AutobkStore store, long packetEventUptime) {
+                                  AutobkStore store, long detailEventUptime, boolean bill) {
         if (record == null || !cfg.getWhitelistPackages().contains(record.sourcePkg) || !cfg.trusted(record.sourcePkg)) return;
         if ((ParsedRecord.CH_OCR.equals(record.channel) && !cfg.isOcrCaptureEnabled())
                 || (ParsedRecord.CH_NOTIFICATION.equals(record.channel) && !cfg.isNotifyCaptureEnabled())
@@ -80,7 +80,7 @@ public final class ConfirmOverlayManager {
 
         // Always confirm suspected duplicates instead of silently double-booking
         if (cfg.isPopupConfirmMode() || possibleDup || !CapturePolicy.mayAutoCommit(candidate)) {
-            showConfirm(context, candidate, packetEventUptime);
+            showConfirm(context, candidate, detailEventUptime, bill);
         } else {
             if (!store.upsert(candidate)) {
                 SharedDedup.INSTANCE.clear();
@@ -99,10 +99,10 @@ public final class ConfirmOverlayManager {
     }
 
     public static void showConfirm(final Context context, final ParsedRecord record) {
-        showConfirm(context, record, 0);
+        showConfirm(context, record, 0, false);
     }
 
-    private static void showConfirm(final Context context, final ParsedRecord record, long packetEventUptime) {
+    private static void showConfirm(final Context context, final ParsedRecord record, long detailEventUptime, boolean bill) {
         final boolean isA11y = context instanceof AccessibilityService;
         final Context overlayCtx = isA11y ? context : context.getApplicationContext();
         final Context appCtx = context.getApplicationContext();
@@ -117,7 +117,7 @@ public final class ConfirmOverlayManager {
             MAIN.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (isShowing() || !showOverlayCard(overlayCtx, record, isA11y, packetEventUptime)) {
+                    if (isShowing() || !showOverlayCard(overlayCtx, record, isA11y, detailEventUptime, bill)) {
                         postConfirmNotification(appCtx, record);
                     }
                 }
@@ -157,7 +157,7 @@ public final class ConfirmOverlayManager {
     }
 
     private static boolean showOverlayCard(final Context ctx, final ParsedRecord record, boolean useA11yOverlay,
-                                           long packetEventUptime) {
+                                           long detailEventUptime, boolean bill) {
         try {
             dismissOverlayNow();
             final WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
@@ -216,13 +216,13 @@ public final class ConfirmOverlayManager {
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
 
-            boolean measure = packetEventUptime > 0 && record.isPacket() && new AutobkConfig(ctx).isDebugLogEnabled();
+            boolean measure = detailEventUptime > 0 && (bill || record.isPacket()) && new AutobkConfig(ctx).isDebugLogEnabled();
             if (measure) lp.flags |= WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
             wm.addView(wrapper, lp);
             if (measure) {
                 // Frame commit, not just addView. Event timestamps and uptimeMillis share a clock.
                 wrapper.getViewTreeObserver().registerFrameCommitCallback(() ->
-                        store.logPacketFrame(android.os.SystemClock.uptimeMillis() - packetEventUptime));
+                        store.logDetailFrame(bill, android.os.SystemClock.uptimeMillis() - detailEventUptime));
             }
             currentView = wrapper;
             currentWm = wm;

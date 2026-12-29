@@ -6,12 +6,16 @@ const ready = (x) =>
     ((x.a11y && (x.nodes || x.ocr)) || ((x.connected || x.a11y) && x.notify)));
 function captureStatus(x) {
   if (!x.enabled) return '已暂停';
+  if (x.wx && x.wxVersion && !x.wxTrusted) return '微信需确认版本';
+  if (x.ali && x.aliVersion && !x.aliTrusted) return '支付宝需确认版本';
   if (!ready(x)) return '请检查权限和来源';
   if (!x.a11y || !(x.nodes || x.ocr)) return '仅通知可用';
   return x.ocr ? '页面 OCR 可用' : '页面文字可用';
 }
 const autoStatus = () => {
   let x = autoState();
+  if (x.enabled && ((x.wx && x.wxVersion && !x.wxTrusted) || (x.ali && x.aliVersion && !x.aliTrusted)))
+    return captureStatus(x);
   return x.pending ? x.pending + ' 笔待核对' : !x.enabled ? '未启用' : ready(x) ? '已启用' : '待配置';
 };
 function control(title, note, on, fn) {
@@ -62,6 +66,25 @@ function autoPage() {
               change();
             },
             '开启端侧 OCR',
+          );
+        if (k === 'walletCompat' && !cfg.walletCompat)
+          return confirmAction(
+            '需授权使用情况访问。进入微信「服务 → 钱包 → 账单」后，最多 60 秒内在本机核对近期应用切换。系统未提供应用窗口时，会在连续打开微信网页后尝试整屏 OCR，可能包含列表或其他钱包页面。图片和使用记录不保存，识别后需核对入账。',
+            () => {
+              back();
+              change();
+              if (!cfg.usage) Automation.permission('usage');
+            },
+            '开启兼容模式',
+          );
+        if (k === 'walletSession' && !cfg.walletSession)
+          return confirmAction(
+            '从微信「服务 → 钱包 → 账单/零钱」进入后，连续核账不限时。切屏或锁屏暂停识别，10 分钟内直接返回时重新核验。vivo/小米等机型请在系统电池管理中允许拾票后台运行以防冻结。图片和使用记录不保存，入账仍需确认。',
+            () => {
+              back();
+              change();
+            },
+            '开启连续核账',
           );
         if (k === 'popup' && cfg.popup)
           return confirmAction(
@@ -131,6 +154,8 @@ function autoPage() {
       (cfg.enabled && (cfg.nodes || cfg.ocr) && !cfg.a11y
         ? card(line('页面识别已暂停', '连接无障碍服务', () => Automation.permission('a11y')))
         : '') +
+      (cfg.enabled && cfg.wx && cfg.wxVersion && !cfg.wxTrusted
+        ? '<p>微信识别已暂停。请点下方「微信」，核对当前版本后恢复识别。</p>' : '') +
       label('支付来源', captureStatus(cfg)) +
       card(toggleSource('wx', '微信', 'wechat') + toggleSource('ali', '支付宝', 'alipay')) +
       '<p>请确认本人安装的应用及版本。首次使用、签名或版本变化后需重新确认。微信红包请打开详情页，核对本人实收或发出金额。</p>' +
@@ -138,7 +163,13 @@ function autoPage() {
       card(
         toggle('nodes', '支付页面', '识别支付结果、账单和微信红包详情') +
           toggle('notify', '支付通知', '识别微信、支付宝的收付款凭证') +
-          toggle('ocr', '离线 OCR', '在支持的支付或红包详情页截图识别') +
+          toggle('ocr', '离线 OCR', '在支持的支付、账单和红包详情页截图识别') +
+          (cfg.walletCompat || (cfg.wx && cfg.ocr)
+            ? toggle('walletCompat', '微信账单兼容模式',
+                !cfg.wx || !cfg.ocr ? '需同时开启微信来源和离线 OCR' : '从微信「我 → 服务 → 钱包 → 账单」进入') : '') +
+          (cfg.walletCompat ? toggle('walletSession', '连续核账',
+              cfg.walletSession ? '切屏或锁屏后，10 分钟内直接返回可恢复' : '当前仅在进入服务后 60 秒内自动识别') : '') +
+          (cfg.walletCompat ? line('使用情况访问', cfg.usage ? '已授权 · 管理' : '去授权', () => Automation.permission('usage')) : '') +
           toggle('popup', '确认后入账', '确认时可改金额、分类、账本和账户') +
           toggle('duplicate', '重复账单二次确认', '同额疑似重复需核对，关闭后跳过短时回显') +
           line('重复检测时间', cfg.seconds + ' 秒', () =>
@@ -163,6 +194,8 @@ function autoPage() {
         ),
       ) +
       '<p>识别支付页面需要无障碍服务，读取支付通知需要通知使用权。悬浮窗未授权时可通过通知或识别记录确认。若旧版仍在运行，请避免同时开启两套提醒。</p>' +
+      (cfg.ocr ? '<p>若账单详情没有弹卡，可在控制中心添加「拾票 · 识别账单」，停在详情页点一次。' +
+        '无法确认窗口时，可选已有截图补记。图片仅在本机识别，核对后入账。</p>' : '') +
       card(
         line('识别自检', '文本与 OCR', testPanel) +
           line('本机诊断日志', cfg.log ? '已开启' : '已关闭', logPage),
@@ -248,10 +281,42 @@ function rulesPage() {
   });
 }
 function explainCaptureLog(entry) {
+  if (/\[BILL_SAMPLE_MS(?: \d{1,5}){3}\]$/.test(entry))
+    return entry.replace(/\[BILL_SAMPLE_MS (\d{1,5}) (\d{1,5}) (\d{1,5})\]$/, '进入后 $1 毫秒请求取帧，取帧与校验 $2 毫秒，版式检查与识别 $3 毫秒');
+  if (/\[BILL_TIMING_MS \d{1,5} \d{1,5}\]$/.test(entry))
+    return entry.replace(/\[BILL_TIMING_MS (\d{1,5}) (\d{1,5})\]$/, '命中前等待 $1 毫秒，本次读取与解析 $2 毫秒');
+  if (/\[BILL_FRAME_MS \d{1,5}\]$/.test(entry))
+    return entry.replace(/\[BILL_FRAME_MS (\d{1,5})\]$/, '账单详情事件到确认卡首帧 $1 毫秒');
   if (/\[PACKET_FRAME_MS \d{1,5}\]$/.test(entry))
     return entry.replace(/\[PACKET_FRAME_MS (\d{1,5})\]$/, '红包详情事件到确认卡首帧 $1 毫秒');
   const reasons = {
-    BILL_OPEN: '已进入微信原生账单详情',
+    BILL_OPEN: '已进入原生账单详情',
+    BILL_CONTAINER: '已进入可能显示账单的窗口',
+    BILL_WAIT_FIELDS: '未获取账单特征，等待页面加载或主动识别',
+    BILL_TITLE_READY: '支付宝原生账单标题和正文容器已就绪',
+    BILL_SKIP_PAGE: '列表或非详情页，已暂停本页的重复识别',
+    BILL_NODE_MATCH: '账单页面字段已匹配',
+    BILL_EVENT_MATCH: '账单事件字段已匹配',
+    BILL_MANUAL: '已从控制中心请求单次账单识别',
+    BILL_NO_WINDOW: '未取得有效账单窗口，请分享截图补记',
+    WX_WALLET_WATCH: '已开始核对微信钱包路径',
+    WX_WALLET_PAUSE: '已暂停微信核账，等待返回原路径',
+    WX_WALLET_RESUME: '已重新核验微信钱包路径',
+    WX_WALLET_END: '微信核账已结束，停止检查',
+    WX_WALLET_LOADING: '微信网页仍在加载',
+    WX_WALLET_UNCHANGED: '切回的账单与已识别内容完全一致，跳过重复识别',
+    WX_WALLET_DISCARD: '前台或权限复核未通过，已丢弃本次画面和结果',
+    WX_WALLET_WINDOW_SKIP: '未能核实前台窗口，未截图',
+    WX_WALLET_READY: '还未定位到完整账单版式',
+    WX_WALLET_FAST: '已通过账单字段快速识别',
+    WX_WALLET_SHOT: '微信账单兼容模式已请求本机识别',
+    WX_WALLET_BLOCKED: '窗口状态不安全或截图不可用，已停止本次识别',
+    WX_WALLET_MISS: '未匹配单笔已完成的微信账单',
+    WX_WALLET_FIELDS: '画面尚未包含完整的微信账单字段',
+    WX_WALLET_STATUS: '未读到已完成的交易状态',
+    WX_WALLET_SKIP: '已跳过列表或不适合识别的页面',
+    WX_WALLET_RETRY: '同一微信页面仍在前台，补查账单',
+    WX_WALLET_HIT: '微信账单兼容模式已识别，等待核对',
     BILL_OCR_EMPTY: '账单画面未读到文字',
     BILL_OCR_MISS: '已读到文字，尚未匹配账单',
     BILL_OCR_MATCH: '已识别账单金额和方向',
