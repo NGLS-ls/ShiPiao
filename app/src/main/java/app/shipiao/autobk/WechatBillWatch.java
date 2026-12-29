@@ -24,11 +24,14 @@ final class WechatBillWatch {
     private final AutobkConfig cfg;
     private final Executor worker;
     private WechatBillRoute route;
+    private WalletLabels labels;
+    private boolean blankStart;
     private long bootstrapUntil, epoch, visit, start, nextShot, pausedSince;
     private int captures, throttles, misses;
     private boolean automatic, continuous, waiting, manual, busy, done;
     private long lastRead;
     private String lastReceipt;
+    private String lastPixels;
     private boolean reconnectOnUnlock;
 
     WechatBillWatch(AccessibilityService service, Executor worker) {
@@ -42,8 +45,9 @@ final class WechatBillWatch {
         epoch++;
         handler.removeCallbacks(tick); // queued frame callbacks must still recycle their images
         route = null;
+        labels = null;
         automatic = continuous = waiting = manual = busy = false;
-        lastReceipt = null;
+        lastReceipt = lastPixels = null;
         reconnectOnUnlock = false;
         bootstrapUntil = lastRead = pausedSince = visit = 0;
     }
@@ -100,6 +104,7 @@ final class WechatBillWatch {
     private void pauseVisit() {
         if (!waiting) log("WX_WALLET_PAUSE");
         waiting = true;
+        labels = null;
         manual = false;
         pausedSince = 0;
         if (visit != 0) begin(0, 0);
@@ -175,6 +180,13 @@ final class WechatBillWatch {
         visit = current;
         start = since;
         captures = throttles = misses = 0;
+        blankStart = false;
+        if (current != 0) {
+            boolean restored = !manual && route.restoredVisit(current);
+            if (!restored) lastPixels = null;
+            if (restored || labels == null || labels.previous != null)
+                labels = new WalletLabels(lastPixels);
+        }
         busy = done = false;
     }
 
@@ -216,13 +228,14 @@ final class WechatBillWatch {
             return;
         }
         long age = up - start;
-        long target = Math.max(nextShot - start, WechatBillRoute.shotTarget(captures));
+        long target = Math.max(nextShot - start,
+                WechatBillRoute.shotTarget(captures, route.restoredVisit(visit), blankStart));
         if (age > 5500) {
             if (captures == 0) log("WX_WALLET_WINDOW_SKIP");
             finish(false);
         } else if (age >= target && up >= nextShot && !AutobkOcrEngine.isBusy() && safe()) {
             busy = true;
-            capture(epoch, up);
+            capture(epoch, SystemClock.uptimeMillis());
         }
         schedule(age >= target ? 120 : target - age);
     }
@@ -254,6 +267,16 @@ final class WechatBillWatch {
         if (!hit && manual) Toast.makeText(service, "未识别到单笔账单，请尝试截图补记", Toast.LENGTH_SHORT).show();
     }
 
+    private void discardFrame() {
+        busy = false;
+        log("WX_WALLET_DISCARD");
+        // The recents animation can temporarily put a window above the restored
+        // bill after takeScreenshot. Never process that image or its result.
+        // poll() rechecks consent, route, foreground and the original deadline.
+        if (!manual && route.restoredVisit(visit) && captures < 5) schedule(0);
+        else finish(false);
+    }
+
     private void capture(long token, long shot) {
         nextShot = shot + 380;
         AccessibilityService.TakeScreenshotCallback callback = new AccessibilityService.TakeScreenshotCallback() {
@@ -273,21 +296,34 @@ final class WechatBillWatch {
             @Override public void onSuccess(AccessibilityService.ScreenshotResult result) {
                 Bitmap image = AutobkAccessibilityService.copyFrame(result);
                 handler.post(() -> {
-                    if (token != epoch || image == null || !safe()) {
+                    if (token != epoch) {
                         if (image != null) image.recycle();
-                        if (token == epoch) { busy = false; finish(false); }
                         return;
                     }
                     captures++;
+                    if (image == null) {
+                        busy = false;
+                        log("WX_WALLET_BLOCKED");
+                        finish(false);
+                        return;
+                    }
+                    if (!safe()) {
+                        image.recycle();
+                        discardFrame();
+                        return;
+                    }
                     // A restored shared WebView must pass layout checks before any OCR.
                     boolean fast = route.restoredVisit(visit) || misses < 2;
+                    long readStart = SystemClock.uptimeMillis();
                     AutobkOcrEngine.Callback reply = (lines, duration, error) -> {
                         if (token != epoch) return;
                         busy = false;
-                        if (!safe()) { finish(false); return; }
+                        if (!safe()) { discardFrame(); return; }
+                        if (cfg.isDebugLogEnabled())
+                            new AutobkStore(service).logBillSample(shot - start, readStart - shot, duration);
                         handle(lines, error, shot, fast);
                     };
-                    AutobkOcrEngine.recognizeWallet(service, image, manual || !fast, reply);
+                    AutobkOcrEngine.recognizeWallet(service, image, manual || !fast, labels, reply);
                 });
             }
         };
@@ -300,6 +336,11 @@ final class WechatBillWatch {
     }
 
     private void handle(List<String> lines, String error, long shot, boolean fast) {
+        if (AutobkOcrEngine.WALLET_UNCHANGED.equals(error)) {
+            log("WX_WALLET_UNCHANGED");
+            finish(true);
+            return;
+        }
         if (AutobkOcrEngine.WALLET_LIST.equals(error) && captures == 1 && !manual) {
             schedule(0); // the previous list can still be visible during the opening animation
             return;
@@ -323,15 +364,14 @@ final class WechatBillWatch {
                 // Short-lived in-memory key, scoped to this chain. Never suppress
                 // by amount alone; a different receipt can have the same amount.
                 String key = BillTrigger.visitKey(r);
+                lastPixels = !manual && fast && continuous && !r.tradeNo.isEmpty() ? labels.current : null;
                 if (!manual && route.restoredVisit(visit) && key.equals(lastReceipt)) {
                     log("DEDUP");
                     return;
                 }
                 lastReceipt = !r.tradeNo.isEmpty() || r.timestampMs != r.capturedAtMs ? key : null;
                 AutobkStore store = new AutobkStore(service);
-                store.logBillTiming(shot - start, SystemClock.uptimeMillis() - shot);
-                if (fast && !manual) store.log("WX_WALLET_FAST");
-                store.log("WX_WALLET_HIT");
+                store.logWalletHit(shot - start, SystemClock.uptimeMillis() - shot, fast && !manual);
                 ConfirmOverlayManager.dispatchCandidate(service, r, cfg, store, start, true);
                 return;
             }
@@ -344,7 +384,10 @@ final class WechatBillWatch {
         // for the first populated frame even if loading took multiple captures.
         boolean loading = AutobkOcrEngine.WALLET_LOADING.equals(error)
                 || AutobkOcrEngine.BUSY_ERROR.equals(error);
-        if (!loading) misses++;
+        if (captures == 1 && AutobkOcrEngine.WALLET_LOADING.equals(error)) blankStart = true;
+        // An opening animation can also have rows without a usable receipt.
+        // Don't spend a fallback attempt until it has had time to settle.
+        if (!loading && !(AutobkOcrEngine.WALLET_NOT_READY.equals(error) && shot - start < 700)) misses++;
         if (route.restoredVisit(visit) && misses >= 2 && AutobkOcrEngine.WALLET_NOT_READY.equals(error)) {
             log("WX_WALLET_SKIP");
             finish(false);

@@ -10,6 +10,7 @@ import java.util.List;
 final class WechatBillLayout {
     private static final int W = 360;
     final List<Rect> regions = new ArrayList<>();
+    final List<Rect> labels = new ArrayList<>();
     Rect amount;
     boolean list, loading;
     private int height;
@@ -106,7 +107,9 @@ final class WechatBillLayout {
                 if (left.left >= 16 && left.left < 51 && left.width() > 12 && right.width() > 6
                         && right.left - left.right >= 10) {
                     pairs++;
-                    body.add(padded(left, src));
+                    Rect label = padded(left, src);
+                    labels.add(label);
+                    body.add(label);
                     body.add(padded(right, src));
                 } else {
                     body.add(padded(row, src));

@@ -281,6 +281,8 @@ function rulesPage() {
   });
 }
 function explainCaptureLog(entry) {
+  if (/\[BILL_SAMPLE_MS(?: \d{1,5}){3}\]$/.test(entry))
+    return entry.replace(/\[BILL_SAMPLE_MS (\d{1,5}) (\d{1,5}) (\d{1,5})\]$/, '进入后 $1 毫秒请求取帧，取帧与校验 $2 毫秒，版式检查与识别 $3 毫秒');
   if (/\[BILL_TIMING_MS \d{1,5} \d{1,5}\]$/.test(entry))
     return entry.replace(/\[BILL_TIMING_MS (\d{1,5}) (\d{1,5})\]$/, '命中前等待 $1 毫秒，本次读取与解析 $2 毫秒');
   if (/\[BILL_FRAME_MS \d{1,5}\]$/.test(entry))
@@ -302,6 +304,8 @@ function explainCaptureLog(entry) {
     WX_WALLET_RESUME: '已重新核验微信钱包路径',
     WX_WALLET_END: '微信核账已结束，停止检查',
     WX_WALLET_LOADING: '微信网页仍在加载',
+    WX_WALLET_UNCHANGED: '切回的账单与已识别内容完全一致，跳过重复识别',
+    WX_WALLET_DISCARD: '前台或权限复核未通过，已丢弃本次画面和结果',
     WX_WALLET_WINDOW_SKIP: '未能核实前台窗口，未截图',
     WX_WALLET_READY: '还未定位到完整账单版式',
     WX_WALLET_FAST: '已通过账单字段快速识别',

@@ -31,12 +31,14 @@ final class WechatBillRoute {
         return SERVICES.equals(cls) || WALLET.equals(cls);
     }
 
-    static long shotTarget(int captures) {
+    // An empty WebView during the first probe doesn't need a second animation frame.
+    // Preserve a late probe for devices that still show a skeleton after two seconds.
+    static long shotTarget(int captures, boolean restored, boolean blankStart) {
         switch (captures) {
-            case 0: return 430;
-            case 1: return 820;
-            case 2: return 1220;
-            case 3: return 1800;
+            case 0: return restored ? 160 : 420;
+            case 1: return blankStart ? 1180 : 820;
+            case 2: return blankStart ? 1570 : 1360;
+            case 3: return blankStart ? 1960 : 1750;
             default: return 2900;
         }
     }

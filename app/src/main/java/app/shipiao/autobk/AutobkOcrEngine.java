@@ -92,27 +92,29 @@ public final class AutobkOcrEngine {
      * Always calls callback exactly once and releases BUSY before invoking callback.
      */
     public static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap, final Callback callback) {
-        recognize(context, bitmap, recycleBitmap, Mode.GENERAL, callback);
+        recognize(context, bitmap, recycleBitmap, Mode.GENERAL, null, callback);
     }
 
     /** Takes ownership of a live packet frame. Keep the footer for refund and group guards. */
     public static void recognizePacket(Context context, Bitmap bitmap, Callback callback) {
-        recognize(context, bitmap, true, Mode.PACKET, callback);
+        recognize(context, bitmap, true, Mode.PACKET, null, callback);
     }
 
     static final String WALLET_NOT_READY = "wallet_layout";
     static final String WALLET_LOADING = "wallet_loading";
     static final String WALLET_LIST = "wallet_list";
+    static final String WALLET_UNCHANGED = "wallet_unchanged";
 
     /** Always check the current frame's geometry before allowing expensive detection. */
-    static void recognizeWallet(Context context, Bitmap bitmap, boolean allowFallback, Callback callback) {
-        recognize(context, bitmap, true, allowFallback ? Mode.WALLET_FALLBACK : Mode.WALLET, callback);
+    static void recognizeWallet(Context context, Bitmap bitmap, boolean allowFallback,
+                                WalletLabels labels, Callback callback) {
+        recognize(context, bitmap, true, allowFallback ? Mode.WALLET_FALLBACK : Mode.WALLET, labels, callback);
     }
 
     private enum Mode { GENERAL, PACKET, WALLET, WALLET_FALLBACK }
 
     private static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap,
-                                  final Mode mode, final Callback callback) {
+                                  final Mode mode, final WalletLabels labels, final Callback callback) {
         boolean packet = mode == Mode.PACKET;
         if (context == null || bitmap == null || bitmap.isRecycled()) {
             if (recycleBitmap && bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
@@ -162,8 +164,13 @@ public final class AutobkOcrEngine {
                         error = layout.list ? WALLET_LIST : layout.loading ? WALLET_LOADING : WALLET_NOT_READY;
                         return;
                     }
+                    labels.current = null;
+                    if (layout.amount != null && labels.unchanged(safeBmp, layout)) {
+                        error = WALLET_UNCHANGED;
+                        return;
+                    }
                     List<PpOcrV5Engine.OcrBox> fields = layout.amount == null ? Collections.emptyList()
-                            : engine.recognizeRegions(safeBmp, layout.regions);
+                            : labels.read(engine, safeBmp, layout);
                     for (PpOcrV5Engine.OcrBox field : fields) {
                         if (layout.amount.equals(field.box) && field.score >= .85f && field.minCharScore >= .65f
                                 && field.text.trim().matches("[+＋−－–—-]\\s*[0-9]{1,8}[.．][0-9]{2}")) {

@@ -131,11 +131,16 @@ public final class BillTriggerTest {
         check(!path.inWallet(960, true) && path.webVisit(960)==0, "lock invalidates session and tile");
         check(path.advance(970,1) && !path.advance(970,1) && path.advance(970,2), "pause/resume share timestamp");
         check(!path.advance(969,1) && path.advance(990,1) && path.cursor()==990, "ignore old events");
-        check(WechatBillRoute.shotTarget(0) < 500 && WechatBillRoute.shotTarget(1) < 1000,
+        check(WechatBillRoute.shotTarget(0,false,false) < 500 && WechatBillRoute.shotTarget(1,false,false) < 1000,
                 "two early opportunities for a ready detail");
-        for (int i=1; i<5; i++)
-            check(WechatBillRoute.shotTarget(i) - WechatBillRoute.shotTarget(i-1) >= 380,
-                    "space wallet requests");
+        check(WechatBillRoute.shotTarget(0,true,false) < 200, "early check on a restored page");
+        check(WechatBillRoute.shotTarget(1,false,true) > 1000, "skip a redundant blank frame");
+        for (boolean blank : new boolean[]{false,true}) {
+            for (int i=1; i<5; i++)
+                check(WechatBillRoute.shotTarget(i,false,blank) - WechatBillRoute.shotTarget(i-1,false,blank) >= 380,
+                        "space wallet requests");
+            check(WechatBillRoute.shotTarget(4,false,blank) >= 2900,"slow page retains a late check");
+        }
         path.resume(true, WX, 2000);
         check(path.webVisit(3_602_000)==2000 && path.candidate(3_602_000, true)==0,
                 "a direct WebView cannot arm automatic capture");

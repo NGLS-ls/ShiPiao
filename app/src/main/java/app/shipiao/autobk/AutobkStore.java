@@ -20,7 +20,7 @@ public final class AutobkStore {
     private static final Object LOG_LOCK = new Object();
     private static final java.util.regex.Pattern DIAG_LINE = java.util.regex.Pattern.compile(
             "\\d\\d:\\d\\d:\\d\\d \\[(?:[A-Z_]+|(?:PACKET|BILL)_FRAME_MS \\d{1,5}"
-            + "|BILL_TIMING_MS \\d{1,5} \\d{1,5})\\]");
+            + "|BILL_TIMING_MS \\d{1,5} \\d{1,5}|BILL_SAMPLE_MS(?: \\d{1,5}){3})\\]");
     private static final int MAX_RECORDS = 200;
     private static final int MAX_LOG_LINES = 120;
 
@@ -175,13 +175,26 @@ public final class AutobkStore {
         appendLog("BILL_TIMING_MS " + Math.min(99999, wait) + " " + Math.min(99999, read));
     }
 
-    private void appendLog(String tag) {
+    void logBillSample(long age, long capture, long recognition) {
+        if (!config.isDebugLogEnabled() || age < 0 || capture < 0 || recognition < 0) return;
+        appendLog("BILL_SAMPLE_MS " + Math.min(99999, age) + " " + Math.min(99999, capture)
+                + " " + Math.min(99999, recognition));
+    }
+
+    void logWalletHit(long wait, long read, boolean fast) {
+        if (!config.isDebugLogEnabled() || wait < 0 || read < 0) return;
+        String timing = "BILL_TIMING_MS " + Math.min(99999, wait) + " " + Math.min(99999, read);
+        if (fast) appendLog(timing, "WX_WALLET_FAST", "WX_WALLET_HIT");
+        else appendLog(timing, "WX_WALLET_HIT");
+    }
+
+    private void appendLog(String... tags) {
         synchronized (LOG_LOCK) {
             try {
                 SimpleDateFormat sdf = new SimpleDateFormat("HH:mm:ss", Locale.US);
-                String entry = sdf.format(new Date()) + " [" + tag + "]";
+                String stamp = sdf.format(new Date());
                 List<String> lines = readDiagLinesLocked();
-                lines.add(0, entry);
+                for (String tag : tags) lines.add(0, stamp + " [" + tag + "]");
                 while (lines.size() > MAX_LOG_LINES) {
                     lines.remove(lines.size() - 1);
                 }
