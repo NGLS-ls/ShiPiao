@@ -402,6 +402,17 @@ public final class BillTriggerTest {
                 "UIPageFragmentActivity unconditional screenshot stays false");
         check(CapturePolicy.payResultContainer(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity"),
                 "UIPageFragmentActivity is payResultContainer");
+        check(CapturePolicy.payResultContainer(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI"),
+                "WxaLiteAppTransparentLiteUI is payResultContainer for 3rd-party WeChat Pay");
+        check(!CapturePolicy.allowScreenshot(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI"),
+                "WxaLiteAppTransparentLiteUI unconditional screenshot stays false");
+        ParsedRecord wxLitePay = parse(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI",
+                CH_OCR, "支付成功|美团订单|¥28.90|完成", NOW);
+        check(wxLitePay != null && wxLitePay.amountFen == 2890 && TYPE_EXPENSE.equals(wxLitePay.type),
+                "WeChat WxaLiteAppTransparentLiteUI 3rd-party pay-success OCR");
+        check(parse(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI",
+                CH_OCR, "确认付款|美团订单|¥28.90|输入支付密码", NOW) == null,
+                "WeChat WxaLiteAppTransparentLiteUI checkout rejected");
         check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity"),
                 "Alipay MspContainerActivity is payResultContainer");
         check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"),

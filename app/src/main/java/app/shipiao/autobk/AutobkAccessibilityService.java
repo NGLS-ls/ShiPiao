@@ -1109,6 +1109,31 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                 finishManual("当前画面无法截图，请分享账单截图补记");
                                 return;
                             }
+                            if (payOcr && Build.VERSION.SDK_INT >= 34
+                                    && code == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) {
+                                // Password/biometric keypad sets FLAG_SECURE on Android 14-16; keep waiting
+                                // cleanly (0 bitmap allocated) until WeChat drops FLAG_SECURE on "支付成功".
+                                payGate.markSensitive(SystemClock.uptimeMillis());
+                                if (new AutobkConfig(AutobkAccessibilityService.this).isDebugLogEnabled()) {
+                                    trace("PAY_SECURE_WAIT");
+                                }
+                                if (SystemClock.elapsedRealtime() - detailStartedMs < 25_000L) {
+                                    attempts = Math.max(0, attempts - 1);
+                                    mainHandler.postDelayed(() -> {
+                                        if (ticket != generation || scheduled || !lastHit.isEmpty()) return;
+                                        payGate.clearSensitive();
+                                        schedule(ticket, PaySuccessGate.SENSITIVE_COOLDOWN_MS);
+                                    }, 850L);
+                                }
+                                return;
+                            }
+                            if (payOcr && (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+                                    || code == ERROR_TAKE_SCREENSHOT_INVALID_WINDOW
+                                    || code == ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR)
+                                    && attempts < PaySuccessGate.MAX_PAY_ATTEMPTS) {
+                                schedule(ticket, 1050);
+                                return;
+                            }
                             if (packet && code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && !conservativeSpacing) {
                                 conservativeSpacing = true;
                                 attempts--;

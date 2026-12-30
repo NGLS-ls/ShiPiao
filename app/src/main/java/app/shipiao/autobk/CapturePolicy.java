@@ -39,6 +39,8 @@ public final class CapturePolicy {
     public static boolean payResultContainer(String pkg, String cls) {
         if (ParsedRecord.PKG_WECHAT.equals(pkg)) {
             return "com.tencent.mm.framework.app.UIPageFragmentActivity".equals(cls)
+                    || "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI".equals(cls)
+                    || "com.tencent.mm.plugin.lite.ui.WxaLiteAppLiteUI".equals(cls)
                     || "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI".equals(cls)
                     || "com.tencent.mm.plugin.wallet_core.ui.WalletOrderInfoNewUI".equals(cls)
                     || "com.tencent.mm.plugin.wallet_core.ui.WalletPaidOrderUI".equals(cls)
