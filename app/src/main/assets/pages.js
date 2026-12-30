@@ -8,15 +8,31 @@ function budget(spent) {
     used = limit > 0 ? Math.round((100 * spent) / limit) : 0,
     state = !limit ? 'unset' : spent > limit ? 'over' : used >= 70 ? 'warn' : 'safe',
     tag = state === 'safe' ? '充足' : state === 'warn' ? '紧迫' : state === 'over' ? '超出' : '';
-  let leftSmall = limit
-    ? '已花 ' + (book.hide ? '' : used + '% · ') + tag
-    : '已花';
-  let rightSmall = limit ? (spent > limit ? '超出预算' : '预算还剩') : '每月预算';
-  let rightVal = limit ? money(Math.abs(limit - spent)) : '点击设置';
+  const segCount = 24;
+  let activeCount = !limit || spent <= 0 ? 0 : Math.min(segCount, Math.max(1, Math.round(ratio * segCount)));
+  let segs = '';
+  for (let i = 0; i < segCount; i++) {
+    let on = i < activeCount;
+    let tip = on && i === activeCount - 1;
+    let zone = '';
+    if (on) {
+      if (state === 'over') zone = i < 14 ? 'z-warn' : 'z-over';
+      else {
+        let pos = (i + 1) / segCount;
+        zone = pos <= 0.68 ? 'z-safe' : pos <= 0.94 ? 'z-warn' : 'z-over';
+      }
+    }
+    segs += `<i class="budgetSeg${on ? ' is-on ' + zone : ''}${tip ? ' is-tip' : ''}" data-seg="${i}"></i>`;
+  }
+  let leftHtml = limit
+    ? `<span class="budgetTopLeft"><small>月预算</small><b class="budgetPct">${book.hide ? '••%' : used + '%'}</b><em class="budgetTag">· ${tag}</em></span>`
+    : `<span class="budgetTopLeft"><small>月预算</small><b class="budgetPct">未设置</b><em class="budgetTag">· 点击设定</em></span>`;
+  let rightHtml = limit
+    ? `<span class="budgetTopRight"><small>${spent > limit ? '超出' : '还剩'}</small><b class="budgetRemain">${money(Math.abs(limit - spent))}</b></span>`
+    : `<span class="budgetTopRight"><b class="budgetRemain">设置 ›</b></span>`;
   return btn(
-    `<span class="budgetTrack" aria-hidden="true"><i class="budgetFill" data-ratio="${ratio.toFixed(4)}" style="transform:scaleX(${ratio.toFixed(4)})"></i><i class="budgetSheen"></i></span>` +
-      `<span class="budgetCol budgetLeft"><small>${leftSmall}</small><b>${money(spent)}</b></span>` +
-      `<span class="budgetCol budgetRight"><small>${rightSmall}</small><b>${rightVal}</b></span>`,
+    `<span class="budgetTop">${leftHtml}${rightHtml}</span>` +
+      `<span class="budgetSegs" aria-hidden="true">${segs}</span>`,
     budgetForm,
     `budget budget-${state}`,
     '每月预算',

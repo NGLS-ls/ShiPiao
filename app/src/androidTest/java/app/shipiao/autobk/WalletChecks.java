@@ -162,6 +162,257 @@ public final class WalletChecks {
         } finally {
             foldable.recycle();
         }
+
+        // Verify WechatPaySuccessLayout geometric pre-filter:
+        // 1) WeChat Pay Success (light, dark, foldable) -> matched & OCR parses exact amount + merchant.
+        // 2) MallIndexUIv2 (full-width green banner), Wallet Home (yellow coin), Password sheet -> REJECTED in <5ms (PAY_NOT_READY, 0 OCR).
+        for (int variant = 0; variant < 3; variant++) {
+            final int v = variant;
+            Bitmap payBmp = drawWeChatPaySuccess(variant, 2850, "瑞幸咖啡", variant == 1, variant == 2);
+            try {
+                WechatPaySuccessLayout pl = WechatPaySuccessLayout.locate(payBmp);
+                if (!pl.matched || pl.amount == null || pl.header == null) {
+                    throw new AssertionError("WechatPaySuccessLayout missed variant=" + v);
+                }
+                ArrayBlockingQueue<String> res = new ArrayBlockingQueue<>(1);
+                AutobkOcrEngine.recognizePaySuccess(context, payBmp.copy(Bitmap.Config.ARGB_8888, false), true,
+                        (lines, duration, error) -> {
+                            String pkg = ParsedRecord.PKG_WECHAT;
+                            ParsedRecord r = new RuleEngine().parse(new CaptureEvent(pkg,
+                                    "com.tencent.mm.framework.app.UIPageFragmentActivity", lines,
+                                    ParsedRecord.CH_OCR, System.currentTimeMillis()), Collections.singleton(pkg));
+                            boolean ok = error == null && r != null && r.amountFen == 2850
+                                    && ParsedRecord.TYPE_EXPENSE.equals(r.type)
+                                    && PaySuccessGate.matchesPaySuccess(r, lines)
+                                    && !CapturePolicy.mayAutoCommit(r);
+                            res.offer(ok ? "OK" : "paySuccess v" + v + " err=" + error + " lines=" + lines);
+                        });
+                String actual = res.poll(30, TimeUnit.SECONDS);
+                if (!"OK".equals(actual)) throw new AssertionError(actual);
+            } finally {
+                payBmp.recycle();
+            }
+        }
+        for (int negKind = 0; negKind < 3; negKind++) {
+            Bitmap negPay = drawNegativePayScreen(negKind, false);
+            try {
+                if (WechatPaySuccessLayout.locate(negPay).matched) {
+                    throw new AssertionError("WechatPaySuccessLayout false positive on negKind=" + negKind);
+                }
+                ArrayBlockingQueue<Boolean> nq = new ArrayBlockingQueue<>(1);
+                AutobkOcrEngine.recognizePaySuccess(context, negPay.copy(Bitmap.Config.ARGB_8888, false), true,
+                        (lines, duration, error) -> nq.offer(lines.isEmpty() && AutobkOcrEngine.PAY_NOT_READY.equals(error)));
+                if (!Boolean.TRUE.equals(nq.poll(10, TimeUnit.SECONDS))) {
+                    throw new AssertionError("recognizePaySuccess did not reject negKind=" + negKind);
+                }
+            } finally {
+                negPay.recycle();
+            }
+        }
+    }
+
+    /** Multi-archetype front-loaded Pay-Success benchmark (WeChat + Alipay + negative Wallet/Mall/Password frames). */
+    public static String benchmarkPaySuccess(Context context, int count) throws Exception {
+        if (count < 4 || count > 600) throw new IllegalArgumentException("payBench range 4..600");
+        long[] ms = new long[count];
+        int[] correct = new int[4], total = new int[4]; // 0=wx light, 1=wx dark, 2=wx foldable, 3=alipay light/dark
+        int wrong = 0, late = 0, negRejected = 0, negTotal = 0;
+        RuleEngine parser = new RuleEngine();
+
+        AutobkOcrEngine.ensureInitialized(context);
+        PpOcrV5Engine engine = PpOcrV5Engine.getInstance(context);
+        if (engine != null) engine.warmUp();
+
+        String[] shops = {"瑞幸咖啡", "星巴克咖啡", "全家便利店", "美团外卖", "喜茶门店", "罗森便利店"};
+        for (int i = 0; i < count; i++) {
+            int kind = i % 4;
+            int cents = (i % 10 == 0) ? (100000 + (i * 7919) % 499900) : (15 + (i * 1933) % 88765);
+            String shop = shops[i % shops.length];
+            boolean wechat = kind < 3;
+            Bitmap frame = wechat
+                    ? drawWeChatPaySuccess(i, cents, shop, kind == 1, kind == 2)
+                    : drawAlipayPaySuccess(i, cents, shop, (i / 4) % 2 == 1);
+            String pkg = wechat ? ParsedRecord.PKG_WECHAT : ParsedRecord.PKG_ALIPAY;
+            String cls = wechat
+                    ? "com.tencent.mm.framework.app.UIPageFragmentActivity"
+                    : "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity";
+            ArrayBlockingQueue<String> q = new ArrayBlockingQueue<>(1);
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            AutobkOcrEngine.recognizePaySuccess(context, frame, wechat, (lines, elapsed, error) -> {
+                if (error != null) { q.offer("err:" + error); return; }
+                ParsedRecord r = parser.parse(new CaptureEvent(pkg, cls, lines,
+                        ParsedRecord.CH_OCR, System.currentTimeMillis()), Collections.singleton(pkg));
+                boolean ok = r != null && r.amountFen == cents && ParsedRecord.TYPE_EXPENSE.equals(r.type)
+                        && PaySuccessGate.matchesPaySuccess(r, lines);
+                q.offer(ok ? "ok" : (r == null ? "miss:" : "wrong:") + lines);
+            });
+            String ans = q.poll(12, TimeUnit.SECONDS);
+            if (ans == null) throw new AssertionError("payBench timeout #" + i);
+            ms[i] = android.os.SystemClock.elapsedRealtime() - t0;
+            if (ms[i] >= 1000) late++;
+            total[kind]++;
+            if ("ok".equals(ans)) correct[kind]++;
+            else {
+                if (ans.startsWith("wrong:")) wrong++;
+                android.util.Log.i("PayBench", "#" + i + " k=" + kind + " " + ans);
+            }
+
+            if (i % 8 == 7) {
+                negTotal += 3;
+                for (int nk = 0; nk < 3; nk++) {
+                    Bitmap neg = drawNegativePayScreen(nk, (i / 8) % 2 == 1);
+                    ArrayBlockingQueue<Boolean> nq = new ArrayBlockingQueue<>(1);
+                    AutobkOcrEngine.recognizePaySuccess(context, neg, true, (lines, elapsed, error) ->
+                            nq.offer(lines.isEmpty() && AutobkOcrEngine.PAY_NOT_READY.equals(error)));
+                    if (Boolean.TRUE.equals(nq.poll(10, TimeUnit.SECONDS))) negRejected++;
+                }
+            }
+        }
+        long cold = ms[0];
+        java.util.Arrays.sort(ms);
+        return "wxLight/wxDark/wxFold/aliPay correct=" + java.util.Arrays.toString(correct)
+                + " total=" + java.util.Arrays.toString(total)
+                + " negReject=" + negRejected + "/" + negTotal
+                + " wrong=" + wrong + " >=1s=" + late
+                + " first/p50/p95/p99/max(ms)=" + cold + "/"
+                + ms[(count - 1) / 2] + "/" + ms[(95 * count - 1) / 100] + "/"
+                + ms[(99 * count - 1) / 100] + "/" + ms[count - 1];
+    }
+
+    private static Bitmap drawWeChatPaySuccess(int seed, int cents, String merchant, boolean dark, boolean foldable) {
+        int w = foldable ? 2176 : new int[]{720, 1080, 1260}[seed % 3];
+        int h = foldable ? 1812 : w * 20 / 9;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(dark ? 0xff191919 : Color.WHITE);
+        c.save();
+        if (foldable) {
+            int colW = Math.round(h * 0.56f);
+            int colLeft = (w - colW) / 2;
+            c.translate(colLeft, 0);
+            c.scale(colW / 1080f, h / 2408f);
+        } else {
+            c.scale(w / 1080f, w / 1080f);
+        }
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Centered WeChat-green #07C160 check circle + "支付成功" header
+        p.setColor(0xff07c160);
+        c.drawCircle(410, 318, 28, p);
+        p.setColor(Color.WHITE);
+        p.setStrokeWidth(7);
+        c.drawLine(398, 318, 408, 328, p);
+        c.drawLine(408, 328, 424, 308, p);
+        p.setColor(0xff07c160);
+        p.setTextSize(48);
+        p.setTextAlign(Paint.Align.LEFT);
+        c.drawText("支付成功", 456, 336, p);
+
+        int fg = dark ? 0xffeeeeee : 0xff151515;
+        int gray = dark ? 0xff9a9a9a : 0xff888888;
+        p.setColor(fg);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setTextSize(50);
+        c.drawText(merchant, 540, 560, p);
+
+        String amt = cents >= 100000
+                ? String.format(java.util.Locale.US, "¥%,d.%02d", cents / 100, cents % 100)
+                : String.format(java.util.Locale.US, "¥%d.%02d", cents / 100, cents % 100);
+        p.setTextSize(104);
+        p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        c.drawText(amt, 540, 720, p);
+        p.setTypeface(android.graphics.Typeface.DEFAULT);
+
+        p.setTextSize(38);
+        p.setColor(gray);
+        c.drawText("付款方式   零钱", 540, 860, p);
+
+        // Bottom "完成" button (neutral outline, no green margins)
+        p.setColor(dark ? 0xff2b2b2b : 0xfff2f2f2);
+        c.drawRoundRect(330, 1850, 750, 1960, 16, 16, p);
+        p.setColor(0xff07c160);
+        p.setTextSize(46);
+        c.drawText("完成", 540, 1922, p);
+        c.restore();
+        return bmp;
+    }
+
+    private static Bitmap drawAlipayPaySuccess(int seed, int cents, String merchant, boolean dark) {
+        int w = new int[]{720, 1080}[seed % 2];
+        int h = w * 20 / 9;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(dark ? 0xff14161a : 0xfff5f6fa);
+        c.scale(w / 1080f, w / 1080f);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xff1677ff);
+        c.drawCircle(540, 290, 44, p);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setTextSize(48);
+        c.drawText("支付成功", 540, 395, p);
+
+        int fg = dark ? 0xffeeeeee : 0xff111111;
+        p.setColor(fg);
+        p.setTextSize(48);
+        c.drawText(merchant, 540, 520, p);
+        String amt = cents >= 100000
+                ? String.format(java.util.Locale.US, "¥%,d.%02d", cents / 100, cents % 100)
+                : String.format(java.util.Locale.US, "¥%d.%02d", cents / 100, cents % 100);
+        p.setTextSize(98);
+        p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        c.drawText(amt, 540, 665, p);
+        p.setTypeface(android.graphics.Typeface.DEFAULT);
+        p.setColor(dark ? 0xff9a9a9a : 0xff666666);
+        p.setTextSize(38);
+        c.drawText("付款方式：余额宝", 540, 780, p);
+        p.setColor(0xff1677ff);
+        p.setTextSize(44);
+        c.drawText("完成", 540, 1780, p);
+        return bmp;
+    }
+
+    private static Bitmap drawNegativePayScreen(int kind, boolean dark) {
+        Bitmap bmp = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(dark ? 0xff191919 : 0xfff5f5f5);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        int fg = dark ? 0xffeeeeee : 0xff151515;
+        if (kind == 0) {
+            // MallIndexUIv2: full-width WeChat-green header card touching both margins!
+            p.setColor(0xff07c160);
+            c.drawRoundRect(32, 220, 1048, 560, 24, 24, p);
+            p.setColor(Color.WHITE);
+            p.setTextSize(46);
+            c.drawText("收付款", 220, 410, p);
+            c.drawText("钱包", 740, 410, p);
+            p.setTextSize(38);
+            c.drawText("¥1,234.56", 700, 480, p);
+        } else if (kind == 1) {
+            // Wallet Home / Balance: yellow coin icon, no green header!
+            p.setColor(0xfff5a623);
+            c.drawCircle(540, 420, 64, p);
+            p.setColor(fg);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(46);
+            c.drawText("我的零钱", 540, 560, p);
+            p.setTextSize(102);
+            p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            c.drawText("¥2,468.00", 540, 710, p);
+        } else {
+            // Password checkout sheet: dark backdrop + white dialog + 6 password boxes, no green badge!
+            c.drawColor(0xff444444);
+            p.setColor(Color.WHITE);
+            c.drawRoundRect(110, 520, 970, 1220, 24, 24, p);
+            p.setColor(Color.BLACK);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(44);
+            c.drawText("请输入支付密码", 540, 620, p);
+            p.setTextSize(88);
+            c.drawText("¥99.00", 540, 820, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(3);
+            c.drawRect(190, 940, 890, 1060, p);
+        }
+        return bmp;
     }
 
     /** Multi-archetype WeChat MMWebViewUI bill benchmark (accuracy >= 99.5% & < 1s fast path). */

@@ -42,16 +42,26 @@ public final class ConfirmOverlayManager {
         lastUiInteractionMs = android.os.SystemClock.elapsedRealtime();
     }
 
+    interface OverlayBlockedCallback {
+        void onOverlayBlocked(ParsedRecord candidate);
+    }
+
     /**
      * Unified candidate dispatch used by AccessibilityService and NotificationListenerService.
      * Supports optional secondary confirmation for suspected duplicate transactions.
      */
     public static void dispatchCandidate(Context context, ParsedRecord record, AutobkConfig cfg, AutobkStore store) {
-        dispatchCandidate(context, record, cfg, store, 0, false);
+        dispatchCandidate(context, record, cfg, store, 0, false, null);
     }
 
     static void dispatchCandidate(Context context, ParsedRecord record, AutobkConfig cfg,
                                   AutobkStore store, long detailEventUptime, boolean bill) {
+        dispatchCandidate(context, record, cfg, store, detailEventUptime, bill, null);
+    }
+
+    static void dispatchCandidate(Context context, ParsedRecord record, AutobkConfig cfg,
+                                  AutobkStore store, long detailEventUptime, boolean bill,
+                                  OverlayBlockedCallback onBlocked) {
         if (record == null || !cfg.getWhitelistPackages().contains(record.sourcePkg) || !cfg.trusted(record.sourcePkg)) return;
         if ((ParsedRecord.CH_OCR.equals(record.channel) && !cfg.isOcrCaptureEnabled())
                 || (ParsedRecord.CH_NOTIFICATION.equals(record.channel) && !cfg.isNotifyCaptureEnabled())
@@ -69,6 +79,14 @@ public final class ConfirmOverlayManager {
         }
 
         String targetId = record.ledgerId.isEmpty() ? cfg.getDefaultLedgerId() : record.ledgerId;
+        // If this dated bill detail matches an already-booked tradeNo or recently saved front-loaded
+        // pay-success entry (even with device-vs-server clock skew), backfill its tradeNo and skip re-popup.
+        if (bill && !record.tradeNo.isEmpty()
+                && LedgerCodec.reconcileBookedBill(LedgerBridge.file(context, targetId), record)) {
+            SharedDedup.INSTANCE.recordTradeNo(record, android.os.SystemClock.elapsedRealtime());
+            store.log("PAY_RECONCILED");
+            return;
+        }
         boolean possibleDup = decision == DedupCache.Decision.POSSIBLE_DUPLICATE;
         try {
             possibleDup |= LedgerCodec.hasSimilar(LedgerBridge.file(context, targetId), record, windowMs);
@@ -80,7 +98,7 @@ public final class ConfirmOverlayManager {
 
         // Always confirm suspected duplicates instead of silently double-booking
         if (cfg.isPopupConfirmMode() || possibleDup || !CapturePolicy.mayAutoCommit(candidate)) {
-            showConfirm(context, candidate, detailEventUptime, bill);
+            showConfirm(context, candidate, detailEventUptime, bill, onBlocked);
         } else {
             if (!store.upsert(candidate)) {
                 SharedDedup.INSTANCE.clear();
@@ -99,10 +117,11 @@ public final class ConfirmOverlayManager {
     }
 
     public static void showConfirm(final Context context, final ParsedRecord record) {
-        showConfirm(context, record, 0, false);
+        showConfirm(context, record, 0, false, null);
     }
 
-    private static void showConfirm(final Context context, final ParsedRecord record, long detailEventUptime, boolean bill) {
+    private static void showConfirm(final Context context, final ParsedRecord record, long detailEventUptime,
+                                    boolean bill, final OverlayBlockedCallback onBlocked) {
         final boolean isA11y = context instanceof AccessibilityService;
         final Context overlayCtx = isA11y ? context : context.getApplicationContext();
         final Context appCtx = context.getApplicationContext();
@@ -119,11 +138,13 @@ public final class ConfirmOverlayManager {
                 public void run() {
                     if (isShowing() || !showOverlayCard(overlayCtx, record, isA11y, detailEventUptime, bill)) {
                         postConfirmNotification(appCtx, record);
+                        if (onBlocked != null) onBlocked.onOverlayBlocked(record);
                     }
                 }
             });
         } else {
             postConfirmNotification(appCtx, record);
+            if (onBlocked != null) onBlocked.onOverlayBlocked(record);
         }
     }
 

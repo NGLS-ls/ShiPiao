@@ -35,11 +35,13 @@ public class Checks extends Instrumentation {
     private int packetBench;
     private int fullBench;
     private int walletBench;
+    private int payBench;
     @Override public void onCreate(Bundle args){
         if (args != null) {
             packetBench = parseBenchArg(args.getString("packetBench", "0"));
             fullBench = parseBenchArg(args.getString("fullBench", "0"));
             walletBench = parseBenchArg(args.getString("walletBench", "0"));
+            payBench = parseBenchArg(args.getString("payBench", "0"));
         }
         start();
     }
@@ -242,9 +244,11 @@ public class Checks extends Instrumentation {
 
     @Override public void onStart(){
         Bundle result=new Bundle();
-        if (packetBench != 0 || fullBench != 0 || walletBench != 0) {
+        if (packetBench != 0 || fullBench != 0 || walletBench != 0 || payBench != 0) {
             try {
-                String report = walletBench != 0
+                String report = payBench != 0
+                        ? WalletChecks.benchmarkPaySuccess(getTargetContext(), payBench)
+                        : walletBench != 0
                         ? WalletChecks.benchmarkWalletBills(getTargetContext(), walletBench)
                         : packetBench != 0
                         ? PacketBenchmark.run(getTargetContext(), packetBench)

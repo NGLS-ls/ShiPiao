@@ -41,6 +41,11 @@ final class WechatBillWatch {
     private boolean conservativeSpacing = Build.VERSION.SDK_INT == 30;
     private boolean windowShotFallback;
     private int targetWindowId = WechatBillRoute.TARGET_INVALID;
+    private boolean payWatchActive;
+    private long payWatchUntil;
+    private int payWatchShots;
+    private String payWatchCls = "";
+    private final Runnable payTick = this::pollPaySuccess;
 
     WechatBillWatch(AccessibilityService service, Executor worker) {
         this.service = service;
@@ -52,6 +57,7 @@ final class WechatBillWatch {
         if (automatic) log("WX_WALLET_END");
         epoch++;
         handler.removeCallbacks(tick); // queued frame callbacks must still recycle their images
+        stopPayWatch();
         route = null;
         labels = null;
         automatic = continuous = waiting = manual = busy = false;
@@ -70,12 +76,132 @@ final class WechatBillWatch {
     }
 
     void onScene(String cls) {
+        if (!CapturePolicy.payResultContainer(PKG_WECHAT, cls)) stopPayWatch();
         if (manual) return;
         if (automatic) {
             if (waiting || WechatBillRoute.entry(cls) || WechatBillRoute.WEB.equals(cls)) schedule(0);
             return;
         }
         if (WechatBillRoute.entry(cls)) startWatch(false, WechatBillRoute.walletNode(cls));
+    }
+
+    /** Short-lived, 5ms layout-gated pay-success fallback for Android 12 devices where WeChat
+     *  hides UIPageFragmentActivity / WalletOrderInfoNewUI from getWindows(). */
+    void onPaySuccessCandidate(String cls) {
+        if (!enabled() || !awake() || !cfg.trusted(PKG_WECHAT)
+                || !CapturePolicy.payResultContainer(PKG_WECHAT, cls)) return;
+        payWatchActive = true;
+        payWatchCls = cls;
+        payWatchShots = 0;
+        payWatchUntil = SystemClock.uptimeMillis() + 12_000L;
+        handler.removeCallbacks(payTick);
+        handler.postDelayed(payTick, 360L);
+    }
+
+    private void stopPayWatch() {
+        payWatchActive = false;
+        payWatchUntil = 0;
+        payWatchShots = 0;
+        payWatchCls = "";
+        handler.removeCallbacks(payTick);
+    }
+
+    private boolean isWeChatPayForegroundInUsage() {
+        try {
+            UsageStatsManager mgr = service.getSystemService(UsageStatsManager.class);
+            if (mgr == null) return false;
+            long now = System.currentTimeMillis();
+            UsageEvents events = mgr.queryEvents(now - 60_000L, now + 1);
+            if (events == null) return false;
+            UsageEvents.Event e = new UsageEvents.Event();
+            String lastPkg = "", lastCls = "";
+            while (events.getNextEvent(e)) {
+                if (e.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) {
+                    lastPkg = e.getPackageName() == null ? "" : e.getPackageName();
+                    lastCls = e.getClassName() == null ? "" : e.getClassName();
+                }
+            }
+            return PKG_WECHAT.equals(lastPkg) && CapturePolicy.payResultContainer(PKG_WECHAT, lastCls);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private void pollPaySuccess() {
+        if (!payWatchActive || !enabled() || !awake() || ConfirmOverlayManager.isShowing()
+                || SystemClock.uptimeMillis() > payWatchUntil || payWatchShots >= 3) {
+            stopPayWatch();
+            return;
+        }
+        if (AutobkOcrEngine.isBusy()) {
+            handler.postDelayed(payTick, 260L);
+            return;
+        }
+        int target = resolveSafeCaptureTarget();
+        if (target == WechatBillRoute.TARGET_INVALID || !isWeChatPayForegroundInUsage()) {
+            stopPayWatch();
+            return;
+        }
+        final String cls = payWatchCls;
+        final long shotTime = System.currentTimeMillis();
+        payWatchShots++;
+        AccessibilityService.TakeScreenshotCallback cb = new AccessibilityService.TakeScreenshotCallback() {
+            @Override public void onFailure(int code) {
+                handler.post(() -> {
+                    if (!payWatchActive) return;
+                    if (Build.VERSION.SDK_INT >= 34 && code == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) {
+                        stopPayWatch();
+                    } else if (payWatchShots < 3) {
+                        handler.postDelayed(payTick, 950L);
+                    } else {
+                        stopPayWatch();
+                    }
+                });
+            }
+
+            @Override public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                Bitmap img = AutobkAccessibilityService.copyFrame(result);
+                handler.post(() -> {
+                    if (!payWatchActive || img == null) {
+                        if (img != null) img.recycle();
+                        return;
+                    }
+                    AutobkOcrEngine.recognizePaySuccess(service, img, true, (lines, elapsed, error) -> {
+                        if (!payWatchActive) return;
+                        if (error == null && !lines.isEmpty()) {
+                            String compact = BillTrigger.compact(lines);
+                            if (!AutobkAccessibilityService.sensitive(lines)
+                                    && !PaySuccessGate.isCheckoutOrSensitive(compact)
+                                    && !PaySuccessGate.isNonPayPage(compact)) {
+                                ParsedRecord r = new RuleEngine(cfg.getMerchantMemory(PKG_WECHAT)).parse(
+                                        new CaptureEvent(PKG_WECHAT, cls, lines, ParsedRecord.CH_OCR, shotTime),
+                                        cfg.getWhitelistPackages());
+                                if (r != null && PaySuccessGate.matchesPaySuccess(r, lines)) {
+                                    stopPayWatch();
+                                    log("PAY_SUCCESS_OCR");
+                                    ConfirmOverlayManager.dispatchCandidate(service, r, cfg, new AutobkStore(service));
+                                    return;
+                                }
+                            }
+                        }
+                        if (payWatchShots < 3 && SystemClock.uptimeMillis() <= payWatchUntil) {
+                            handler.postDelayed(payTick, 850L);
+                        } else {
+                            stopPayWatch();
+                        }
+                    });
+                });
+            }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 34 && target >= 0) {
+                service.takeScreenshotOfWindow(target, worker, cb);
+            } else {
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, worker, cb);
+            }
+        } catch (RuntimeException unavailable) {
+            stopPayWatch();
+        }
     }
 
     // Rebind only replays a recent, complete wallet path. A standalone WebView never arms the watch.

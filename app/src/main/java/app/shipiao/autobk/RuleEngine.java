@@ -97,7 +97,7 @@ public final class RuleEngine {
 
     // FlowLedger Payment.java & Receipt.java noise / context guards
     private static final Pattern AMOUNT_NOISE_LINE = Pattern.compile(
-            "(?:余额|可用额度|剩余可用|信用额度|累计收益|昨日收益|总资产|总金额|积分抵扣|积分|立减|优惠|已省|红包抵扣|手续费|原价|合计|总计|累计|本月|月支出|月收入|满\\d|减\\d|限\\d|已记账)",
+            "(?:余额(?!宝)|可用额度|剩余可用|信用额度|累计收益|昨日收益|总资产|总金额|积分抵扣|积分|立减|优惠|已省|红包抵扣|手续费|原价|合计|总计|累计|本月|月支出|月收入|满\\d|减\\d|限\\d|已记账)",
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern TIME_LABEL_PREFIX = Pattern.compile(
@@ -134,7 +134,11 @@ public final class RuleEngine {
             "(?:账单提醒|还款提醒|本月账单|下月账单|待还款|应还|最后还款日|账单已出|信用额度|可用额度|支付红包|消费红包|立减红包|红包待领取|免息额度|借呗额度|花呗额度|瓜分红包)");
 
     private static final Pattern ALIPAY_NOTIF_COMPLETION = Pattern.compile(
-            "(?:支付成功|付款成功|交易成功|消费成功|扣款成功|成功支付|成功付款|成功扣款|已支付|已付款|已扣款|收款成功|收钱到账|已收款|收钱码收款|到账\\d|已到账|退款成功|退款到账|已退款|还款成功|转入成功)");
+            "(?:支付成功|付款成功|交易成功|消费成功|扣款成功|成功支付|成功付款|成功扣款|已支付|已付款|已扣款|"
+            + "动账提醒|交易提醒|支出提醒|收款提醒|花呗消费|余额宝支出|余额支出|快捷支付|"
+            + "(?:支出|付款|扣款|消费|收钱|收款)\\s*[¥￥]?\\s*\\d|"
+            + "收款成功|收钱到账|已收款|收钱码收款|到账\\d|已到账|转账到账|转出成功|转入成功|"
+            + "退款成功|退款到账|已退款|还款成功)");
 
     private static final Set<String> CHROME_WORDS = new HashSet<String>(Arrays.asList(
             "完成", "返回商家", "返回", "确定", "知道了", "查看账单", "查看详情", "商家服务",
@@ -158,9 +162,21 @@ public final class RuleEngine {
             "微信零钱", "支付宝余额", "账户余额"
     ));
 
-    private static final Set<String> WECHAT_NOTIF_ALLOWED = new HashSet<String>(Arrays.asList(
-            "微信支付", "微信支付凭证", "微信收款助手", "微信收款商业版"
-    ));
+    private static final Pattern WECHAT_NOTIF_TITLE = Pattern.compile(
+            "^(?:微信支付|微信支付凭证|微信收款助手|微信收款商业版)(?:[\\s:：·\\-(\\[（【].*)?$");
+
+    private static final Pattern WECHAT_SERVICE_NOTIF_TITLE = Pattern.compile(
+            "^服务通知(?:[\\s:：·\\-(\\[（【].*)?$");
+
+    private static final Pattern WECHAT_SERVICE_NOTIF_BODY = Pattern.compile(
+            "(?:微信支付|微信支付凭证|微信收款|付款成功|支付成功|收款成功|收款到账|已存入零钱|付款金额|收款金额|扣费凭证|扣款凭证|支付凭证)");
+
+    private static boolean isWeChatPaymentNotification(String title, String body) {
+        if (title == null || title.isEmpty()) return false;
+        if (WECHAT_NOTIF_TITLE.matcher(title).matches()) return true;
+        return WECHAT_SERVICE_NOTIF_TITLE.matcher(title).matches()
+                && body != null && WECHAT_SERVICE_NOTIF_BODY.matcher(body).find();
+    }
 
     private final CategoryMemory categoryMemory;
     private final MerchantMemory merchantMemory;
@@ -197,7 +213,7 @@ public final class RuleEngine {
         if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return null;
 
         if (ParsedRecord.PKG_WECHAT.equals(packageName)) {
-            if (!WECHAT_NOTIF_ALLOWED.contains(cleanTitle)) {
+            if (!isWeChatPaymentNotification(cleanTitle, cleanBody)) {
                 return null;
             }
         } else if (ParsedRecord.PKG_ALIPAY.equals(packageName)) {
@@ -273,15 +289,32 @@ public final class RuleEngine {
         }
 
         boolean shared = CapturePolicy.sharedBillContainer(event.packageName, event.className);
+        boolean payContainer = CapturePolicy.payResultContainer(event.packageName, event.className);
+        boolean paySuccessMode = false;
         if (shared) {
             String text = BillTrigger.compact(lines);
-            if (!(ParsedRecord.CH_ACCESSIBILITY.equals(event.channel) || ParsedRecord.CH_OCR.equals(event.channel))
-                    || !BillTrigger.evidence(event.packageName, text) || !BillTrigger.settled(text)
-                    || extractTransactionTimeMs(lines, event.timestampMs, true) <= 0) return null;
+            boolean billEvidence = BillTrigger.evidence(event.packageName, text);
+            boolean isBill = (ParsedRecord.CH_ACCESSIBILITY.equals(event.channel) || ParsedRecord.CH_OCR.equals(event.channel))
+                    && billEvidence && BillTrigger.settled(text)
+                    && extractTransactionTimeMs(lines, event.timestampMs, true) > 0;
+            if (!isBill) {
+                if (!billEvidence && payContainer
+                        && (ParsedRecord.CH_ACCESSIBILITY.equals(event.channel) || ParsedRecord.CH_OCR.equals(event.channel))
+                        && PaySuccessGate.isPaySuccessEvidence(event.packageName, text)) {
+                    paySuccessMode = true;
+                } else {
+                    return null;
+                }
+            }
         } else if (!ParsedRecord.CH_NOTIFICATION.equals(event.channel)) {
             if (CapturePolicy.excluded(event.className)) return null;
             if (CapturePolicy.billDetail(event.packageName, event.className)
                     && !BillTrigger.settled(BillTrigger.compact(lines))) return null;
+            if (payContainer && !CapturePolicy.allowedScene(event.packageName, event.className)) {
+                String text = BillTrigger.compact(lines);
+                if (!PaySuccessGate.isPaySuccessEvidence(event.packageName, text)) return null;
+                paySuccessMode = true;
+            }
         }
         if (FOREIGN.matcher(joined).find() || HARD_NEGATIVE_STATES.matcher(joined).find()
                 || containsAny(joined, "立即支付", "请确认支付", "待收款", "待对方确认收款", "转账已发起",
@@ -294,6 +327,9 @@ public final class RuleEngine {
         } else if (ParsedRecord.PKG_ALIPAY.equals(event.packageName)) {
             result = parseAlipay(event, lines, joined, isOcr);
         } else return null;
+        if (paySuccessMode) {
+            return PaySuccessGate.matchesPaySuccess(result, lines) ? result : null;
+        }
         return shared && !BillTrigger.matches(result, lines) ? null : result;
     }
 
@@ -323,7 +359,7 @@ public final class RuleEngine {
                 && isBillDetail && containsAny(joined, "微信红包", "红包详情")) {
             return parsePacketBill(event, lines, joined, isOcr);
         }
-        if (isNotif && !WECHAT_NOTIF_ALLOWED.contains(lines.get(0))) return null;
+        if (isNotif && !isWeChatPaymentNotification(lines.get(0), joined)) return null;
         boolean packet = detail || containsAny(joined, "你发的红包", "我发的红包", "微信红包", "发出的红包", "收到的红包", "个红包共", "群红包", "拼手气红包");
         boolean isRedPacketIn = packet && containsAny(joined, "已存入零钱", "已存入你的零钱", "已存入我的零钱",
                 "你领取了", "你已领取", "我领取了", "已收入零钱", "已存入钱包");
@@ -348,7 +384,9 @@ public final class RuleEngine {
             return parsePacket(event, lines, joined, isRedPacketIn, isOcr);
         }
 
-        if (!isBillDetail && !containsAny(joined, "支付成功", "付款成功", "成功支付", "成功付款", "交易成功",
+        boolean isWeChatNotifPay = isNotif && containsAny(joined,
+                "付款金额", "消费金额", "扣费金额", "收款金额", "微信支付凭证", "收款通知", "动账提醒", "扣款凭证", "支付凭证");
+        if (!isBillDetail && !isWeChatNotifPay && !containsAny(joined, "支付成功", "付款成功", "成功支付", "成功付款", "交易成功",
                 "消费成功", "成功扣款", "扣款成功", "已支付", "已付款", "支付完成", "已扣费", "收款成功",
                 "已收款", "收款到账", "已存入零钱", "已收钱", "已到账", "还款成功", "转入成功", "转出成功",
                 "退款成功", "已退款", "退款到账", "已全额退款", "充值成功", "提现成功", "支付支出", "消费支出")) return null;

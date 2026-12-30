@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * FlowLedger-aligned NotificationListenerService fallback channel.
@@ -19,6 +20,7 @@ import java.util.Set;
  */
 public final class AutobkNotificationListener extends NotificationListenerService {
     private static final Set<String> SEEN_TOKENS = new LinkedHashSet<String>();
+    private static final Pattern HAS_DIGIT = Pattern.compile("\\d");
     private static volatile boolean connected;
 
     public static boolean isConnected() {
@@ -80,8 +82,10 @@ public final class AutobkNotificationListener extends NotificationListenerServic
         ParsedRecord record = engine.parseNotification(pkg, title, body, System.currentTimeMillis(), whitelist);
         AutobkStore store = new AutobkStore(this);
         if (record == null) {
-            if (cfg.isDebugLogEnabled() && (title.contains("支付") || title.contains("收款") || title.contains("支付宝"))) {
-                store.log("NOTIFY_MISS");
+            if (cfg.isDebugLogEnabled() && (title.contains("支付") || title.contains("收款")
+                    || title.contains("支付宝") || title.contains("服务通知")
+                    || body.contains("动账") || body.contains("花呗") || body.contains("余额宝"))) {
+                store.log(HAS_DIGIT.matcher(title + body).find() ? "NOTIFY_MISS" : "NOTIFY_NO_AMOUNT");
             }
             return;
         }

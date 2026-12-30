@@ -1256,144 +1256,183 @@ article.entry .keyboard button {
   border-top: 1px solid var(--line);
 }
 
-/* ==================== v1.0.1 Multi-Color Proportional Budget Bar + Charge Motion ==================== */
+/* ==================== 24-Segment Stepped Water-Level Budget Bar ==================== */
 .budget {
   position: relative;
   width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin: 15px 0 2px;
-  border-radius: 15px;
+  display: block;
+  margin: 15px 0 4px;
+  padding: 12px 14px 13px;
+  border-radius: 19px;
   overflow: hidden;
+  text-align: left;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 0;
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--b-ring, rgba(255, 255, 255, 0.58));
+  -webkit-mask: none;
+  mask: none;
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s ease;
+}
+.dark .budget {
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--b-ring, rgba(255, 255, 255, 0.09));
+}
+section .budget {
+  margin: 10px 0 4px;
+  background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px var(--b-ring, var(--line));
+}
+.budget span,
+.dark .budget span,
+.budget span + span,
+.budget span:first-child,
+.dark .budget span:first-child {
+  background: transparent;
+  border: 0;
   padding: 0;
-  border: 1px solid var(--b-border, var(--line));
-  background: var(--b-bg, var(--glass));
-  -webkit-mask: radial-gradient(circle at left, transparent 5.5px, #000 6.2px);
+  min-width: 0;
+  flex: initial;
+  color: inherit;
+  text-align: inherit;
+  font-size: inherit;
 }
-.budgetTrack {
-  position: absolute;
-  inset: 0;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0 !important;
-  background: transparent !important;
-  border: 0 !important;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 0;
+.budget small,
+.budget span:first-child small,
+.dark .budget span:first-child small {
+  display: inline;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--muted);
 }
-.budgetFill {
-  display: block;
-  position: absolute;
-  inset: 0;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  transform-origin: left center;
-  background: var(--b-fill, transparent);
-  box-shadow: inset -2px 0 0 var(--b-edge, transparent);
-  will-change: transform;
+.budget .budgetTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
 }
-.budgetSheen {
-  display: block;
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 42%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.48), transparent);
-  transform: translate3d(-120%, 0, 0);
-  opacity: 0;
-  will-change: transform, opacity;
-}
-.budget .budgetCol {
-  position: relative;
-  z-index: 2;
-  flex: none !important;
-  background: transparent !important;
-  border: 0 !important;
-  padding: 11px 14px !important;
-  color: var(--b-ink, var(--ink)) !important;
-}
-.budget .budgetLeft {
-  text-align: left !important;
-}
-.budget .budgetRight {
-  text-align: right !important;
-}
-.budget .budgetCol small {
-  font-size: 11.5px;
-  color: var(--b-sub, var(--muted)) !important;
-  margin-bottom: 2px;
-  font-weight: 500;
-}
-.budget .budgetCol b {
-  font-size: clamp(14px, 4.1vw, 17px);
-  display: block;
+.budget .budgetTopLeft,
+.budget .budgetTopRight {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   white-space: nowrap;
 }
+.budget .budgetPct {
+  font-size: 15.5px;
+  font-weight: 750;
+  letter-spacing: -0.2px;
+  color: var(--b-accent, var(--ink));
+}
+.budget .budgetTag {
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--b-accent, var(--muted));
+}
+.budget-unset .budgetPct {
+  color: var(--ink);
+  font-size: 14.5px;
+}
+.budget-unset .budgetTag {
+  color: var(--muted);
+  font-weight: 450;
+}
+.budget .budgetRemain {
+  font-size: clamp(14px, 4vw, 16px);
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  color: var(--ink);
+}
+.budget-over .budgetRemain {
+  color: var(--b-accent);
+}
+.budget .budgetSegs {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 3px;
+  height: 16px;
+  align-items: end;
+  pointer-events: none;
+}
+.budgetSeg {
+  display: block;
+  height: 11px;
+  border-radius: 3.5px;
+  background: var(--line);
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+}
+.budgetSeg.is-on.z-safe {
+  background: rgba(28, 142, 100, 0.78);
+}
+.budgetSeg.is-on.z-warn {
+  background: rgba(218, 128, 28, 0.84);
+}
+.budgetSeg.is-on.z-over {
+  background: rgba(206, 62, 56, 0.9);
+}
+.budgetSeg.is-tip {
+  height: 16px;
+  background: var(--b-accent) !important;
+  box-shadow: 0 2px 7px var(--b-glow, transparent);
+}
+.dark .budgetSeg {
+  background: rgba(255, 255, 255, 0.1);
+}
+.dark .budgetSeg.is-on.z-safe {
+  background: rgba(79, 209, 151, 0.82);
+}
+.dark .budgetSeg.is-on.z-warn {
+  background: rgba(244, 185, 82, 0.86);
+}
+.dark .budgetSeg.is-on.z-over {
+  background: rgba(243, 122, 114, 0.92);
+}
 .budget-unset {
-  --b-bg: var(--glass);
-  --b-fill: transparent;
-  --b-ink: var(--ink);
-  --b-sub: var(--muted);
-  --b-border: var(--line);
+  --b-accent: var(--muted);
+  --b-ring: rgba(255, 255, 255, 0.58);
+  --b-glow: transparent;
 }
 .budget-safe {
-  --b-bg: #eefaf3;
-  --b-fill: linear-gradient(90deg, #a7ecc8, #6fdba5);
-  --b-edge: rgba(16, 158, 96, 0.35);
-  --b-ink: #0b4a2d;
-  --b-sub: #1c6442;
-  --b-border: rgba(22, 163, 74, 0.28);
+  --b-accent: #14704f;
+  --b-ring: rgba(20, 112, 79, 0.16);
+  --b-glow: rgba(20, 112, 79, 0.28);
 }
 .budget-warn {
-  --b-bg: #fff8e6;
-  --b-fill: linear-gradient(90deg, #fde07a, #f9b934);
-  --b-edge: rgba(217, 119, 6, 0.38);
-  --b-ink: #6e300b;
-  --b-sub: #8f420f;
-  --b-border: rgba(245, 158, 11, 0.34);
+  --b-accent: #c06a12;
+  --b-ring: rgba(192, 106, 18, 0.22);
+  --b-glow: rgba(192, 106, 18, 0.3);
 }
 .budget-over {
-  --b-bg: #fef0ee;
-  --b-fill: linear-gradient(90deg, #fca5a5, #f56c6c);
-  --b-edge: rgba(220, 38, 38, 0.4);
-  --b-ink: #721717;
-  --b-sub: #941b1b;
-  --b-border: rgba(239, 68, 68, 0.36);
+  --b-accent: #c83b36;
+  --b-ring: rgba(200, 59, 54, 0.24);
+  --b-glow: rgba(200, 59, 54, 0.32);
+}
+.dark .budget-unset {
+  --b-ring: rgba(255, 255, 255, 0.09);
 }
 .dark .budget-safe {
-  --b-bg: rgba(16, 185, 129, 0.14);
-  --b-fill: linear-gradient(90deg, rgba(16, 185, 129, 0.38), rgba(52, 211, 153, 0.52));
-  --b-edge: rgba(110, 231, 183, 0.45);
-  --b-ink: #d1fae5;
-  --b-sub: #86efac;
-  --b-border: rgba(52, 211, 153, 0.3);
+  --b-accent: #4fd197;
+  --b-ring: rgba(79, 209, 151, 0.22);
+  --b-glow: rgba(79, 209, 151, 0.38);
 }
 .dark .budget-warn {
-  --b-bg: rgba(245, 158, 11, 0.15);
-  --b-fill: linear-gradient(90deg, rgba(245, 158, 11, 0.4), rgba(251, 191, 36, 0.54));
-  --b-edge: rgba(253, 224, 71, 0.45);
-  --b-ink: #fef3c7;
-  --b-sub: #fcd34d;
-  --b-border: rgba(251, 191, 36, 0.34);
+  --b-accent: #f4b952;
+  --b-ring: rgba(244, 185, 82, 0.26);
+  --b-glow: rgba(244, 185, 82, 0.4);
 }
 .dark .budget-over {
-  --b-bg: rgba(239, 68, 68, 0.17);
-  --b-fill: linear-gradient(90deg, rgba(239, 68, 68, 0.46), rgba(248, 113, 113, 0.6));
-  --b-edge: rgba(252, 165, 165, 0.5);
-  --b-ink: #fee2e2;
-  --b-sub: #fca5a5;
-  --b-border: rgba(248, 113, 113, 0.38);
+  --b-accent: #f37a72;
+  --b-ring: rgba(243, 122, 114, 0.28);
+  --b-glow: rgba(243, 122, 114, 0.42);
 }
 
 /* ==================== v1.0.1 Cungen 1:1 Entry, Pickers & Category Manager ==================== */
