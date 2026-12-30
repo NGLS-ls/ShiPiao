@@ -126,6 +126,14 @@ public final class DedupCache {
         if (e2 != null) e2.settled = true;
     }
 
+    /** Records an authoritative tradeNo reconciled from a follow-up bill detail so repeat opens skip immediately. */
+    public synchronized void recordTradeNo(ParsedRecord record, long now) {
+        if (record == null || record.tradeNo.isEmpty()) return;
+        String tKey = record.dedupKey();
+        tradeNos.remove(tKey);
+        tradeNos.put(tKey, Long.valueOf(now));
+    }
+
     public synchronized void clear() {
         tradeNos.clear();
         keys.clear();

@@ -98,7 +98,9 @@ final class PaySuccessGate {
                 || name.contains("offlinecoinpurse")
                 || name.contains("walletpay")
                 || name.contains("walletorder")
-                || name.contains("remittance");
+                || name.contains("remittance")
+                || name.contains("orderhandler")
+                || name.contains("wxpayentry");
     }
 
     static boolean isCheckoutOrSensitive(String compact) {

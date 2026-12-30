@@ -288,6 +288,26 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
     }
 
+    private void updatePayProvenance(String pkg, String cls, AutobkConfig cfg) {
+        long now = SystemClock.uptimeMillis();
+        if (ParsedRecord.PKG_WECHAT.equals(pkg)) {
+            if (WechatBillRoute.SERVICES.equals(cls) || WechatBillRoute.BALANCE.equals(cls)
+                    || WechatBillRoute.LQT.equals(cls)) {
+                payGate.reset();
+                return;
+            }
+            if (PaySuccessGate.isWeChatPayProvenance(false, pkg, cls)) {
+                boolean wasArmed = payGate.isArmed(now);
+                payGate.arm(now);
+                if (!wasArmed && cfg.isDebugLogEnabled()) trace("PAY_ARMED");
+                return;
+            }
+        }
+        if (CapturePolicy.payResultContainer(pkg, cls)) {
+            armPayGateIfProvenance(pkg, cls, cfg);
+        }
+    }
+
     private void armPayGateIfProvenance(String pkg, String cls, AutobkConfig cfg) {
         long now = SystemClock.uptimeMillis();
         boolean arm = false;
@@ -425,10 +445,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 cls = scene;
             }
             boolean isPayScene = CapturePolicy.payResultContainer(pkg, cls);
+            updatePayProvenance(pkg, cls, cfg);
             if (!isPayScene) {
                 maybeFlushDeferredPayOverlay();
-            } else {
-                armPayGateIfProvenance(pkg, cls, cfg);
             }
             if ((!CapturePolicy.allowedScene(pkg, cls) && !CapturePolicy.sharedBillContainer(pkg, cls) && !isPayScene)
                     || event.getWindowId() < 0) {
@@ -503,7 +522,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (packet) packetEventUptime = eventTime;
             else billEventUptime = eventTime;
             if (cfg.isDebugLogEnabled()) trace(packet ? "PACKET_OPEN"
-                    : sharedBill() ? "BILL_CONTAINER" : "BILL_OPEN");
+                    : sharedBill() ? "BILL_CONTAINER"
+                    : (payContainer() && !CapturePolicy.billDetail(foreground, scene)) ? "PAY_OPEN" : "BILL_OPEN");
             long ticket = generation;
             for (long delay : packet ? PACKET_RECHECK_MS : DETAIL_RECHECK_MS) {
                 mainHandler.postDelayed(() -> readDetail(ticket), delay);
