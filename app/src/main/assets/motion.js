@@ -193,39 +193,23 @@ function animateMoreData(root = page) {
 function animateBudgetCharge(root = page, force = true) {
   if (!force || reduced() || !root || typeof root.querySelectorAll !== 'function') return;
   root.querySelectorAll('.budget').forEach((el) => {
-    const fill = el.querySelector('.budgetFill');
-    const sheen = el.querySelector('.budgetSheen');
-    const ratio = Number(fill?.dataset.ratio || 0);
-    if (fill && ratio > 0.001) {
-      fill.animate(
+    const activeSegs = el.querySelectorAll('.budgetSeg.is-on');
+    activeSegs.forEach((seg, idx) => {
+      const isTip = seg.classList.contains('is-tip');
+      seg.animate(
         [
-          { transform: 'scaleX(0.01)', opacity: 0.65 },
-          { transform: `scaleX(${Math.min(1, ratio * 1.03).toFixed(4)})`, opacity: 1, offset: 0.78 },
-          { transform: `scaleX(${ratio.toFixed(4)})`, opacity: 1 },
+          { transform: 'scaleY(0.18)', opacity: 0.25 },
+          { transform: isTip ? 'scaleY(1.22)' : 'scaleY(1.08)', opacity: 1, offset: 0.7 },
+          { transform: 'scaleY(1)', opacity: 1 },
         ],
         {
-          duration: 580,
-          delay: 60,
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          duration: 320,
+          delay: 40 + idx * 14,
+          easing: 'cubic-bezier(0.22, 1.15, 0.36, 1)',
           fill: 'backwards',
         },
       );
-    }
-    if (sheen && ratio > 0.04) {
-      sheen.animate(
-        [
-          { transform: 'translate3d(-110%, 0, 0)', opacity: 0 },
-          { transform: 'translate3d(20%, 0, 0)', opacity: 0.55, offset: 0.45 },
-          { transform: 'translate3d(220%, 0, 0)', opacity: 0 },
-        ],
-        {
-          duration: 640,
-          delay: 140,
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-          fill: 'both',
-        },
-      );
-    }
+    });
   });
 }
 
