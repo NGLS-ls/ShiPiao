@@ -51,6 +51,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private int windowId = -1;
     private String foreground = "", scene = "";
     private String lastTrackedPkg = "", lastTrackedCls = "";
+    private int suspendedPayWindowId = -1;
+    private String suspendedPayPkg = "", suspendedPayScene = "";
+    private long suspendedPayUntilUptime;
     private ParsedRecord deferredPayRecord;
     private long deferredPayUntilUptime;
     private long lastNodeParseMs;
@@ -192,6 +195,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (walletWatch != null) walletWatch.stop();
         serviceActive = false;
         instance = null;
+        clearSuspendedPay();
         resetWindow();
         ConfirmOverlayManager.dismissOverlay();
         new AutobkStore(this).log("SERVICE_DISCONNECTED");
@@ -204,6 +208,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (walletWatch != null) walletWatch.stop();
         serviceActive = false;
         instance = null;
+        clearSuspendedPay();
         resetWindow();
         ConfirmOverlayManager.dismissOverlay();
         ocrExecutor.shutdownNow();
@@ -213,6 +218,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         if (walletWatch != null) walletWatch.stop();
+        clearSuspendedPay();
         resetWindow();
     }
 
@@ -358,8 +364,73 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }, 220L);
     }
 
+    private void clearSuspendedPay() {
+        suspendedPayWindowId = -1;
+        suspendedPayPkg = suspendedPayScene = "";
+        suspendedPayUntilUptime = 0L;
+    }
+
+    private boolean isSuspendedPayWindowActive() {
+        if (suspendedPayWindowId < 0 || suspendedPayPkg.isEmpty()) return false;
+        List<AccessibilityWindowInfo> windows = getWindows();
+        if (windows == null) return false;
+        boolean found = false;
+        boolean blocked = false;
+        for (AccessibilityWindowInfo w : windows) {
+            if (w == null) continue;
+            try {
+                int type = w.getType();
+                if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    blocked = true;
+                } else if (type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    if (w.getId() == suspendedPayWindowId && w.isActive()) {
+                        AccessibilityNodeInfo root = null;
+                        try {
+                            root = w.getRoot();
+                            if (root == null || root.getPackageName() == null
+                                    || suspendedPayPkg.contentEquals(root.getPackageName())) {
+                                found = true;
+                            }
+                        } catch (RuntimeException ignored) {
+                            found = true;
+                        } finally {
+                            if (root != null) root.recycle();
+                        }
+                    } else if (w.isActive() || w.isFocused()) {
+                        blocked = true;
+                    }
+                }
+            } finally {
+                try { w.recycle(); } catch (Throwable ignored) {}
+            }
+        }
+        return found && !blocked;
+    }
+
+    private boolean resumeSuspendedPay(long eventTime, AutobkConfig cfg) {
+        if (suspendedPayWindowId < 0 || suspendedPayPkg.isEmpty() || suspendedPayScene.isEmpty()) return false;
+        long now = SystemClock.uptimeMillis();
+        if (now > suspendedPayUntilUptime || !payGate.isArmed(now)
+                || !cfg.getWhitelistPackages().contains(suspendedPayPkg) || !cfg.trusted(suspendedPayPkg)) {
+            clearSuspendedPay();
+            return false;
+        }
+        resetWindow();
+        foreground = suspendedPayPkg;
+        scene = suspendedPayScene;
+        windowId = suspendedPayWindowId;
+        clearSuspendedPay();
+        payGate.clearSensitive();
+        if (cfg.isDebugLogEnabled()) trace("PAY_RESUMED");
+        startDetail(eventTime > 0 ? eventTime : now, cfg);
+        long ticket = generation;
+        mainHandler.postDelayed(() -> readDetail(ticket), PaySuccessGate.SENSITIVE_COOLDOWN_MS);
+        return true;
+    }
+
     private void applyWhitelistConfig() {
         if (walletWatch != null) walletWatch.stop();
+        clearSuspendedPay();
         resetWindow();
         AutobkConfig cfg = new AutobkConfig(this);
         Set<String> apps = new java.util.HashSet<>(cfg.getWhitelistPackages());
@@ -388,8 +459,18 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (!serviceActive || event == null) return;
-        // System window metadata is only useful for invalidating an existing visit.
+        // System window metadata is only useful for invalidating an existing visit
+        // or re-binding an underlying pay container after a password/loading dialog closes.
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (windowId < 0 && suspendedPayWindowId >= 0) {
+                long now = SystemClock.uptimeMillis();
+                if (now > suspendedPayUntilUptime || !payGate.isArmed(now)) {
+                    clearSuspendedPay();
+                } else if (!locked() && !ConfirmOverlayManager.isShowing() && isSuspendedPayWindowActive()) {
+                    resumeSuspendedPay(event.getEventTime(), new AutobkConfig(this));
+                }
+                return;
+            }
             if (windowId < 0 || event.getWindowId() != windowId || !CapturePolicy.billDetail(foreground, scene)) return;
             if ((event.getWindowChanges() & AccessibilityEvent.WINDOWS_CHANGE_REMOVED) != 0) resetWindow();
             else if ((event.getWindowChanges() & AccessibilityEvent.WINDOWS_CHANGE_TITLE) != 0) {
@@ -405,6 +486,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         // Keep the framework timeout at zero: a subsequent pane event can otherwise
         // replace the Activity event. Throttle content locally before querying the signer.
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (windowId < 0 && suspendedPayWindowId >= 0 && event.getWindowId() == suspendedPayWindowId
+                    && suspendedPayPkg.equals(pkg)) {
+                AutobkConfig cfg = new AutobkConfig(this);
+                if (!resumeSuspendedPay(event.getEventTime(), cfg)) return;
+            }
             if (windowId < 0 || windowId != event.getWindowId() || !foreground.equals(pkg)) return;
             long interval = (sharedBill() || payContainer()) && !rejectedContainer && lastHit.isEmpty()
                     ? BILL_QUIET_MS : NODE_PARSE_COOLDOWN_MS;
@@ -439,6 +525,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
                 walletWatch.onScene(cls);
             }
+            if (windowId < 0 && suspendedPayWindowId >= 0 && event.getWindowId() == suspendedPayWindowId
+                    && suspendedPayPkg.equals(pkg) && CapturePolicy.paneUpdate(cls)) {
+                if (resumeSuspendedPay(event.getEventTime(), cfg)) {
+                    cls = scene;
+                }
+            }
             if (windowId >= 0 && windowId == event.getWindowId() && foreground.equals(pkg)
                     && (CapturePolicy.paneUpdate(cls) || (sharedBill() && "android.webkit.WebView".equals(cls)))) {
                 if (!sharedBill() && !payContainer()) return;
@@ -451,14 +543,32 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             }
             if ((!CapturePolicy.allowedScene(pkg, cls) && !CapturePolicy.sharedBillContainer(pkg, cls) && !isPayScene)
                     || event.getWindowId() < 0) {
+                long now = SystemClock.uptimeMillis();
+                // Transient password / biometric / loading dialog over an active pay container:
+                // pause capture with 0 screenshots, but remember the underlying window to re-bind on dismiss!
+                if (payContainer() && windowId >= 0 && lastHit.isEmpty()
+                        && foreground.equals(pkg) && PaySuccessGate.isTransientPayOverlay(cls)
+                        && payGate.isArmed(now)) {
+                    suspendedPayWindowId = windowId;
+                    suspendedPayPkg = foreground;
+                    suspendedPayScene = scene;
+                    suspendedPayUntilUptime = now + 60_000L;
+                    payGate.markSensitive(now);
+                    if (cfg.isDebugLogEnabled()) trace("PAY_DIALOG_PAUSE");
+                    resetWindow();
+                    return;
+                }
+                if (!PaySuccessGate.isTransientPayOverlay(cls)) {
+                    clearSuspendedPay();
+                }
                 // On Android 12 devices (e.g., vivo V1981A) where WeChat hides pay-result windows (windowId < 0),
                 // delegate guarded WechatPaySuccessLayout OCR to WechatBillWatch when payGate is armed.
                 if (isPayScene && event.getWindowId() < 0 && ParsedRecord.PKG_WECHAT.equals(pkg)
-                        && payGate.isArmed(SystemClock.uptimeMillis()) && cfg.walletCompat()) {
+                        && payGate.isArmed(now) && cfg.walletCompat()) {
                     if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
                     walletWatch.onPaySuccessCandidate(cls);
                 }
-                if (!CapturePolicy.paneUpdate(cls)) {
+                if (!CapturePolicy.paneUpdate(cls) && !PaySuccessGate.isTransientPayOverlay(cls)) {
                     lastTrackedPkg = pkg;
                     lastTrackedCls = cls;
                 }
@@ -724,10 +834,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         String key = bill ? BillTrigger.visitKey(r) : r.dedupKey();
         if (lastHit.equals(key)) return;
         if (bill && ConfirmOverlayManager.isShowing()) return;
+        clearSuspendedPay();
         generation++;
         mainHandler.removeCallbacksAndMessages(null);
         scheduled = false;
-        attempts = 3;
+        attempts = PaySuccessGate.MAX_PAY_ATTEMPTS;
         manualBill = false;
         if (bill && !lastHit.isEmpty()) billEventUptime = SystemClock.uptimeMillis();
         lastHit = key;
@@ -865,8 +976,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (!valid(ticket)) { blocked(ticket); return; }
         if (payOcr && (AutobkOcrEngine.PAY_LOADING.equals(error) || AutobkOcrEngine.PAY_NOT_READY.equals(error))) {
             if (new AutobkConfig(this).isDebugLogEnabled()) trace("PAY_OCR_READY");
-            if (attempts < 3 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
-                schedule(ticket, AutobkOcrEngine.PAY_LOADING.equals(error) ? 550 : 750);
+            long nextDelay = PaySuccessGate.payRetryDelayMs(attempts, AutobkOcrEngine.PAY_LOADING.equals(error));
+            if (nextDelay >= 0 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
+                schedule(ticket, nextDelay);
             }
             return;
         }
@@ -888,7 +1000,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         if (payOcr && PaySuccessGate.isNonPayPage(compact)) {
-            attempts = 3;
+            attempts = PaySuccessGate.MAX_PAY_ATTEMPTS;
             return;
         }
         AutobkConfig config = new AutobkConfig(this);
@@ -913,8 +1025,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         else if (packet) retryPacket(ticket, android.text.TextUtils.join("", lines)
                 .replaceAll("\\s+", "").contains("红包"));
         else if (payOcr) {
-            if (attempts < 3 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
-                schedule(ticket, 750);
+            long nextDelay = PaySuccessGate.payRetryDelayMs(attempts, false);
+            if (nextDelay >= 0 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
+                schedule(ticket, nextDelay);
             }
         } else if (attempts < 2) {
             boolean loading = android.text.TextUtils.join(" ", lines)

@@ -384,6 +384,19 @@ public final class BillTriggerTest {
         check(PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, "com.tencent.mm.plugin.wallet_index.ui.OrderHandlerUI"), "OrderHandlerUI is pay provenance");
         check(PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, "com.tencent.mm.plugin.base.stub.WXPayEntryActivity"), "WXPayEntryActivity is pay provenance");
 
+        // Transient pay overlay detection (password/biometric/loading dialogs) & extended retry backoff
+        check(PaySuccessGate.isTransientPayOverlay("android.app.Dialog"), "android Dialog is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.base.p"), "WeChat loading spinner is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.widget.a.j"), "WeChat widget dialog is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.plugin.wallet_core.ui.WalletCheckPwdUI"), "WeChat pwd UI is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.plugin.flash.FaceFlashUI"), "WeChat face UI is transient overlay");
+        check(!PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.LauncherUI"), "LauncherUI is not transient overlay");
+        check(!PaySuccessGate.isTransientPayOverlay(WechatBillRoute.SERVICES), "MallIndexUIv2 is not transient overlay");
+        check(!PaySuccessGate.isTransientPayOverlay(WechatBillRoute.WEB), "MMWebViewUI is not transient overlay");
+        check(PaySuccessGate.payRetryDelayMs(1, false) == 420L, "retry #1 delay");
+        check(PaySuccessGate.payRetryDelayMs(5, false) == 1200L, "retry #5 delay still active");
+        check(PaySuccessGate.payRetryDelayMs(PaySuccessGate.MAX_PAY_ATTEMPTS, false) == -1L, "stops at MAX_PAY_ATTEMPTS");
+
         // CapturePolicy invariants preserved while payResultContainer covers WeChat + Alipay pay screens
         check(!CapturePolicy.allowScreenshot(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity"),
                 "UIPageFragmentActivity unconditional screenshot stays false");
