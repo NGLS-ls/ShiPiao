@@ -339,6 +339,26 @@ public final class BillTriggerTest {
             ParsedRecord billLater = parse(PKG_WECHAT, WX, CH_OCR, billAtNextMin, payMs + 35_000L);
             check(billLater != null && billLater.amountFen == 1850, "bill detail 3s later across minute boundary");
             check(LedgerCodec.hasSimilar(file, billLater, 10_000L), "cross-channel :58->:01 dedup");
+
+            // Real V1981A scenario: device clock +50s ahead of WeChat server + different merchant label on bill detail!
+            java.util.Calendar cal2 = java.util.Calendar.getInstance();
+            cal2.set(2026, java.util.Calendar.DECEMBER, 28, 15, 10, 53);
+            cal2.set(java.util.Calendar.MILLISECOND, 0);
+            long driftedPayMs = cal2.getTimeInMillis();
+            ParsedRecord wxPayDrifted = parse(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity",
+                    CH_OCR, "支付成功|瑞幸小店|¥22.50", driftedPayMs);
+            check(wxPayDrifted != null && wxPayDrifted.amountFen == 2250, "drifted WeChat pay-success");
+            check(LedgerCodec.appendRecordToFile(file, wxPayDrifted, true).success, "save drifted pay-success");
+            String wxBillServerTime = "瑞幸咖啡旗舰店|-22.50|当前状态|支付成功|商品|拿铁|支付时间|2026-12-28 15:10:00|支付方式|零钱|交易单号|42000011112222333399";
+            ParsedRecord wxBillDrifted = parse(PKG_WECHAT, WX, CH_OCR, wxBillServerTime, driftedPayMs + 13_000L);
+            check(wxBillDrifted != null && wxBillDrifted.amountFen == 2250, "bill detail with 53s clock skew");
+            check(LedgerCodec.hasSimilar(file, wxBillDrifted, 10_000L), "hasSimilar catches 53s clock skew");
+            check(LedgerCodec.reconcileBookedBill(file, wxBillDrifted), "reconciles and backfills tradeNo");
+            check(LedgerCodec.reconcileBookedBill(file, wxBillDrifted), "re-open matches backfilled exact tradeNo");
+            // A distinct second purchase of the same amount with a DIFFERENT tradeNo must NOT be swallowed!
+            String wxBillSecond = wxBillServerTime.replace("42000011112222333399", "42000099998888777766");
+            ParsedRecord wxBill2 = parse(PKG_WECHAT, WX, CH_OCR, wxBillSecond, driftedPayMs + 25_000L);
+            check(!LedgerCodec.reconcileBookedBill(file, wxBill2), "distinct tradeNo not swallowed after backfill");
         } finally {
             file.delete();
             new File(file+".autobk.bak").delete();

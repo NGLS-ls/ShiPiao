@@ -376,10 +376,20 @@ public final class LedgerCodec {
             if (image && Boolean.TRUE.equals(txn.get("datedImage"))) return false;
         }
         // Cross-channel minute-boundary dedup (e.g., pay-success at :58 without tradeNo vs
-        // bill detail or notification at :01 with tradeNo). Strict <=15s so distinct purchases 60s apart never collide.
+        // bill detail or notification at :01 with tradeNo). Strict <=15s for dated bills so distinct
+        // purchases 60s apart never collide; live pay-success records (priorTime ~= priorCapturedAt,
+        // no tradeNo) tolerate up to +/-120s device-vs-server clock drift against a dated bill detail.
         if ((liveDetail || liveNotify) && sameCore && (record.tradeNo.isEmpty() || priorNo.isEmpty())) {
             long priorTimeMs = parseIsoMs(txn.get("time"));
+            long priorCapMs = txn.get("capturedAtMs") instanceof Number ? ((Number) txn.get("capturedAtMs")).longValue() : -1L;
             if (priorTimeMs > 0 && Math.abs(record.timestampMs - priorTimeMs) <= 15_000L) {
+                return true;
+            }
+            boolean priorWasLivePaySuccess = priorNo.isEmpty() && priorTimeMs > 0 && priorCapMs > 0
+                    && Math.abs(priorTimeMs - priorCapMs) <= 2_000L;
+            boolean incomingIsDatedDetail = !record.tradeNo.isEmpty() && record.timestampMs != record.capturedAtMs;
+            if (priorWasLivePaySuccess && incomingIsDatedDetail
+                    && Math.abs(record.timestampMs - priorCapMs) <= 120_000L) {
                 return true;
             }
         }
@@ -418,6 +428,76 @@ public final class LedgerCodec {
         for (Object row : (List<?>) rows)
             if (row instanceof Map && similar((Map<?, ?>)row, record, windowMs)) return true;
         return false;
+    }
+
+    /**
+     * Checks whether a dated bill-detail record (with authoritative tradeNo) already exists in the
+     * ledger either by exact tradeNo, or by matching a recently saved live pay-success transaction
+     * (no tradeNo, time ~= capturedAtMs, same source/kind/currency/amount within +/-120s clock drift).
+     * When matched against a saved pay-success entry, atomically backfills its tradeNo so future
+     * bill opens match by exact ID and distinct follow-up purchases never collide with it.
+     */
+    @SuppressWarnings("unchecked")
+    public static boolean reconcileBookedBill(File ledgerFile, ParsedRecord record) {
+        if (ledgerFile == null || !ledgerFile.exists() || record == null || record.tradeNo.isEmpty()) {
+            return false;
+        }
+        boolean incomingIsDated = record.timestampMs != record.capturedAtMs;
+        synchronized (lockFor(ledgerFile)) {
+            try {
+                String original = readUtf8(ledgerFile);
+                Map<String, Object> doc = MiniJson.parseObject(original);
+                if (validateSchema(doc) != null) return false;
+                List<Object> txns = (List<Object>) doc.get("txns");
+                Map<String, Object> bestPayMatch = null;
+                long bestDelta = Long.MAX_VALUE;
+
+                for (Object item : txns) {
+                    if (!(item instanceof Map)) continue;
+                    Map<String, Object> old = (Map<String, Object>) item;
+                    boolean sameSource = record.sourcePkg.equals(old.get("sourcePkg"))
+                            || (old.get("sourcePkg") == null && record.sourceName.equals(old.get("source")));
+                    if (!sameSource) continue;
+                    Object kind = old.get("eventKind");
+                    if (kind == null) kind = "refund".equals(old.get("category")) ? "refund" : old.get("type");
+                    if (!record.eventKind().equals(kind)) continue;
+
+                    String priorNo = old.get("tradeNo") instanceof String ? (String) old.get("tradeNo") : "";
+                    if (record.tradeNo.equals(priorNo)) {
+                        return true;
+                    }
+                    if (!incomingIsDated || !priorNo.isEmpty()) continue;
+                    if (!record.currency.equals(old.get("currency"))) continue;
+                    if (!(old.get("amount") instanceof Number)
+                            || Math.round(((Number) old.get("amount")).doubleValue() * 100) != record.amountFen) {
+                        continue;
+                    }
+                    long priorTimeMs = parseIsoMs(old.get("time"));
+                    long priorCapMs = old.get("capturedAtMs") instanceof Number
+                            ? ((Number) old.get("capturedAtMs")).longValue() : -1L;
+                    if (priorTimeMs <= 0 || priorCapMs <= 0 || Math.abs(priorTimeMs - priorCapMs) > 2_000L) {
+                        continue;
+                    }
+                    long delta = Math.abs(record.timestampMs - priorCapMs);
+                    if (delta <= 120_000L && delta < bestDelta) {
+                        bestDelta = delta;
+                        bestPayMatch = old;
+                    }
+                }
+
+                if (bestPayMatch == null) return false;
+                bestPayMatch.put("tradeNo", record.tradeNo);
+                String updated = MiniJson.stringify(doc);
+                Map<String, Object> verify = MiniJson.parseObject(updated);
+                if (validateSchema(verify) != null) return true;
+                File backup = new File(ledgerFile.getParentFile(), ledgerFile.getName() + ".autobk.bak");
+                writeUtf8Atomic(backup, original);
+                writeUtf8Atomic(ledgerFile, updated);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
     }
 
     @SuppressWarnings("unchecked")
