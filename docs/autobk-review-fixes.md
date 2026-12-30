@@ -1,5 +1,24 @@
 # 自动记账修复与验证记录
 
+## 微信与支付宝支付完成页前置识别 + 通知监听增强（账单详情保留兜底）
+
+### 背景与设计
+- 原有识别点主要落在手动点开「账单详情」，且微信 8.0.81（`UIPageFragmentActivity` / `WalletOfflineCoinPurseUI`）与支付宝 12.12（`MspContainerActivity` / `FlyBirdWindowActivity` / `XRiverActivity`）的支付完成页因安全容器拦截、同窗口密码→成功翻转未恢复及规则强依赖 `账单详情`/`支付时间` 未被前置命中；通知通道也因微信标题带条数/「服务通知」、支付宝短模板（「动账提醒」「花呗消费」「余额宝支出」）及 `AMOUNT_NOISE_LINE` 误将「余额宝」当成「余额」过滤而命中率偏低。
+- **架构升级（零新增敏感权限）**：
+  1. **状态机与隐私红线（`PaySuccessGate` + `CapturePolicy.payResultContainer`）**：引入纯 JVM 收银台→支付完成翻转状态机（90 秒支付上下文 Armed TTL + 密码/收银台消失后 350ms 静默冷却）；同窗口遇到密码/指纹/确认付款时不永久杀掉复查，而是立即中止截屏并在敏感线索消失后自动恢复；严格保持 `CapturePolicy.allowScreenshot(PKG_WECHAT, "UIPageFragmentActivity") == false` 与 `excluded()` 不变，且普通「服务 → 钱包」路径不激活支付态。
+  2. **5ms 微信支付成功页几何预过滤（`WechatPaySuccessLayout` + `AutobkOcrEngine.recognizePaySuccess`）**：360px 缩略图 5ms 级校验居中 `#07C160` 绿勾头部 + 居中粗体主金额（兼容暗黑模式与折叠屏居中列），对「服务页 `MallIndexUIv2` 全宽绿卡 / 钱包首页黄币 / 密码输入弹窗」零 OCR 直接拒识（`PAY_NOT_READY`）；命中后仅对头部、商户、主金额与少量详情行做裁剪识别 + 低置信度主金额微精读；支付宝支付完成页走 `736px` 轻量快速检测。
+  3. **支付保护页悬浮窗降级延迟弹出（`ConfirmOverlayManager` + `AutobkAccessibilityService`）**：若厂商支付保护页屏蔽悬浮窗，先发通知兜底，并缓存 30 秒待确认记录，用户点「完成」离开支付容器后（若尚未通过通知处理）自动补弹核对卡。
+  4. **Android 12 无窗口兼容接力（`WechatBillWatch.onPaySuccessCandidate`）**：在 `vivo` 等隐藏微信应用窗口（`windowId == -1`）的机型上，若支付上下文已激活，由 `WechatBillWatch` 经 `UsageStatsManager` 核验前台仍为微信支付容器后，以 `WechatPaySuccessLayout` 5ms 预过滤执行短时（最多 3 次）安全识屏。
+  5. **通知监听修复与跨通道去重（`RuleEngine` + `AutobkNotificationListener` + `LedgerCodec`）**：放宽微信通知前缀/计数标题与带官方支付正文线索的「服务通知」（继续严拦好友聊天「张三」与营销推送）；扩展支付宝 `ALIPAY_NOTIF_COMPLETION` 并修正 `余额(?!宝)` 不再误杀「余额宝支出」；新增 `NOTIFY_NO_AMOUNT` 诊断日志提醒用户开启微信/支付宝通知详情显示；`LedgerCodec.similar()` 增加 `±15s` 跨通道秒级容差，防止 `:58` 支付成功与 `:01` 账单详情跨分钟重复入账，同时保留相隔 60 秒的两笔同额消费独立不误合并。
+
+### 自动化验收与基准测试
+- 全量单元测试与回归 `./test.ps1` **100% 通过**：`AutobkUnitTest` 180/180、`RelayHubUpdaterTest` 38/38、`ReviewProbe` 256/256、`BillTriggerTest` 扩充至 **174/174**（新增状态机、来源过滤、支付宝三大容器/微信完成页解析、扩展通知与跨分钟去重用例），全部 JS 语法与回归通过。
+- Gradle 静态分析与构建：`:app:lintDebug` **0 错误**，`:app:assembleDebug` 与 `:app:assembleDebugAndroidTest` 均通过。
+- Android 运行时实测（`medium_phone` 模拟器，含真实 ONNX Runtime PP-OCRv5 端侧模型）：
+  - **`Checks` 全套集成测试**：`PASS`（覆盖 `WechatPaySuccessLayout` 浅色/暗黑/折叠屏正向与 `MallIndexUIv2`/钱包首页/密码页 0-OCR 拦截）。
+  - **`payBench 80`（支付完成页多场景压测）**：微信浅色 20/20、微信暗黑 20/20、微信折叠屏 20/20、支付宝深浅色 20/20，**总准确率 80/80（100.00%）**，负样本拦截 **30/30（100.00%，0 误识）**，`>=1s` 帧数 **0**，耗时 `first/P50/P95/P99/max = 137 / 86 / 234 / 345 / 345 ms`。
+  - **`walletBench 40`（账单详情兜底回归压测）**：**40/40（100.00%）**，负样本拦截 **12/12**，`wrong=0`，耗时 `first/P50/P95/P99/max = 324 / 196 / 324 / 348 / 348 ms`。
+
 ## RMX5010（Android 16 / API 36）微信账单可见窗口兼容修复
 
 ### 根因

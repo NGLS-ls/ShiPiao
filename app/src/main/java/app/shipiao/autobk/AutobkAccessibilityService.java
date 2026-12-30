@@ -37,6 +37,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private static final long DETAIL_REARM_MS = 4000L;
     private static final long[] PACKET_RECHECK_MS = {100, 350, 710, 1250, 2600};
     private static final long[] PACKET_BLOCKED_MS = {90, 170, 380, 850};
+    private static final long[] PAY_RECOVERY_RECHECK_MS = {450, 950, 1650, 2600, 4000};
+    private static final long DEFERRED_PAY_TTL_MS = 30_000L;
     private static final Pattern SENSITIVE_PATTERN = Pattern.compile(
             "密码|指纹|面容|验证码|立即支付|立即付款|确认付款|塞钱进红包");
     private static volatile AutobkAccessibilityService instance;
@@ -44,9 +46,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     private final ExecutorService ocrExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final PaySuccessGate payGate = new PaySuccessGate();
     private volatile long generation;
     private int windowId = -1;
     private String foreground = "", scene = "";
+    private String lastTrackedPkg = "", lastTrackedCls = "";
+    private ParsedRecord deferredPayRecord;
+    private long deferredPayUntilUptime;
     private long lastNodeParseMs;
     private int attempts;
     private boolean scheduled;
@@ -211,11 +217,19 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private boolean isDetail() {
-        return CapturePolicy.packetDetail(scene) || CapturePolicy.billDetail(foreground, scene);
+        return CapturePolicy.packetDetail(scene) || CapturePolicy.billDetail(foreground, scene) || payContainer();
     }
 
     private boolean sharedBill() {
         return CapturePolicy.sharedBillContainer(foreground, scene);
+    }
+
+    private boolean payContainer() {
+        return CapturePolicy.payResultContainer(foreground, scene);
+    }
+
+    private boolean allowPayScreenshot() {
+        return payContainer() && payGate.readyForGuardedOcr(SystemClock.uptimeMillis());
     }
 
     /** Lets WechatBillWatch respect node-level sensitive/blocked/already-handled verdicts
@@ -256,6 +270,72 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         scheduled = false;
         detailRechecks = false;
         attempts = blockOcr ? 2 : 0;
+    }
+
+    /** Pause active capture while checkout/password cues are visible on a shared pay container,
+     *  without permanently killing recovery once the screen flips in-place to "支付成功". */
+    private void pausePaySensitive(long nowUptime) {
+        payGate.markSensitive(nowUptime);
+        manualBill = false;
+        generation++;
+        mainHandler.removeCallbacksAndMessages(null);
+        scheduled = false;
+        detailRechecks = false;
+        attempts = 0;
+        long ticket = generation;
+        for (long delay : PAY_RECOVERY_RECHECK_MS) {
+            mainHandler.postDelayed(() -> readDetail(ticket), delay);
+        }
+    }
+
+    private void armPayGateIfProvenance(String pkg, String cls, AutobkConfig cfg) {
+        long now = SystemClock.uptimeMillis();
+        boolean arm = false;
+        if (ParsedRecord.PKG_ALIPAY.equals(pkg)) {
+            if ("com.alipay.android.msp.ui.views.MspContainerActivity".equals(cls)
+                    || "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity".equals(cls)) {
+                arm = true;
+            }
+        } else if (ParsedRecord.PKG_WECHAT.equals(pkg)) {
+            if ("com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI".equals(cls)
+                    || "com.tencent.mm.plugin.wallet_core.ui.WalletOrderInfoNewUI".equals(cls)
+                    || "com.tencent.mm.plugin.wallet_core.ui.WalletPaidOrderUI".equals(cls)
+                    || "com.tencent.mm.plugin.wallet.pay.ui.WalletPayUI".equals(cls)) {
+                arm = true;
+            } else if ("com.tencent.mm.framework.app.UIPageFragmentActivity".equals(cls)) {
+                boolean fromExternal = !lastTrackedPkg.isEmpty() && !ParsedRecord.PKG_WECHAT.equals(lastTrackedPkg);
+                if (PaySuccessGate.isWeChatPayProvenance(fromExternal, lastTrackedPkg, lastTrackedCls)
+                        || (lastTrackedCls.isEmpty() && lastTrackedPkg.isEmpty())) {
+                    arm = true;
+                }
+            }
+        }
+        if (arm) {
+            boolean wasArmed = payGate.isArmed(now);
+            payGate.arm(now);
+            if (!wasArmed && cfg.isDebugLogEnabled()) trace("PAY_ARMED");
+        }
+    }
+
+    private void maybeFlushDeferredPayOverlay() {
+        if (deferredPayRecord == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (now > deferredPayUntilUptime) {
+            deferredPayRecord = null;
+            deferredPayUntilUptime = 0;
+            return;
+        }
+        if (ConfirmOverlayManager.isShowing() || locked()) return;
+        final ParsedRecord pending = deferredPayRecord;
+        deferredPayRecord = null;
+        deferredPayUntilUptime = 0;
+        mainHandler.postDelayed(() -> {
+            if (!serviceActive || ConfirmOverlayManager.isShowing() || locked()) return;
+            ParsedRecord latest = new AutobkStore(this).findById(pending.id);
+            if (latest != null && ParsedRecord.STATUS_PENDING.equals(latest.status)) {
+                ConfirmOverlayManager.showConfirm(this, latest);
+            }
+        }, 220L);
     }
 
     private void applyWhitelistConfig() {
@@ -306,13 +386,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         // replace the Activity event. Throttle content locally before querying the signer.
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (windowId < 0 || windowId != event.getWindowId() || !foreground.equals(pkg)) return;
-            long interval = sharedBill() && !rejectedContainer && lastHit.isEmpty()
+            long interval = (sharedBill() || payContainer()) && !rejectedContainer && lastHit.isEmpty()
                     ? BILL_QUIET_MS : NODE_PARSE_COOLDOWN_MS;
             long remaining = interval - (SystemClock.elapsedRealtime() - lastNodeParseMs);
-            if (remaining > 0 && !(sharedBill() && (event.isPassword()
+            if (remaining > 0 && !((sharedBill() || payContainer()) && (event.isPassword()
                     || "android.widget.EditText".contentEquals(String.valueOf(event.getClassName()))
                     || (event.getText().size() >= 4 && new AutobkConfig(this).isNodeCaptureEnabled())))) {
-                if ((lastHit.isEmpty() || sharedBill()) && isDetail() && !mainHandler.hasCallbacks(trailingRead))
+                if ((lastHit.isEmpty() || sharedBill() || payContainer()) && isDetail() && !mainHandler.hasCallbacks(trailingRead))
                     mainHandler.postDelayed(trailingRead, remaining);
                 return;
             }
@@ -341,11 +421,28 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             }
             if (windowId >= 0 && windowId == event.getWindowId() && foreground.equals(pkg)
                     && (CapturePolicy.paneUpdate(cls) || (sharedBill() && "android.webkit.WebView".equals(cls)))) {
-                if (!sharedBill()) return;
+                if (!sharedBill() && !payContainer()) return;
                 cls = scene;
             }
-            if ((!CapturePolicy.allowedScene(pkg, cls) && !CapturePolicy.sharedBillContainer(pkg, cls))
+            boolean isPayScene = CapturePolicy.payResultContainer(pkg, cls);
+            if (!isPayScene) {
+                maybeFlushDeferredPayOverlay();
+            } else {
+                armPayGateIfProvenance(pkg, cls, cfg);
+            }
+            if ((!CapturePolicy.allowedScene(pkg, cls) && !CapturePolicy.sharedBillContainer(pkg, cls) && !isPayScene)
                     || event.getWindowId() < 0) {
+                // On Android 12 devices (e.g., vivo V1981A) where WeChat hides pay-result windows (windowId < 0),
+                // delegate guarded WechatPaySuccessLayout OCR to WechatBillWatch when payGate is armed.
+                if (isPayScene && event.getWindowId() < 0 && ParsedRecord.PKG_WECHAT.equals(pkg)
+                        && payGate.isArmed(SystemClock.uptimeMillis()) && cfg.walletCompat()) {
+                    if (walletWatch == null) walletWatch = new WechatBillWatch(this, ocrExecutor);
+                    walletWatch.onPaySuccessCandidate(cls);
+                }
+                if (!CapturePolicy.paneUpdate(cls)) {
+                    lastTrackedPkg = pkg;
+                    lastTrackedCls = cls;
+                }
                 // A recent chat/preview event is a timing hint only, never capture authorization.
                 if (ParsedRecord.PKG_WECHAT.equals(pkg) && (cls.endsWith(".LuckyMoneyNewReceiveUI")
                         || cls.endsWith(".ChattingUI") || cls.endsWith(".LauncherUI")))
@@ -363,18 +460,24 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             // another whitelisted app. Re-arm only an exhausted, unmatched detail.
             boolean retryDetail = detailRechecks && lastHit.isEmpty() && !scheduled
                     && SystemClock.elapsedRealtime() - detailStartedMs > DETAIL_REARM_MS
-                    && (CapturePolicy.packetDetail(cls) || CapturePolicy.billDetail(pkg, cls));
+                    && (CapturePolicy.packetDetail(cls) || CapturePolicy.billDetail(pkg, cls) || isPayScene);
             if (retryDetail || windowId != event.getWindowId() || !foreground.equals(pkg) || !scene.equals(cls)) {
                 resetWindow();
                 foreground = pkg;
                 scene = cls;
                 windowId = event.getWindowId();
+                if (!CapturePolicy.paneUpdate(cls)) {
+                    lastTrackedPkg = pkg;
+                    lastTrackedCls = cls;
+                }
             }
         }
         if (windowId < 0 || windowId != event.getWindowId() || !foreground.equals(pkg)
                 || locked()) return;
-        if (sharedBill() && (event.isPassword() || "android.widget.EditText".contentEquals(String.valueOf(event.getClassName())))) {
-            pauseSensitiveWindow(true);
+        if ((sharedBill() || payContainer())
+                && (event.isPassword() || "android.widget.EditText".contentEquals(String.valueOf(event.getClassName())))) {
+            if (payContainer()) pausePaySensitive(SystemClock.uptimeMillis());
+            else pauseSensitiveWindow(true);
             return;
         }
         if (manualBill) return;
@@ -438,14 +541,22 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             }
             return;
         }
-        if (inputPresent || sensitive(lines) || sensitive(hints)) {
-            pauseSensitiveWindow(false);
+        boolean shared = sharedBill();
+        boolean pay = payContainer();
+        String text = (shared || pay) ? BillTrigger.compact(lines) : "";
+        String hintCompact = (shared || pay) ? BillTrigger.compact(hints) : "";
+        if (inputPresent || sensitive(lines) || sensitive(hints)
+                || (pay && (PaySuccessGate.isCheckoutOrSensitive(text) || PaySuccessGate.isCheckoutOrSensitive(hintCompact)))) {
+            if (pay) pausePaySensitive(SystemClock.uptimeMillis());
+            else pauseSensitiveWindow(false);
             return;
         }
-        boolean shared = sharedBill();
+        if (pay) {
+            payGate.clearSensitive();
+            if (!shared && PaySuccessGate.isNonPayPage(text)) return;
+        }
         if (shared) lastNodeParseMs = SystemClock.elapsedRealtime();
-        String text = shared ? BillTrigger.compact(lines) : "";
-        if (shared && (BillTrigger.blocked(text) || BillTrigger.blocked(BillTrigger.compact(hints)))) {
+        if (shared && (BillTrigger.blocked(text) || BillTrigger.blocked(hintCompact))) {
             // List animations can deliver hundreds of content events. Cancel all
             // pending captures once, but keep the read throttle until a page change.
             if (!rejectedContainer) {
@@ -457,8 +568,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         boolean proof = shared && BillTrigger.evidence(pkg, text);
+        boolean payProof = pay && PaySuccessGate.isPaySuccessEvidence(pkg, text);
         if (rejectedContainer) {
-            if (!proof && !nativeTitle && !BillTrigger.evidence(pkg, BillTrigger.compact(hints))) return;
+            if (!proof && !payProof && !nativeTitle && !BillTrigger.evidence(pkg, hintCompact)) return;
             rejectedContainer = false;
             startDetail(billReadUptime, cfg);
         }
@@ -466,12 +578,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             reportedTitle = true;
             trace("BILL_TITLE_READY");
         }
-        if (!lines.isEmpty() && (!shared || proof) && parseNodes(cfg, lines, false)) return;
+        if (!lines.isEmpty() && (!shared || proof || payProof) && parseNodes(cfg, lines, false)) return;
         // Do not merge fragments from a previous transaction into the current page.
         if (shared && !proof && !hints.isEmpty() && (lines.isEmpty() || nativeTitle)
-                && BillTrigger.evidence(pkg, BillTrigger.compact(hints))
+                && BillTrigger.evidence(pkg, hintCompact)
                 && parseNodes(cfg, hints, true)) return;
-        if (shared && !proof && !nativeTitle) {
+        if (shared && !proof && !nativeTitle && !(pay && payGate.isArmed(SystemClock.uptimeMillis()))) {
             if (!lastHit.isEmpty() || scheduled) resetVisit();
             if (!waitingForBill && cfg.isDebugLogEnabled()) trace("BILL_WAIT_FIELDS");
             waitingForBill = true;
@@ -482,8 +594,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (CapturePolicy.packetDetail(scene)) {
             schedule(generation, PacketTiming.first(elapsed, Build.VERSION.SDK_INT < 34,
                     packetEventUptime, lastPacketEntryUptime));
-        } else if (CapturePolicy.billDetail(pkg, scene)) {
+        } else if (CapturePolicy.billDetail(pkg, scene) && (!shared || proof || nativeTitle)) {
             schedule(generation, Math.max(0, (shared && !proof ? 240 : 120) - elapsed));
+        } else if (pay && payGate.isArmed(SystemClock.uptimeMillis())) {
+            long nowUp = SystemClock.uptimeMillis();
+            if (!payGate.readyForGuardedOcr(nowUp)) {
+                long ticket = generation;
+                mainHandler.postDelayed(() -> readDetail(ticket), PaySuccessGate.SENSITIVE_COOLDOWN_MS);
+            } else {
+                schedule(generation, Math.max(0, 180 - elapsed));
+            }
         } else if (CapturePolicy.allowScreenshot(pkg, scene)) {
             schedule(generation, 350);
         }
@@ -496,6 +616,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (r == null) return false;
         if (sharedBill() && cfg.isDebugLogEnabled() && !lastHit.equals(BillTrigger.visitKey(r))) {
             logBillTiming(billReadUptime, event ? "BILL_EVENT_MATCH" : "BILL_NODE_MATCH");
+        } else if (payContainer() && cfg.isDebugLogEnabled()) {
+            trace("PAY_SUCCESS_NODE");
         }
         deliver(r, cfg);
         return true;
@@ -576,34 +698,52 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void deliver(ParsedRecord r, AutobkConfig cfg) {
-        boolean bill = CapturePolicy.billDetail(foreground, scene);
+        boolean bill = CapturePolicy.billDetail(foreground, scene)
+                && (!payContainer() || r.timestampMs != r.capturedAtMs || !r.tradeNo.isEmpty());
+        boolean pay = payContainer() && !bill;
         String key = bill ? BillTrigger.visitKey(r) : r.dedupKey();
         if (lastHit.equals(key)) return;
         if (bill && ConfirmOverlayManager.isShowing()) return;
         generation++;
         mainHandler.removeCallbacksAndMessages(null);
         scheduled = false;
-        attempts = 2;
+        attempts = 3;
         manualBill = false;
         if (bill && !lastHit.isEmpty()) billEventUptime = SystemClock.uptimeMillis();
         lastHit = key;
+        ConfirmOverlayManager.OverlayBlockedCallback onBlocked = !pay ? null : candidate -> {
+            deferredPayRecord = candidate;
+            deferredPayUntilUptime = SystemClock.uptimeMillis() + DEFERRED_PAY_TTL_MS;
+            if (cfg.isDebugLogEnabled()) trace("PAY_DEFERRED");
+        };
         ConfirmOverlayManager.dispatchCandidate(this, r, cfg, new AutobkStore(this),
-                bill ? billEventUptime : packetEventUptime, bill);
+                bill ? billEventUptime : packetEventUptime, bill, onBlocked);
     }
 
     private boolean valid(long ticket) { return valid(ticket, false); }
 
     private boolean valid(long ticket, boolean beforeShot) {
+        boolean payGuard = allowPayScreenshot();
         if (!serviceActive || ticket != generation || locked() || ConfirmOverlayManager.isShowing()
-                || (!sharedBill() && !CapturePolicy.allowScreenshot(foreground, scene))) return false;
+                || (!sharedBill() && !payGuard && !CapturePolicy.allowScreenshot(foreground, scene))) return false;
         AutobkConfig cfg = new AutobkConfig(this);
-        List<String> proof = sharedBill() && cfg.isNodeCaptureEnabled() ? new ArrayList<>() : null;
+        List<String> proof = (sharedBill() || payGuard) && cfg.isNodeCaptureEnabled() ? new ArrayList<>() : null;
         long readStart = SystemClock.uptimeMillis();
         if (!cfg.isOcrCaptureEnabled() || !cfg.getWhitelistPackages().contains(foreground)
                 || !cfg.trusted(foreground) || !readWindow(proof, false) || inputPresent) return false;
+        String text = proof == null ? "" : BillTrigger.compact(proof);
+        if (payGuard) {
+            if (sensitive(proof) || PaySuccessGate.isCheckoutOrSensitive(text) || PaySuccessGate.isNonPayPage(text)) {
+                return false;
+            }
+            if (beforeShot && proof != null && PaySuccessGate.isPaySuccessEvidence(foreground, text)) {
+                billReadUptime = readStart;
+                if (parseNodes(cfg, proof, false)) return false;
+            }
+        }
         if (sharedBill()) {
-            String text = proof == null ? "" : BillTrigger.compact(proof);
-            if (sensitive(proof) || !BillTrigger.mayCapture(foreground, text, nativeTitle, manualBill)) return false;
+            boolean billReady = !sensitive(proof) && BillTrigger.mayCapture(foreground, text, nativeTitle, manualBill);
+            if (!billReady && !payGuard) return false;
             // The body may have loaded during the OCR countdown. Reuse this read
             // rather than starting a screenshot and waiting for the next timer.
             if (beforeShot && !manualBill && proof != null && BillTrigger.evidence(foreground, text)) {
@@ -698,11 +838,18 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void handleOcr(long ticket, String pkg, String cls, long captured,
-                           List<String> lines, long elapsed, String error) {
+                           List<String> lines, long elapsed, String error, boolean payOcr) {
         boolean packet = CapturePolicy.packetDetail(cls);
         if (ticket != generation) return;
         scheduled = false;
         if (!valid(ticket)) { blocked(ticket); return; }
+        if (payOcr && (AutobkOcrEngine.PAY_LOADING.equals(error) || AutobkOcrEngine.PAY_NOT_READY.equals(error))) {
+            if (new AutobkConfig(this).isDebugLogEnabled()) trace("PAY_OCR_READY");
+            if (attempts < 3 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
+                schedule(ticket, AutobkOcrEngine.PAY_LOADING.equals(error) ? 550 : 750);
+            }
+            return;
+        }
         if (error != null) {
             if (isDetail()) new AutobkStore(this).log("DETAIL_OCR_ERROR");
             if (manualBill) {
@@ -714,14 +861,27 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     && AutobkOcrEngine.BUSY_ERROR.equals(error)) schedule(ticket, 1050);
             return;
         }
-        if (sensitive(lines)) {
-            pauseSensitiveWindow(true);
+        String compact = BillTrigger.compact(lines);
+        if (sensitive(lines) || (payOcr && PaySuccessGate.isCheckoutOrSensitive(compact))) {
+            if (payOcr) pausePaySensitive(SystemClock.uptimeMillis());
+            else pauseSensitiveWindow(true);
+            return;
+        }
+        if (payOcr && PaySuccessGate.isNonPayPage(compact)) {
+            attempts = 3;
             return;
         }
         AutobkConfig config = new AutobkConfig(this);
         ParsedRecord record = new RuleEngine(config.getMerchantMemory(pkg)).parse(
                 new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), config.getWhitelistPackages());
-        if (config.isDebugLogEnabled() && !packet && isDetail() && record != null) {
+        if (payOcr && record != null && !PaySuccessGate.matchesPaySuccess(record, lines)) {
+            record = null;
+        }
+        if (payOcr) {
+            if (config.isDebugLogEnabled()) {
+                trace(record != null ? "PAY_SUCCESS_OCR" : "PAY_OCR_MISS");
+            }
+        } else if (config.isDebugLogEnabled() && !packet && isDetail() && record != null) {
             logBillTiming(billShotUptime, "BILL_OCR_MATCH");
         } else if (config.isDebugLogEnabled() && isDetail()) {
             String prefix = packet ? "PACKET_" : "BILL_";
@@ -732,7 +892,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         else if (manualBill) finishManual("未匹配完整的账单详情，请核对页面");
         else if (packet) retryPacket(ticket, android.text.TextUtils.join("", lines)
                 .replaceAll("\\s+", "").contains("红包"));
-        else if (attempts < 2) {
+        else if (payOcr) {
+            if (attempts < 3 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
+                schedule(ticket, 750);
+            }
+        } else if (attempts < 2) {
             boolean loading = android.text.TextUtils.join(" ", lines)
                     .matches(".*(加载中|请稍候|处理中).*");
             if (isDetail()) schedule(ticket, 1050);
@@ -775,6 +939,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (CapturePolicy.billDetail(foreground, scene)) billShotUptime = SystemClock.uptimeMillis();
             final String pkg = foreground, cls = scene;
             final boolean packet = CapturePolicy.packetDetail(cls);
+            final boolean payOcr = CapturePolicy.payResultContainer(pkg, cls)
+                    && (!CapturePolicy.sharedBillContainer(pkg, cls) || (!nativeTitle && !manualBill));
             final long captured = System.currentTimeMillis();
             TakeScreenshotCallback callback = new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult result) {
@@ -791,9 +957,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             return;
                         }
                         AutobkOcrEngine.Callback parsed = (lines, elapsed, error) ->
-                                getMainExecutor().execute(() -> handleOcr(ticket, pkg, cls, captured, lines, elapsed, error));
+                                getMainExecutor().execute(() -> handleOcr(ticket, pkg, cls, captured, lines, elapsed, error, payOcr));
                         if (packet) {
                             AutobkOcrEngine.recognizePacket(AutobkAccessibilityService.this, image, parsed);
+                        } else if (payOcr) {
+                            AutobkOcrEngine.recognizePaySuccess(AutobkAccessibilityService.this, image,
+                                    ParsedRecord.PKG_WECHAT.equals(pkg), parsed);
                         } else {
                             AutobkOcrEngine.recognize(AutobkAccessibilityService.this, image, true, parsed);
                         }

@@ -324,10 +324,103 @@ public final class BillTriggerTest {
             check(!LedgerCodec.appendRecordToFile(file,replay,true).success, "no second debit");
             ParsedRecord other=parse(PKG_ALIPAY,ALI,CH_ACCESSIBILITY,NODES.replace("20:12","20:13"),NOW+60000);
             check(!LedgerCodec.hasSimilar(file,other,10000), "same amount but different transaction minute");
+
+            // Cross-channel minute-boundary dedup: pay-success at 14:25:58 (no tradeNo) vs bill detail at 14:26:01 (with tradeNo).
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.set(2026, java.util.Calendar.DECEMBER, 28, 14, 25, 58);
+            cal.set(java.util.Calendar.MILLISECOND, 0);
+            long payMs = cal.getTimeInMillis();
+            ParsedRecord paySuccess = parse(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity",
+                    CH_OCR, "支付成功|瑞幸咖啡|¥18.50", payMs);
+            check(paySuccess != null && paySuccess.amountFen == 1850 && TYPE_EXPENSE.equals(paySuccess.type),
+                    "WeChat pay-success OCR record");
+            check(LedgerCodec.appendRecordToFile(file, paySuccess, true).success, "write pay-success");
+            String billAtNextMin = "瑞幸咖啡|-18.50|当前状态|支付成功|商品|拿铁|支付时间|2026-12-28 14:26:01|支付方式|零钱|交易单号|42000099990000111122";
+            ParsedRecord billLater = parse(PKG_WECHAT, WX, CH_OCR, billAtNextMin, payMs + 35_000L);
+            check(billLater != null && billLater.amountFen == 1850, "bill detail 3s later across minute boundary");
+            check(LedgerCodec.hasSimilar(file, billLater, 10_000L), "cross-channel :58->:01 dedup");
         } finally {
             file.delete();
             new File(file+".autobk.bak").delete();
         }
+
+        // Front-loaded PaySuccessGate FSM & provenance tests
+        PaySuccessGate gate = new PaySuccessGate();
+        check(!gate.isArmed(1000L) && !gate.readyForGuardedOcr(1000L), "gate starts disarmed");
+        gate.markSensitive(1000L);
+        check(gate.isArmed(1000L) && gate.isSensitiveActive(1000L) && !gate.readyForGuardedOcr(1000L), "sensitive blocks OCR");
+        gate.clearSensitive();
+        check(gate.isSensitiveActive(1200L) && !gate.readyForGuardedOcr(1200L), "cooldown still blocks OCR");
+        check(!gate.isSensitiveActive(1400L) && gate.readyForGuardedOcr(1400L), "ready after 350ms cooldown");
+        check(!gate.isArmed(1000L + PaySuccessGate.ARMED_TTL_MS + 1L), "arm TTL expires");
+
+        check(!PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, WechatBillRoute.SERVICES), "MallIndexUIv2 is not pay provenance");
+        check(!PaySuccessGate.isWeChatPayProvenance(true, "com.android.systemui", "Panel"), "SystemUI is not external pay provenance");
+        check(PaySuccessGate.isWeChatPayProvenance(true, "com.sankuai.meituan", "OrderPayActivity"), "external app is pay provenance");
+        check(PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, "com.tencent.mm.plugin.scanner.ui.BaseScanUI"), "WeChat Scan is pay provenance");
+        check(PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, "com.tencent.mm.plugin.appbrand.ui.AppBrandUI"), "WeChat AppBrand is pay provenance");
+        check(PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI"), "OfflineCoinPurse is pay provenance");
+
+        // CapturePolicy invariants preserved while payResultContainer covers WeChat + Alipay pay screens
+        check(!CapturePolicy.allowScreenshot(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity"),
+                "UIPageFragmentActivity unconditional screenshot stays false");
+        check(CapturePolicy.payResultContainer(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity"),
+                "UIPageFragmentActivity is payResultContainer");
+        check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity"),
+                "Alipay MspContainerActivity is payResultContainer");
+        check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"),
+                "Alipay FlyBirdWindowActivity is payResultContainer");
+
+        // Alipay pay-success parsing on MspContainerActivity, FlyBirdWindowActivity, and XRiverActivity (without 账单详情/支付时间)
+        ParsedRecord aliMsp = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity",
+                CH_ACCESSIBILITY, "支付成功|星巴克咖啡|¥38.00|完成", NOW);
+        check(aliMsp != null && aliMsp.amountFen == 3800 && TYPE_EXPENSE.equals(aliMsp.type) && "星巴克咖啡".equals(aliMsp.merchant),
+                "Alipay MspContainerActivity pay-success");
+        ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
+                CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
+        check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),
+                "Alipay FlyBirdWindowActivity pay-success");
+        ParsedRecord aliXrPay = parse(PKG_ALIPAY, ALI, CH_ACCESSIBILITY, "支付成功|全家便利店|¥12.80|完成", NOW);
+        check(aliXrPay != null && aliXrPay.amountFen == 1280 && TYPE_EXPENSE.equals(aliXrPay.type),
+                "Alipay XRiverActivity pay-success without bill fields");
+        // Checkout / password screen in MspContainerActivity must be rejected!
+        check(parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity",
+                CH_ACCESSIBILITY, "确认付款|星巴克咖啡|¥38.00|输入支付密码", NOW) == null,
+                "Alipay MspContainerActivity checkout rejected");
+        // Wallet Home in UIPageFragmentActivity must be rejected!
+        check(parse(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity",
+                CH_OCR, "钱包|零钱|¥1,234.56|零钱通|银行卡管理", NOW) == null,
+                "WeChat Wallet Home rejected");
+
+        // Expanded NotificationListener rules: counted titles, 服务通知, Alipay 动账提醒/花呗消费, while still blocking fake chat & promo noise
+        RuleEngine notifEngine = new RuleEngine();
+        java.util.Set<String> both = new java.util.HashSet<>(Arrays.asList(PKG_WECHAT, PKG_ALIPAY));
+        ParsedRecord wxCounted = notifEngine.parseNotification(PKG_WECHAT, "微信支付 (2条)",
+                "微信支付凭证\n付款金额 ¥19.90\n收款方 蜜雪冰城", NOW, both);
+        check(wxCounted != null && wxCounted.amountFen == 1990 && TYPE_EXPENSE.equals(wxCounted.type),
+                "WeChat counted notification title");
+        ParsedRecord wxService = notifEngine.parseNotification(PKG_WECHAT, "服务通知",
+                "微信支付凭证：已付款 ¥32.00，商户 肯德基", NOW, both);
+        check(wxService != null && wxService.amountFen == 3200 && TYPE_EXPENSE.equals(wxService.type),
+                "WeChat 服务通知 official payment");
+        check(notifEngine.parseNotification(PKG_WECHAT, "服务通知",
+                "您有一张满100减20优惠券待领取 ¥20.00", NOW, both) == null,
+                "WeChat 服务通知 non-payment promo rejected");
+        check(notifEngine.parseNotification(PKG_WECHAT, "张三",
+                "支付成功 ¥18.50", NOW, both) == null,
+                "WeChat fake chat notification still rejected");
+        ParsedRecord aliHuabei = notifEngine.parseNotification(PKG_ALIPAY, "支付宝",
+                "花呗消费 25.00元，商户 喜茶", NOW, both);
+        check(aliHuabei != null && aliHuabei.amountFen == 2500 && TYPE_EXPENSE.equals(aliHuabei.type),
+                "Alipay 花呗消费 notification");
+        ParsedRecord aliDongzhang = notifEngine.parseNotification(PKG_ALIPAY, "动账提醒",
+                "支出16.80元，余额宝支出，瑞幸咖啡", NOW, both);
+        check(aliDongzhang != null && aliDongzhang.amountFen == 1680 && TYPE_EXPENSE.equals(aliDongzhang.type),
+                "Alipay 动账提醒 notification");
+        check(notifEngine.parseNotification(PKG_ALIPAY, "支付宝",
+                "花呗账单提醒：本月账单应还 1280.00元", NOW, both) == null,
+                "Alipay bill reminder still rejected");
+
         System.out.println("Bill detail triggers passed: "+count);
     }
 }

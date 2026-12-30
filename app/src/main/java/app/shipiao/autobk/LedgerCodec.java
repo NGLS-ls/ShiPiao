@@ -363,15 +363,25 @@ public final class LedgerCodec {
         boolean liveDetail = (ParsedRecord.CH_OCR.equals(record.channel)
                 || ParsedRecord.CH_ACCESSIBILITY.equals(record.channel))
                 && record.sourcePkg.equals(txn.get("sourcePkg"));
+        boolean liveNotify = ParsedRecord.CH_NOTIFICATION.equals(record.channel)
+                && record.sourcePkg.equals(txn.get("sourcePkg"));
+        boolean sameCore = record.eventKind().equals(txn.get("eventKind") != null ? txn.get("eventKind") : txn.get("type"))
+                && record.currency.equals(txn.get("currency"))
+                && txn.get("amount") instanceof Number
+                && Math.round(((Number) txn.get("amount")).doubleValue() * 100) == record.amountFen;
         if ((image || liveDetail) && record.timestampMs != record.capturedAtMs) {
             String minute = formatIso(record.timestampMs).substring(0,16);
-            if (String.valueOf(txn.get("time")).startsWith(minute)
-                    && record.eventKind().equals(txn.get("eventKind")!=null?txn.get("eventKind"):txn.get("type"))
-                    && record.currency.equals(txn.get("currency"))
-                    && txn.get("amount") instanceof Number
-                    && Math.round(((Number)txn.get("amount")).doubleValue()*100)==record.amountFen)
+            if (String.valueOf(txn.get("time")).startsWith(minute) && sameCore)
                 return true;
             if (image && Boolean.TRUE.equals(txn.get("datedImage"))) return false;
+        }
+        // Cross-channel minute-boundary dedup (e.g., pay-success at :58 without tradeNo vs
+        // bill detail or notification at :01 with tradeNo). Strict <=15s so distinct purchases 60s apart never collide.
+        if ((liveDetail || liveNotify) && sameCore && (record.tradeNo.isEmpty() || priorNo.isEmpty())) {
+            long priorTimeMs = parseIsoMs(txn.get("time"));
+            if (priorTimeMs > 0 && Math.abs(record.timestampMs - priorTimeMs) <= 15_000L) {
+                return true;
+            }
         }
         // Packet detail pages often expose no ID. Reopening a receipt should prompt,
         // without discarding a legitimate second gift of the same amount.
@@ -384,6 +394,21 @@ public final class LedgerCodec {
                 && record.currency.equals(txn.get("currency"))
                 && Math.round(((Number) amount).doubleValue() * 100) == record.amountFen
                 && Math.abs(record.capturedAtMs - ((Number) at).longValue()) <= windowMs;
+    }
+
+    private static long parseIsoMs(Object raw) {
+        if (!(raw instanceof String)) return -1L;
+        String s = ((String) raw).trim();
+        if (s.length() < 19) return -1L;
+        try {
+            SimpleDateFormat sdf = new SimpleDateFormat(
+                    s.length() >= 23 ? "yyyy-MM-dd'T'HH:mm:ss.SSS" : "yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            sdf.setLenient(false);
+            Date d = sdf.parse(s.length() >= 23 ? s.substring(0, 23) : s.substring(0, 19));
+            return d == null ? -1L : d.getTime();
+        } catch (Exception ignored) {
+            return -1L;
+        }
     }
 
     public static boolean hasSimilar(File file, ParsedRecord record, long windowMs) throws IOException {

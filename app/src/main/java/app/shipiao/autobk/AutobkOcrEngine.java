@@ -105,8 +105,12 @@ public final class AutobkOcrEngine {
     static final String WALLET_LOADING = "wallet_loading";
     static final String WALLET_LIST = "wallet_list";
     static final String WALLET_UNCHANGED = "wallet_unchanged";
+    static final String PAY_NOT_READY = "pay_layout";
+    static final String PAY_LOADING = "pay_loading";
     private static final Pattern WALLET_AMOUNT_PATTERN = Pattern.compile(
             "^[+＋−－–—-]\\s*[¥￥]?\\s*(?:\\d{1,3}(?:,\\d{3}){1,2}|\\d{1,8})[.．]\\d{2}$");
+    private static final Pattern PAY_AMOUNT_PATTERN = Pattern.compile(
+            "^[¥￥]?\\s*(?:\\d{1,3}(?:,\\d{3}){1,2}|\\d{1,8})[.．]\\d{2}$");
 
     /** Always check the current frame's geometry before allowing expensive detection. */
     static void recognizeWallet(Context context, Bitmap bitmap, boolean allowFallback,
@@ -114,7 +118,13 @@ public final class AutobkOcrEngine {
         recognize(context, bitmap, true, allowFallback ? Mode.WALLET_FALLBACK : Mode.WALLET, labels, callback);
     }
 
-    private enum Mode { GENERAL, PACKET, WALLET, WALLET_FALLBACK }
+    /** Guarded OCR for front-loaded payment-completion screens.
+     *  WeChat runs a 5ms 360px geometric pre-filter first so Wallet/Mall/Password frames cost 0 OCR. */
+    static void recognizePaySuccess(Context context, Bitmap bitmap, boolean wechat, Callback callback) {
+        recognize(context, bitmap, true, wechat ? Mode.PAY_SUCCESS_WECHAT : Mode.PAY_SUCCESS_ALIPAY, null, callback);
+    }
+
+    private enum Mode { GENERAL, PACKET, WALLET, WALLET_FALLBACK, PAY_SUCCESS_WECHAT, PAY_SUCCESS_ALIPAY }
 
     private static void recognize(Context context, final Bitmap bitmap, final boolean recycleBitmap,
                                   final Mode mode, final WalletLabels labels, final Callback callback) {
@@ -158,6 +168,38 @@ public final class AutobkOcrEngine {
                 }
                 if (safeBmp == null || safeBmp.isRecycled()) {
                     error = "位图转换失败";
+                    return;
+                }
+
+                if (mode == Mode.PAY_SUCCESS_WECHAT) {
+                    WechatPaySuccessLayout layout = WechatPaySuccessLayout.locate(safeBmp);
+                    if (layout.loading) {
+                        error = PAY_LOADING;
+                        return;
+                    }
+                    if (!layout.matched || layout.regions.isEmpty()) {
+                        error = PAY_NOT_READY;
+                        return;
+                    }
+                    List<PpOcrV5Engine.OcrBox> fields = engine.recognizeRegions(safeBmp, layout.regions);
+                    for (int fi = 0; fi < fields.size(); fi++) {
+                        PpOcrV5Engine.OcrBox field = fields.get(fi);
+                        if (layout.amount == null || !layout.amount.equals(field.box)) continue;
+                        String trimmed = field.text.trim();
+                        boolean matched = PAY_AMOUNT_PATTERN.matcher(trimmed).matches();
+                        if (!matched || field.minCharScore < MICRO_REREAD_MIN_CHAR_SCORE) {
+                            PpOcrV5Engine.OcrBox reread = microRereadBox(engine, safeBmp, layout.amount, 10, 5, 1.25f);
+                            if (reread != null && PAY_AMOUNT_PATTERN.matcher(reread.text.trim()).matches()
+                                    && reread.score >= 0.85f && reread.minCharScore >= 0.72f
+                                    && (!matched || (isSafeNumericReplacement(field.text, reread.text)
+                                            && reread.minCharScore > field.minCharScore + 0.03f))) {
+                                fields.set(fi, reread);
+                            }
+                        }
+                        break;
+                    }
+                    fields = refineLowConfidenceBoxes(engine, safeBmp, fields, false);
+                    lines = groupByBaseline(fields);
                     return;
                 }
 
@@ -228,7 +270,7 @@ public final class AutobkOcrEngine {
                 }
 
                 int maxDetSide;
-                if (packet) {
+                if (packet || mode == Mode.PAY_SUCCESS_ALIPAY) {
                     maxDetSide = DET_SIDE_PACKET;
                 } else if (ocrBmp.getHeight() > ocrBmp.getWidth() * 2.2f) {
                     maxDetSide = DET_SIDE_TALL;

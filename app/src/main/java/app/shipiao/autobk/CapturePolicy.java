@@ -35,6 +35,21 @@ public final class CapturePolicy {
                 && "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity".equals(cls));
     }
 
+    // Shared checkout + pay-result containers. Never unconditionally screenshot; must pass PaySuccessGate.
+    public static boolean payResultContainer(String pkg, String cls) {
+        if (ParsedRecord.PKG_WECHAT.equals(pkg)) {
+            return "com.tencent.mm.framework.app.UIPageFragmentActivity".equals(cls)
+                    || "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI".equals(cls)
+                    || "com.tencent.mm.plugin.wallet_core.ui.WalletOrderInfoNewUI".equals(cls)
+                    || "com.tencent.mm.plugin.wallet_core.ui.WalletPaidOrderUI".equals(cls)
+                    || "com.tencent.mm.plugin.wallet.pay.ui.WalletPayUI".equals(cls);
+        }
+        return ParsedRecord.PKG_ALIPAY.equals(pkg)
+                && ("com.alipay.android.msp.ui.views.MspContainerActivity".equals(cls)
+                || "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity".equals(cls)
+                || "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity".equals(cls));
+    }
+
     public static boolean billDetail(String pkg, String cls) {
         return sharedBillContainer(pkg, cls) || wechatBillDetail(pkg, cls)
                 || (ParsedRecord.PKG_ALIPAY.equals(pkg)
