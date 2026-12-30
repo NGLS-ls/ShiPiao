@@ -420,14 +420,36 @@ public final class BillTriggerTest {
                 "WeChat WxaLiteAppTransparentLiteUI checkout rejected");
         check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity"),
                 "Alipay MspContainerActivity is payResultContainer");
+        check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity"),
+                "Alipay MspUniRenderActivity is payResultContainer");
+        check(!CapturePolicy.allowScreenshot(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity"),
+                "Alipay MspUniRenderActivity unconditional screenshot stays false");
+        check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity"),
+                "Alipay MspWebActivity is payResultContainer");
+        check(!CapturePolicy.allowScreenshot(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity"),
+                "Alipay MspWebActivity unconditional screenshot stays false");
         check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"),
                 "Alipay FlyBirdWindowActivity is payResultContainer");
 
-        // Alipay pay-success parsing on MspContainerActivity, FlyBirdWindowActivity, and XRiverActivity (without 账单详情/支付时间)
+        // Alipay pay-success parsing on MspContainerActivity, MspUniRenderActivity, MspWebActivity, FlyBirdWindowActivity, and XRiverActivity
         ParsedRecord aliMsp = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity",
                 CH_ACCESSIBILITY, "支付成功|星巴克咖啡|¥38.00|完成", NOW);
         check(aliMsp != null && aliMsp.amountFen == 3800 && TYPE_EXPENSE.equals(aliMsp.type) && "星巴克咖啡".equals(aliMsp.merchant),
                 "Alipay MspContainerActivity pay-success");
+        ParsedRecord aliUni = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity",
+                CH_ACCESSIBILITY, "支付成功|瑞幸咖啡|¥19.90|完成", NOW);
+        check(aliUni != null && aliUni.amountFen == 1990 && TYPE_EXPENSE.equals(aliUni.type) && "瑞幸咖啡".equals(aliUni.merchant),
+                "Alipay MspUniRenderActivity pay-success");
+        check(parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity",
+                CH_ACCESSIBILITY, "确认付款|瑞幸咖啡|¥19.90|输入支付密码", NOW) == null,
+                "Alipay MspUniRenderActivity checkout rejected");
+        ParsedRecord aliMspWeb = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity",
+                CH_OCR, "付款成功|滴滴出行|¥24.60|完成", NOW);
+        check(aliMspWeb != null && aliMspWeb.amountFen == 2460 && TYPE_EXPENSE.equals(aliMspWeb.type),
+                "Alipay MspWebActivity pay-success");
+        check(parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity",
+                CH_OCR, "立即支付|滴滴出行|¥24.60", NOW) == null,
+                "Alipay MspWebActivity checkout rejected");
         ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
                 CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
         check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),

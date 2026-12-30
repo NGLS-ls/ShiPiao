@@ -782,19 +782,96 @@ aside.closing article {
 }
 
 /* ==================== RelayHub Auto-Update UI ==================== */
-.updateChip {
+#updateSlot {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+}
+#updateSlot:empty {
+  display: none;
+}
+.homeHead .tools {
+  flex: none;
+}
+.homeHead .tools.hasUpdate .circle {
+  width: 36px;
   height: 36px;
-  padding: 0 12px;
-  margin-right: 9px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 18px;
+}
+.homeHead .tools.hasUpdate .circle + .circle {
+  margin-left: 7px;
+}
+.homeHead .tools.hasUpdate #updateSlot:not(:empty) {
+  margin-right: 7px;
+}
+.updateCircle {
+  position: relative;
   color: #fff;
-  background: linear-gradient(135deg, #2563eb, #4f46e5);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35), inset 0 0 0 0.8px rgba(255, 255, 255, 0.35);
+  animation: updCircleIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.updateCircle .updGlyph {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.updateCircle .updDot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f5c249;
+  box-shadow: 0 0 0 2px rgba(24, 96, 66, 0.65);
+  pointer-events: none;
+}
+.updateCircle.is-progress {
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.08);
+}
+.updateCircle .updRing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.updateCircle .updRingTrack {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 2;
+}
+.updateCircle .updRingArc {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.2s ease-out;
+}
+.updateCircle .updPct {
+  position: relative;
+  z-index: 1;
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: -0.3px;
+  line-height: 1;
+  color: #fff;
+}
+header .circle.updateCircle.is-ready {
+  background: rgba(250, 253, 251, 0.96);
+  color: #108056;
+  box-shadow:
+    inset 0 0 0 1px #fff,
+    0 5px 14px rgba(10, 44, 28, 0.16);
+}
+@keyframes updCircleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 .updState {
   font-size: 13px;

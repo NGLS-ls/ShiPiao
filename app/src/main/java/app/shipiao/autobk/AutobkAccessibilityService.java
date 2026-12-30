@@ -319,6 +319,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean arm = false;
         if (ParsedRecord.PKG_ALIPAY.equals(pkg)) {
             if ("com.alipay.android.msp.ui.views.MspContainerActivity".equals(cls)
+                    || "com.alipay.android.msp.ui.views.MspUniRenderActivity".equals(cls)
+                    || "com.alipay.android.msp.ui.views.MspWebActivity".equals(cls)
                     || "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity".equals(cls)) {
                 arm = true;
             }
