@@ -384,21 +384,72 @@ public final class BillTriggerTest {
         check(PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, "com.tencent.mm.plugin.wallet_index.ui.OrderHandlerUI"), "OrderHandlerUI is pay provenance");
         check(PaySuccessGate.isWeChatPayProvenance(false, PKG_WECHAT, "com.tencent.mm.plugin.base.stub.WXPayEntryActivity"), "WXPayEntryActivity is pay provenance");
 
+        // Transient pay overlay detection (password/biometric/loading dialogs) & extended retry backoff
+        check(PaySuccessGate.isTransientPayOverlay("android.app.Dialog"), "android Dialog is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.base.p"), "WeChat loading spinner is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.widget.a.j"), "WeChat widget dialog is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.plugin.wallet_core.ui.WalletCheckPwdUI"), "WeChat pwd UI is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.plugin.flash.FaceFlashUI"), "WeChat face UI is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("io.flutter.embedding.android.FlutterView"), "FlutterView is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.kinda.framework.widget.base.MMKView"), "Kinda widget is transient overlay");
+        check(PaySuccessGate.isPayExitActivity("com.tencent.mm.ui.LauncherUI"), "LauncherUI is pay exit");
+        check(PaySuccessGate.isPayExitActivity(WechatBillRoute.SERVICES), "MallIndexUIv2 is pay exit");
+        check(!PaySuccessGate.isPayExitActivity("com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI"), "LiteApp is not pay exit");
+        check(!PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.LauncherUI"), "LauncherUI is not transient overlay");
+        check(!PaySuccessGate.isTransientPayOverlay(WechatBillRoute.SERVICES), "MallIndexUIv2 is not transient overlay");
+        check(!PaySuccessGate.isTransientPayOverlay(WechatBillRoute.WEB), "MMWebViewUI is not transient overlay");
+        check(PaySuccessGate.payRetryDelayMs(1, false) == 420L, "retry #1 delay");
+        check(PaySuccessGate.payRetryDelayMs(5, false) == 1200L, "retry #5 delay still active");
+        check(PaySuccessGate.payRetryDelayMs(PaySuccessGate.MAX_PAY_ATTEMPTS, false) == -1L, "stops at MAX_PAY_ATTEMPTS");
+
         // CapturePolicy invariants preserved while payResultContainer covers WeChat + Alipay pay screens
         check(!CapturePolicy.allowScreenshot(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity"),
                 "UIPageFragmentActivity unconditional screenshot stays false");
         check(CapturePolicy.payResultContainer(PKG_WECHAT, "com.tencent.mm.framework.app.UIPageFragmentActivity"),
                 "UIPageFragmentActivity is payResultContainer");
+        check(CapturePolicy.payResultContainer(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI"),
+                "WxaLiteAppTransparentLiteUI is payResultContainer for 3rd-party WeChat Pay");
+        check(!CapturePolicy.allowScreenshot(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI"),
+                "WxaLiteAppTransparentLiteUI unconditional screenshot stays false");
+        ParsedRecord wxLitePay = parse(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI",
+                CH_OCR, "支付成功|美团订单|¥28.90|完成", NOW);
+        check(wxLitePay != null && wxLitePay.amountFen == 2890 && TYPE_EXPENSE.equals(wxLitePay.type),
+                "WeChat WxaLiteAppTransparentLiteUI 3rd-party pay-success OCR");
+        check(parse(PKG_WECHAT, "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI",
+                CH_OCR, "确认付款|美团订单|¥28.90|输入支付密码", NOW) == null,
+                "WeChat WxaLiteAppTransparentLiteUI checkout rejected");
         check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity"),
                 "Alipay MspContainerActivity is payResultContainer");
+        check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity"),
+                "Alipay MspUniRenderActivity is payResultContainer");
+        check(!CapturePolicy.allowScreenshot(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity"),
+                "Alipay MspUniRenderActivity unconditional screenshot stays false");
+        check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity"),
+                "Alipay MspWebActivity is payResultContainer");
+        check(!CapturePolicy.allowScreenshot(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity"),
+                "Alipay MspWebActivity unconditional screenshot stays false");
         check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"),
                 "Alipay FlyBirdWindowActivity is payResultContainer");
 
-        // Alipay pay-success parsing on MspContainerActivity, FlyBirdWindowActivity, and XRiverActivity (without 账单详情/支付时间)
+        // Alipay pay-success parsing on MspContainerActivity, MspUniRenderActivity, MspWebActivity, FlyBirdWindowActivity, and XRiverActivity
         ParsedRecord aliMsp = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity",
                 CH_ACCESSIBILITY, "支付成功|星巴克咖啡|¥38.00|完成", NOW);
         check(aliMsp != null && aliMsp.amountFen == 3800 && TYPE_EXPENSE.equals(aliMsp.type) && "星巴克咖啡".equals(aliMsp.merchant),
                 "Alipay MspContainerActivity pay-success");
+        ParsedRecord aliUni = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity",
+                CH_ACCESSIBILITY, "支付成功|瑞幸咖啡|¥19.90|完成", NOW);
+        check(aliUni != null && aliUni.amountFen == 1990 && TYPE_EXPENSE.equals(aliUni.type) && "瑞幸咖啡".equals(aliUni.merchant),
+                "Alipay MspUniRenderActivity pay-success");
+        check(parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity",
+                CH_ACCESSIBILITY, "确认付款|瑞幸咖啡|¥19.90|输入支付密码", NOW) == null,
+                "Alipay MspUniRenderActivity checkout rejected");
+        ParsedRecord aliMspWeb = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity",
+                CH_OCR, "付款成功|滴滴出行|¥24.60|完成", NOW);
+        check(aliMspWeb != null && aliMspWeb.amountFen == 2460 && TYPE_EXPENSE.equals(aliMspWeb.type),
+                "Alipay MspWebActivity pay-success");
+        check(parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity",
+                CH_OCR, "立即支付|滴滴出行|¥24.60", NOW) == null,
+                "Alipay MspWebActivity checkout rejected");
         ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
                 CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
         check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),

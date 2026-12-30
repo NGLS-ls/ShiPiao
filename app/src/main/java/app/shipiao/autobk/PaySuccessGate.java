@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 final class PaySuccessGate {
     static final long ARMED_TTL_MS = 90_000L;
     static final long SENSITIVE_COOLDOWN_MS = 350L;
+    static final int MAX_PAY_ATTEMPTS = 10;
 
     private static final Pattern CHECKOUT_OR_SENSITIVE = Pattern.compile(
             "输入支付密码|验证密码|密码|指纹|面容|刷脸|验证码|确认付款|立即付款|立即支付|确认支付|确认转账|"
@@ -101,6 +102,76 @@ final class PaySuccessGate {
                 || name.contains("remittance")
                 || name.contains("orderhandler")
                 || name.contains("wxpayentry");
+    }
+
+    /** Destination activities that clearly exit an in-progress payment container. */
+    static boolean isPayExitActivity(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        String name = cls.substring(cls.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        return name.contains("launcher")
+                || name.contains("chatting")
+                || name.contains("mallindex")
+                || name.contains("mmwebview")
+                || name.contains("walletbalance")
+                || name.contains("walletlqt")
+                || name.contains("snstimeline")
+                || name.contains("finder")
+                || name.contains("contact")
+                || name.contains("setting");
+    }
+
+    /** Transient in-app dialogs/overlays (password sheets, loading spinners, biometric prompts,
+     *  Kinda/LiteApp/Flutter sub-windows) that temporarily cover an active pay-result container. */
+    static boolean isTransientPayOverlay(String cls) {
+        if (cls == null || cls.isEmpty() || isPayExitActivity(cls)) return false;
+        String lower = cls.toLowerCase(Locale.ROOT);
+        String name = lower.substring(lower.lastIndexOf('.') + 1);
+        return name.contains("dialog")
+                || name.contains("popup")
+                || name.contains("sheet")
+                || name.contains("progress")
+                || name.contains("loading")
+                || name.contains("pwd")
+                || name.contains("password")
+                || name.contains("biometric")
+                || name.contains("fingerprint")
+                || name.contains("face")
+                || name.contains("keyboard")
+                || name.contains("toast")
+                || name.contains("kinda")
+                || name.contains("flutter")
+                || lower.startsWith("android.app.")
+                || lower.startsWith("android.widget.")
+                || lower.startsWith("android.view.")
+                || lower.startsWith("androidx.")
+                || lower.startsWith("io.flutter.")
+                || lower.startsWith("com.tencent.kinda.")
+                || lower.startsWith("com.tencent.mm.ui.base.")
+                || lower.startsWith("com.tencent.mm.ui.widget.")
+                || lower.startsWith("com.tencent.mm.plugin.lite.")
+                || lower.startsWith("com.tencent.mm.plugin.wallet")
+                || lower.startsWith("com.alipay.mobile.antui.");
+    }
+
+    /** Progressive backoff for guarded 5ms pay-success layout checks (~11s total coverage). */
+    static long payRetryDelayMs(int attempts, boolean loading) {
+        if (attempts >= MAX_PAY_ATTEMPTS) return -1L;
+        if (loading) {
+            switch (attempts) {
+                case 1: return 380L;
+                case 2: return 520L;
+                case 3: return 680L;
+                case 4: return 850L;
+                default: return 1050L;
+            }
+        }
+        switch (attempts) {
+            case 1: return 420L;
+            case 2: return 650L;
+            case 3: return 850L;
+            case 4: return 1050L;
+            default: return 1200L;
+        }
     }
 
     static boolean isCheckoutOrSensitive(String compact) {

@@ -38,19 +38,38 @@ function budget(spent) {
     '每月预算',
   );
 }
+const ACTIVE_UPDATE_STATUSES = ['update_available', 'downloading', 'verifying', 'ready', 'permission_required'];
+function hasActiveUpdate() {
+  const u = typeof appUpdate === 'object' && appUpdate ? appUpdate : null;
+  return !!(u && ACTIVE_UPDATE_STATUSES.includes(u.status));
+}
 function renderHomeUpdateBtn() {
-  const u = typeof appUpdate === 'object' && appUpdate ? appUpdate : { status: 'idle' };
-  const activeStatuses = ['update_available', 'downloading', 'verifying', 'ready', 'permission_required'];
-  if (!activeStatuses.includes(u.status)) return '';
-  const text =
-    u.status === 'downloading'
-      ? (u.progress || 0) + '%'
-      : u.status === 'verifying'
-        ? '校验'
-        : u.status === 'ready' || u.status === 'permission_required'
-          ? '安装'
-          : '更新';
-  return btn(esc(text), updateSheet, 'updateChip', '发现新版本，点击更新');
+  if (!hasActiveUpdate()) return '';
+  const u = appUpdate;
+  if (u.status === 'downloading' || u.status === 'verifying') {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(u.progress) || 0)));
+    const circLen = 103.67;
+    const offset = u.status === 'verifying' ? 0 : +(circLen * (1 - pct / 100)).toFixed(2);
+    const label = u.status === 'verifying' ? '校验' : pct + '%';
+    const aria = u.status === 'verifying' ? '正在校验更新包' : '正在下载更新 ' + pct + '%';
+    const html =
+      `<svg class="updRing" viewBox="0 0 36 36" aria-hidden="true">` +
+      `<circle class="updRingTrack" cx="18" cy="18" r="16.5"></circle>` +
+      `<circle class="updRingArc" cx="18" cy="18" r="16.5" stroke-dasharray="${circLen}" stroke-dashoffset="${offset}"></circle>` +
+      `</svg><span class="updPct">${esc(label)}</span>`;
+    return btn(html, updateSheet, 'circle updateCircle is-progress', aria);
+  }
+  if (u.status === 'ready' || u.status === 'permission_required') {
+    const html =
+      `<svg class="updGlyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<polyline points="5.5 12.5 10.2 17.2 18.8 7.5"></polyline></svg>`;
+    return btn(html, updateSheet, 'circle updateCircle is-ready', '新版本校验完成，点击安装');
+  }
+  const html =
+    `<svg class="updGlyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<path d="M12 4.5v10.2"></path><path d="M8.2 11.2 12 15l3.8-3.8"></path><path d="M6.5 18.5h11"></path></svg>` +
+    `<i class="updDot" aria-hidden="true"></i>`;
+  return btn(html, updateSheet, 'circle updateCircle is-avail', '发现新版本，点击查看更新');
 }
 function home() {
   let all = upcoming(),
@@ -74,7 +93,7 @@ function home() {
   let curBookName =
     typeof currentBookMeta === 'function' ? currentBookMeta().name : demo ? '示例账本' : '个人账本';
   page.style.setProperty('--h', Number(hue) || 0);
-  return `<header class="homeHead">${row(`<div><h1 id="distance">${when(focusDate)}</h1><div class="dayRow"><span id="dayLabel">${weekday(focusDate)} · ${md(focusDate)}</span>${btn(esc(curBookName) + ' ▾', booksPage, 'bookPill' + (demo ? ' isDemo' : ''), '切换或管理账本')}</div></div>`, `<div class="tools"><span id="updateSlot">${renderHomeUpdateBtn()}</span>${circ('bot', assistant, '助手')}${circ('search', search, '搜索')}</div>`)}
+  return `<header class="homeHead">${row(`<div><h1 id="distance">${when(focusDate)}</h1><div class="dayRow"><span id="dayLabel">${weekday(focusDate)} · ${md(focusDate)}</span>${btn(esc(curBookName) + ' ▾', booksPage, 'bookPill' + (demo ? ' isDemo' : ''), '切换或管理账本')}</div></div>`, `<div class="tools${hasActiveUpdate() ? ' hasUpdate' : ''}" id="homeTools"><span id="updateSlot">${renderHomeUpdateBtn()}</span>${circ('bot', assistant, '助手')}${circ('search', search, '搜索')}</div>`)}
  </header><div id="stage"><div class="deck" ${act(openTicket)}></div><div class="scale"><div class="ruler"></div><i class="pointer"></i></div></div>
  <div class="drawer" id="homeDrawer" data-state="collapsed"><button type="button" class="handle" id="drawerHandle" aria-label="展开或收起账单抽屉" aria-expanded="false"></button>
  <div class="drawerBody" id="drawerBody">

@@ -35,7 +35,21 @@ function updateState(raw) {
   }
   const slot = $('#updateSlot');
   if (slot && typeof renderHomeUpdateBtn === 'function') {
-    slot.innerHTML = renderHomeUpdateBtn();
+    const existingArc = appUpdate.status === 'downloading' ? slot.querySelector('.updateCircle.is-progress .updRingArc') : null;
+    const existingPct = existingArc ? slot.querySelector('.updateCircle.is-progress .updPct') : null;
+    if (existingArc && existingPct) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(appUpdate.progress) || 0)));
+      existingArc.setAttribute('stroke-dashoffset', String(+(103.67 * (1 - pct / 100)).toFixed(2)));
+      existingPct.textContent = pct + '%';
+      const btnEl = slot.querySelector('.updateCircle');
+      if (btnEl) btnEl.setAttribute('aria-label', '正在下载更新 ' + pct + '%');
+    } else {
+      slot.innerHTML = renderHomeUpdateBtn();
+    }
+  }
+  const tools = $('#homeTools');
+  if (tools && typeof hasActiveUpdate === 'function') {
+    tools.classList.toggle('hasUpdate', hasActiveUpdate());
   }
   const live = $('#updateSheetLive');
   if (live && typeof renderUpdateSheetBody === 'function') {

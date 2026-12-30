@@ -307,7 +307,7 @@ public final class RuleEngine {
                 }
             }
         } else if (!ParsedRecord.CH_NOTIFICATION.equals(event.channel)) {
-            if (CapturePolicy.excluded(event.className)) return null;
+            if (!payContainer && CapturePolicy.excluded(event.className)) return null;
             if (CapturePolicy.billDetail(event.packageName, event.className)
                     && !BillTrigger.settled(BillTrigger.compact(lines))) return null;
             if (payContainer && !CapturePolicy.allowedScene(event.packageName, event.className)) {
