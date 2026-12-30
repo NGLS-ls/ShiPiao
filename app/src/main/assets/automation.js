@@ -346,7 +346,6 @@ function explainCaptureLog(entry) {
     PAY_OCR_READY: '支付完成页尚未就绪，跳过本次识别',
     PAY_OCR_MISS: '支付完成页未匹配完整金额',
     PAY_DEFERRED: '支付保护页屏蔽悬浮窗，离开后将自动弹出核对卡',
-    PAY_RECONCILED: '账单详情已关联刚入账的支付完成记录，跳过重复弹窗',
     NOTIFY_NO_AMOUNT: '支付通知未含金额，需开启微信/支付宝通知显示详情',
     NOTIFY_MISS: '收到支付相关通知但未匹配消费记录',
   };

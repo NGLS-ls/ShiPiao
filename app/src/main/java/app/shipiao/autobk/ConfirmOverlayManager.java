@@ -79,14 +79,6 @@ public final class ConfirmOverlayManager {
         }
 
         String targetId = record.ledgerId.isEmpty() ? cfg.getDefaultLedgerId() : record.ledgerId;
-        // If this dated bill detail matches an already-booked tradeNo or recently saved front-loaded
-        // pay-success entry (even with device-vs-server clock skew), backfill its tradeNo and skip re-popup.
-        if (bill && !record.tradeNo.isEmpty()
-                && LedgerCodec.reconcileBookedBill(LedgerBridge.file(context, targetId), record)) {
-            SharedDedup.INSTANCE.recordTradeNo(record, android.os.SystemClock.elapsedRealtime());
-            store.log("PAY_RECONCILED");
-            return;
-        }
         boolean possibleDup = decision == DedupCache.Decision.POSSIBLE_DUPLICATE;
         try {
             possibleDup |= LedgerCodec.hasSimilar(LedgerBridge.file(context, targetId), record, windowMs);
