@@ -47,6 +47,7 @@ public final class RelayHubUpdater {
     private int progress = 0;
     private String message = "";
     private boolean silentLast = true;
+    private boolean checkInFlight = false;
     private File downloadedApk;
 
     public RelayHubUpdater(Activity host, Consumer<String> callback) {
@@ -108,6 +109,8 @@ public final class RelayHubUpdater {
         final long mySeq;
         synchronized (stateLock) {
             if ("downloading".equals(status) || "verifying".equals(status)) return;
+            if (silent && checkInFlight) return;
+            checkInFlight = true;
             mySeq = requestSeq.incrementAndGet();
             silentLast = silent;
             if (!silent) {
@@ -162,6 +165,9 @@ public final class RelayHubUpdater {
                 } catch (Exception e) {
                     applyError(mySeq, silent, "error", "无法连接更新服务，请稍后重试");
                 } finally {
+                    synchronized (stateLock) {
+                        if (requestSeq.get() == mySeq) checkInFlight = false;
+                    }
                     activeConn = null;
                     if (conn != null) {
                         try { conn.disconnect(); } catch (Throwable ignored) {}
@@ -169,6 +175,9 @@ public final class RelayHubUpdater {
                 }
             });
         } catch (RejectedExecutionException ignored) {
+            synchronized (stateLock) {
+                if (requestSeq.get() == mySeq) checkInFlight = false;
+            }
         }
     }
 
@@ -358,6 +367,9 @@ public final class RelayHubUpdater {
                     if (partFile != null && partFile.exists()) partFile.delete();
                     applyError(mySeq, false, "error", e.getMessage() != null ? e.getMessage() : "下载或校验失败");
                 } finally {
+                    synchronized (stateLock) {
+                        if (requestSeq.get() == mySeq) checkInFlight = false;
+                    }
                     activeConn = null;
                     if (conn != null) {
                         try { conn.disconnect(); } catch (Throwable ignored) {}
@@ -365,6 +377,9 @@ public final class RelayHubUpdater {
                 }
             });
         } catch (RejectedExecutionException ignored) {
+            synchronized (stateLock) {
+                if (requestSeq.get() == mySeq) checkInFlight = false;
+            }
         }
     }
 

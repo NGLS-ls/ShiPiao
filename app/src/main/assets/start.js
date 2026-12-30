@@ -1,12 +1,37 @@
 'use strict';
 let bookId = 'personal',
   booksList = [],
-  appUpdate = { status: 'idle', currentVersion: '1.0.0', progress: 0, message: '' };
+  appUpdate = { status: 'idle', currentVersion: '1.0.0', progress: 0, message: '' },
+  lastUpdateCheckAt = 0,
+  updateCheckTimer = 0;
+const UPDATE_OK_COOLDOWN_MS = 30 * 60 * 1000;
+const UPDATE_ERR_COOLDOWN_MS = 2 * 60 * 1000;
+const UPDATE_PROMPTED_KEY = 'shipiao_update_prompted_v';
+function maybeCheckUpdates(delayMs = 0) {
+  if (typeof Updater === 'undefined') return;
+  const st = appUpdate && appUpdate.status;
+  if (st === 'checking' || st === 'downloading' || st === 'verifying' || st === 'ready' || st === 'permission_required') {
+    return;
+  }
+  const cooldown = st === 'error' || st === 'auth_required' ? UPDATE_ERR_COOLDOWN_MS : UPDATE_OK_COOLDOWN_MS;
+  if (lastUpdateCheckAt > 0 && Date.now() - lastUpdateCheckAt < cooldown) return;
+  if (updateCheckTimer) clearTimeout(updateCheckTimer);
+  updateCheckTimer = setTimeout(() => {
+    updateCheckTimer = 0;
+    lastUpdateCheckAt = Date.now();
+    try {
+      Updater.check(true);
+    } catch (ignored) {}
+  }, Math.max(0, delayMs));
+}
 function updateState(raw) {
   try {
     appUpdate = JSON.parse(raw);
   } catch (e) {
     return;
+  }
+  if (appUpdate.status === 'up_to_date' || appUpdate.status === 'update_available') {
+    lastUpdateCheckAt = Date.now();
   }
   const slot = $('#updateSlot');
   if (slot && typeof renderHomeUpdateBtn === 'function') {
@@ -19,6 +44,28 @@ function updateState(raw) {
   const badge = $('#settingsUpdateBadge');
   if (badge && typeof updateBadgeLabel === 'function') {
     badge.textContent = updateBadgeLabel();
+  }
+  if (
+    appUpdate.status === 'update_available' &&
+    appUpdate.silent &&
+    appUpdate.latestVersion &&
+    typeof tab !== 'undefined' &&
+    tab === 0 &&
+    Array.isArray(stack) &&
+    stack.length === 0 &&
+    !(typeof homeDrawer === 'object' && homeDrawer && homeDrawer.dragging) &&
+    typeof updateSheet === 'function'
+  ) {
+    let seenVer = '';
+    try {
+      seenVer = localStorage.getItem(UPDATE_PROMPTED_KEY) || '';
+    } catch (ignored) {}
+    if (seenVer !== appUpdate.latestVersion) {
+      try {
+        localStorage.setItem(UPDATE_PROMPTED_KEY, appUpdate.latestVersion);
+      } catch (ignored) {}
+      updateSheet();
+    }
   }
 }
 function insets() {
@@ -123,6 +170,7 @@ page.addEventListener('contextmenu', (e) => {
 function refresh(changed) {
   if (!book) return;
   loadBooks();
+  if (!changed) maybeCheckUpdates(400);
   if (stack.length) {
     needsRefresh = true;
     if (stack[stack.length - 1].cls.includes('autoSync')) repaintAuto();
@@ -145,11 +193,7 @@ try {
     try {
       appUpdate = JSON.parse(Updater.state());
     } catch (ignored) {}
-    setTimeout(() => {
-      try {
-        Updater.check(true);
-      } catch (ignored) {}
-    }, 1200);
+    maybeCheckUpdates(1200);
   }
   readBook('personal');
   switchBook(Phone.currentBook ? Phone.currentBook() : Phone.demo());
