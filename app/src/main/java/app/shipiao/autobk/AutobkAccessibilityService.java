@@ -532,7 +532,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 }
             }
             if (windowId >= 0 && windowId == event.getWindowId() && foreground.equals(pkg)
-                    && (CapturePolicy.paneUpdate(cls) || (sharedBill() && "android.webkit.WebView".equals(cls)))) {
+                    && (CapturePolicy.paneUpdate(cls)
+                        || (sharedBill() && "android.webkit.WebView".equals(cls))
+                        || (payContainer() && !PaySuccessGate.isPayExitActivity(cls)
+                            && !CapturePolicy.allowedScene(pkg, cls)
+                            && !CapturePolicy.sharedBillContainer(pkg, cls)
+                            && !CapturePolicy.payResultContainer(pkg, cls)))) {
                 if (!sharedBill() && !payContainer()) return;
                 cls = scene;
             }
@@ -547,7 +552,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 // Transient password / biometric / loading dialog over an active pay container:
                 // pause capture with 0 screenshots, but remember the underlying window to re-bind on dismiss!
                 if (payContainer() && windowId >= 0 && lastHit.isEmpty()
-                        && foreground.equals(pkg) && PaySuccessGate.isTransientPayOverlay(cls)
+                        && foreground.equals(pkg) && !PaySuccessGate.isPayExitActivity(cls)
+                        && (PaySuccessGate.isTransientPayOverlay(cls) || event.getWindowId() >= 0)
                         && payGate.isArmed(now)) {
                     suspendedPayWindowId = windowId;
                     suspendedPayPkg = foreground;
@@ -558,7 +564,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     resetWindow();
                     return;
                 }
-                if (!PaySuccessGate.isTransientPayOverlay(cls)) {
+                if (PaySuccessGate.isPayExitActivity(cls) || !foreground.equals(pkg)) {
                     clearSuspendedPay();
                 }
                 // On Android 12 devices (e.g., vivo V1981A) where WeChat hides pay-result windows (windowId < 0),

@@ -390,6 +390,11 @@ public final class BillTriggerTest {
         check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.widget.a.j"), "WeChat widget dialog is transient overlay");
         check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.plugin.wallet_core.ui.WalletCheckPwdUI"), "WeChat pwd UI is transient overlay");
         check(PaySuccessGate.isTransientPayOverlay("com.tencent.mm.plugin.flash.FaceFlashUI"), "WeChat face UI is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("io.flutter.embedding.android.FlutterView"), "FlutterView is transient overlay");
+        check(PaySuccessGate.isTransientPayOverlay("com.tencent.kinda.framework.widget.base.MMKView"), "Kinda widget is transient overlay");
+        check(PaySuccessGate.isPayExitActivity("com.tencent.mm.ui.LauncherUI"), "LauncherUI is pay exit");
+        check(PaySuccessGate.isPayExitActivity(WechatBillRoute.SERVICES), "MallIndexUIv2 is pay exit");
+        check(!PaySuccessGate.isPayExitActivity("com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI"), "LiteApp is not pay exit");
         check(!PaySuccessGate.isTransientPayOverlay("com.tencent.mm.ui.LauncherUI"), "LauncherUI is not transient overlay");
         check(!PaySuccessGate.isTransientPayOverlay(WechatBillRoute.SERVICES), "MallIndexUIv2 is not transient overlay");
         check(!PaySuccessGate.isTransientPayOverlay(WechatBillRoute.WEB), "MMWebViewUI is not transient overlay");

@@ -104,17 +104,28 @@ final class PaySuccessGate {
                 || name.contains("wxpayentry");
     }
 
-    /** Transient in-app dialogs/overlays (password sheets, loading spinners, biometric prompts)
-     *  that temporarily cover an active pay-result container without leaving the payment flow. */
-    static boolean isTransientPayOverlay(String cls) {
+    /** Destination activities that clearly exit an in-progress payment container. */
+    static boolean isPayExitActivity(String cls) {
         if (cls == null || cls.isEmpty()) return false;
+        String name = cls.substring(cls.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        return name.contains("launcher")
+                || name.contains("chatting")
+                || name.contains("mallindex")
+                || name.contains("mmwebview")
+                || name.contains("walletbalance")
+                || name.contains("walletlqt")
+                || name.contains("snstimeline")
+                || name.contains("finder")
+                || name.contains("contact")
+                || name.contains("setting");
+    }
+
+    /** Transient in-app dialogs/overlays (password sheets, loading spinners, biometric prompts,
+     *  Kinda/LiteApp/Flutter sub-windows) that temporarily cover an active pay-result container. */
+    static boolean isTransientPayOverlay(String cls) {
+        if (cls == null || cls.isEmpty() || isPayExitActivity(cls)) return false;
         String lower = cls.toLowerCase(Locale.ROOT);
         String name = lower.substring(lower.lastIndexOf('.') + 1);
-        if (name.contains("launcher") || name.contains("chatting") || name.contains("mallindex")
-                || name.contains("mmwebview") || name.contains("walletbalance")
-                || name.contains("walletlqt") || name.contains("snstimeline")) {
-            return false;
-        }
         return name.contains("dialog")
                 || name.contains("popup")
                 || name.contains("sheet")
@@ -127,12 +138,18 @@ final class PaySuccessGate {
                 || name.contains("face")
                 || name.contains("keyboard")
                 || name.contains("toast")
+                || name.contains("kinda")
+                || name.contains("flutter")
                 || lower.startsWith("android.app.")
                 || lower.startsWith("android.widget.")
                 || lower.startsWith("android.view.")
-                || lower.startsWith("androidx.appcompat.app.")
+                || lower.startsWith("androidx.")
+                || lower.startsWith("io.flutter.")
+                || lower.startsWith("com.tencent.kinda.")
                 || lower.startsWith("com.tencent.mm.ui.base.")
                 || lower.startsWith("com.tencent.mm.ui.widget.")
+                || lower.startsWith("com.tencent.mm.plugin.lite.")
+                || lower.startsWith("com.tencent.mm.plugin.wallet")
                 || lower.startsWith("com.alipay.mobile.antui.");
     }
 
