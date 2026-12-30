@@ -328,10 +328,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     || "com.tencent.mm.plugin.wallet_core.ui.WalletPaidOrderUI".equals(cls)
                     || "com.tencent.mm.plugin.wallet.pay.ui.WalletPayUI".equals(cls)) {
                 arm = true;
-            } else if ("com.tencent.mm.framework.app.UIPageFragmentActivity".equals(cls)) {
+            } else if ("com.tencent.mm.framework.app.UIPageFragmentActivity".equals(cls)
+                    || "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI".equals(cls)
+                    || "com.tencent.mm.plugin.lite.ui.WxaLiteAppLiteUI".equals(cls)) {
                 boolean fromExternal = !lastTrackedPkg.isEmpty() && !ParsedRecord.PKG_WECHAT.equals(lastTrackedPkg);
                 if (PaySuccessGate.isWeChatPayProvenance(fromExternal, lastTrackedPkg, lastTrackedCls)
-                        || (lastTrackedCls.isEmpty() && lastTrackedPkg.isEmpty())) {
+                        || (lastTrackedCls.isEmpty() && lastTrackedPkg.isEmpty())
+                        || hasRecentWeChatPayProvenanceInUsage(cfg)) {
                     arm = true;
                 }
             }
@@ -340,6 +343,37 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             boolean wasArmed = payGate.isArmed(now);
             payGate.arm(now);
             if (!wasArmed && cfg.isDebugLogEnabled()) trace("PAY_ARMED");
+        }
+    }
+
+    /** Optional 1ms UsageStats fallback when transparent proxy activities (WXPayEntryActivity / OrderHandlerUI)
+     *  deliver their accessibility events late or get coalesced by the OEM framework. */
+    private boolean hasRecentWeChatPayProvenanceInUsage(AutobkConfig cfg) {
+        if (!cfg.usageAllowed()) return false;
+        try {
+            android.app.usage.UsageStatsManager mgr = getSystemService(android.app.usage.UsageStatsManager.class);
+            if (mgr == null) return false;
+            long now = System.currentTimeMillis();
+            android.app.usage.UsageEvents events = mgr.queryEvents(now - 20_000L, now + 1);
+            if (events == null) return false;
+            android.app.usage.UsageEvents.Event e = new android.app.usage.UsageEvents.Event();
+            boolean sawProvenance = false;
+            while (events.getNextEvent(e)) {
+                if (e.getEventType() != android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED) continue;
+                String p = e.getPackageName();
+                String c = e.getClassName();
+                if (ParsedRecord.PKG_WECHAT.equals(p)) {
+                    if (WechatBillRoute.SERVICES.equals(c) || WechatBillRoute.BALANCE.equals(c)
+                            || WechatBillRoute.LQT.equals(c)) {
+                        sawProvenance = false;
+                    } else if (PaySuccessGate.isWeChatPayProvenance(false, p, c)) {
+                        sawProvenance = true;
+                    }
+                }
+            }
+            return sawProvenance;
+        } catch (RuntimeException ignored) {
+            return false;
         }
     }
 
@@ -370,8 +404,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         suspendedPayUntilUptime = 0L;
     }
 
-    private boolean isSuspendedPayWindowActive() {
-        if (suspendedPayWindowId < 0 || suspendedPayPkg.isEmpty()) return false;
+    private boolean isWindowStillActive(int targetWinId, String targetPkg) {
+        if (targetWinId < 0 || targetPkg == null || targetPkg.isEmpty()) return false;
         List<AccessibilityWindowInfo> windows = getWindows();
         if (windows == null) return false;
         boolean found = false;
@@ -383,12 +417,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                     blocked = true;
                 } else if (type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                    if (w.getId() == suspendedPayWindowId && w.isActive()) {
+                    if (w.getId() == targetWinId && w.isActive()) {
                         AccessibilityNodeInfo root = null;
                         try {
                             root = w.getRoot();
                             if (root == null || root.getPackageName() == null
-                                    || suspendedPayPkg.contentEquals(root.getPackageName())) {
+                                    || targetPkg.contentEquals(root.getPackageName())) {
                                 found = true;
                             }
                         } catch (RuntimeException ignored) {
@@ -405,6 +439,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             }
         }
         return found && !blocked;
+    }
+
+    private boolean isSuspendedPayWindowActive() {
+        return isWindowStillActive(suspendedPayWindowId, suspendedPayPkg);
     }
 
     private boolean resumeSuspendedPay(long eventTime, AutobkConfig cfg) {
@@ -549,6 +587,15 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if ((!CapturePolicy.allowedScene(pkg, cls) && !CapturePolicy.sharedBillContainer(pkg, cls) && !isPayScene)
                     || event.getWindowId() < 0) {
                 long now = SystemClock.uptimeMillis();
+                // Transparent pay containers (WxaLiteAppTransparentLiteUI) sit above OrderHandlerUI & LauncherUI;
+                // ignore delayed/background events from underlying inactive windows while our bound pay window is still active!
+                if (payContainer() && windowId >= 0 && foreground.equals(pkg)
+                        && isWindowStillActive(windowId, foreground)) {
+                    if (lastHit.isEmpty() && !scheduled && attempts == 0 && payGate.readyForGuardedOcr(now)) {
+                        readDetail(generation);
+                    }
+                    return;
+                }
                 // Transient password / biometric / loading dialog over an active pay container:
                 // pause capture with 0 screenshots, but remember the underlying window to re-bind on dismiss!
                 if (payContainer() && windowId >= 0 && lastHit.isEmpty()
