@@ -2209,7 +2209,7 @@ function settings() {
   const buildBody = () => {
     const prefs = ensurePrefs();
     const themeLbl = { system: '跟随系统', light: '浅色', dark: '深色' }[prefs.themeMode] || '浅色';
-    const curVer = typeof Updater !== 'undefined' ? Updater.version() : '1.0.9';
+    const curVer = typeof Updater !== 'undefined' ? Updater.version() : '1.1.0';
     return (
       card(
         settingRow('book-open', '记账', '预算、分类、周期账单与起算日', esc(currentBookMeta().name), bookkeepingSettings) +
