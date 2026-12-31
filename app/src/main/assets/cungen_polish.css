@@ -1,0 +1,1834 @@
+/* ==========================================================================
+   ShiPiao × Cungen UI Polish Stylesheet
+   Covers:
+   1. Settings 3-group sectioned layout & subpages
+   2. Appearance & Page Layout customization (3-mode theme cards, 4 nav themes,
+      home first-view cards, hanging price tag, calendar water pool)
+   3. Report weekly dimension, unified Spend Where (分类/商户), Insights
+   4. Cungen-style Budget Amount Keypad & Category Budgets allocation bar
+   5. Bank card emblems, adaptive custom covers, Ice-Mist optical card film
+   6. Redesigned ShiPiao Privacy Amount Mask & Wallet/Report quick toggles
+   ========================================================================== */
+
+.dangerTxt {
+  color: #cf4c28 !important;
+}
+.dark .dangerTxt {
+  color: #ff8666 !important;
+}
+.inlineLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- 1. Redesigned Amount Privacy System (3 Styles) ---------- */
+.amtMask {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.16em;
+  vertical-align: baseline;
+  line-height: 1;
+}
+.amtMask .amtSym {
+  font-size: 0.62em;
+  font-weight: 700;
+  opacity: 0.72;
+  letter-spacing: 0;
+}
+.amtMask .amtSeal {
+  display: inline-block;
+  height: 0.78em;
+  width: calc(var(--slots, 4) * 0.56em);
+  min-width: 1.9em;
+  border-radius: 0.28em;
+  vertical-align: -0.08em;
+  position: relative;
+  overflow: hidden;
+}
+/* Style A: 存根密纹 (ShiPiao Signature Banknote Security Hatching) */
+.amtMask-stamp .amtSeal {
+  background:
+    repeating-linear-gradient(
+      -52deg,
+      rgba(74, 86, 152, 0.26) 0 2.5px,
+      rgba(74, 86, 152, 0.06) 2.5px 6px
+    ),
+    linear-gradient(135deg, rgba(97, 98, 220, 0.14), rgba(97, 98, 220, 0.05));
+  box-shadow:
+    inset 0 0 0 1px rgba(97, 98, 220, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.dark .amtMask-stamp .amtSeal {
+  background:
+    repeating-linear-gradient(
+      -52deg,
+      rgba(176, 188, 255, 0.28) 0 2.5px,
+      rgba(176, 188, 255, 0.07) 2.5px 6px
+    ),
+    linear-gradient(135deg, rgba(130, 145, 255, 0.18), rgba(130, 145, 255, 0.06));
+  box-shadow: inset 0 0 0 1px rgba(176, 188, 255, 0.24);
+}
+/* Style B: 液态毛玻璃条 (Liquid Frosted Bars) */
+.amtMask-bars .amtSeal {
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(116, 124, 158, 0.18) 0%,
+    rgba(116, 124, 158, 0.34) 48%,
+    rgba(116, 124, 158, 0.18) 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(116, 124, 158, 0.18);
+}
+.dark .amtMask-bars .amtSeal {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.14) 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+/* Style C: 韵律票孔 (Rhythmic Dots) */
+.amtMask-dots .amtDots {
+  font-style: normal;
+  letter-spacing: 0.12em;
+  font-size: 0.78em;
+  font-weight: 700;
+  opacity: 0.82;
+}
+/* On dark/colored plastic bank cards & red price tag: auto invert seal for crisp contrast */
+.plastic:not(.pale) .amtMask .amtSeal,
+.priceTag .amtMask .amtSeal {
+  background:
+    repeating-linear-gradient(
+      -52deg,
+      rgba(255, 255, 255, 0.34) 0 2.5px,
+      rgba(255, 255, 255, 0.1) 2.5px 6px
+    );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+}
+.plastic:not(.pale) .amtMask-bars .amtSeal,
+.priceTag .amtMask-bars .amtSeal {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.22));
+}
+
+/* Personalized Privacy Toggles (Home, Wallet, Report) */
+.eye {
+  border-radius: 999px;
+  padding: 3px 7px;
+  background: rgba(97, 98, 220, 0.08);
+  color: var(--muted);
+  transition: background 0.2s, color 0.2s;
+}
+.eye.is-hidden {
+  background: rgba(97, 98, 220, 0.18);
+  color: #5b62e0;
+}
+.dark .eye.is-hidden {
+  background: rgba(125, 138, 255, 0.24);
+  color: #aeb7ff;
+}
+
+.walletNetHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.privacyPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  background: var(--glass);
+  box-shadow:
+    0 2px 8px rgba(28, 32, 60, 0.07),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 0.2s;
+}
+.privacyPill .pvIcon {
+  display: inline-flex;
+  font-size: 14px;
+}
+.privacyPill.is-hidden {
+  background: linear-gradient(135deg, #5b62e0, #4850c9);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(91, 98, 224, 0.28);
+}
+.dark .privacyPill {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.reportTopTools {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.privacyCircle {
+  width: 39px;
+  height: 39px;
+  font-size: 18px;
+  color: var(--muted);
+  transition: all 0.2s;
+}
+.privacyCircle.is-hidden {
+  background: #5b62e0;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(91, 98, 224, 0.32);
+}
+.report .pill button {
+  min-width: 48px;
+  height: 34px;
+  font-size: 14px;
+}
+
+/* ---------- 2. Home Hanging Price Tag (今日价签) ---------- */
+#stage {
+  position: relative;
+}
+.priceTag {
+  position: absolute;
+  left: 16px;
+  top: 8px;
+  z-index: 6;
+  width: 84px;
+  perspective: 600px;
+  transform: rotate(-3.5deg);
+  filter: drop-shadow(0 8px 14px rgba(18, 12, 16, 0.26));
+  transition: transform 0.22s ease;
+}
+.priceTag:active {
+  transform: rotate(-1deg) scale(0.95);
+  opacity: 1;
+}
+.ptagPin {
+  display: block;
+  width: 4px;
+  height: 15px;
+  margin: 0 auto -6px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #f3f5fa, #989fab);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  position: relative;
+  z-index: 2;
+}
+.ptagInner {
+  display: block;
+  position: relative;
+  width: 84px;
+  min-height: 92px;
+  transform-style: preserve-3d;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.priceTag.is-flipped .ptagInner {
+  transform: rotateY(180deg);
+}
+.ptagFace {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 14px 14px 13px 13px;
+  clip-path: polygon(16% 0%, 84% 0%, 100% 15%, 100% 100%, 0% 100%, 0% 15%);
+  padding: 18px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  color: #fff;
+  text-align: center;
+}
+.ptagFace::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.25);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+.ptagBack {
+  transform: rotateY(180deg);
+}
+.ptagFace small {
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 10.5px;
+  line-height: 1.1;
+}
+.ptagFace strong {
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ptagFace em {
+  display: block;
+  width: 100%;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.34);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.86);
+}
+.ptag-over .ptagFace {
+  background: linear-gradient(160deg, #dc4538, #ad2924);
+}
+.ptag-warn .ptagFace {
+  background: linear-gradient(160deg, #e58335, #c35a1d);
+}
+.ptag-safe .ptagFace {
+  background: linear-gradient(160deg, #279d6c, #187752);
+}
+.ptag-unset .ptagFace {
+  background: linear-gradient(160deg, #5d64df, #4349b8);
+}
+
+/* Home custom tiles & insight teaser */
+.homeTile .tileHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.homeTile .tileHead svg {
+  color: #5b62e0;
+  font-size: 18px;
+}
+.homeTile .tileVal {
+  display: block;
+  font-size: 20px;
+  letter-spacing: -0.5px;
+  margin: 4px 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.homeTile .tileSub {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.homeTile .tileGapLbl {
+  display: block;
+  margin-top: 14px;
+}
+.homeInsightBanner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+.homeInsightBanner .insMiniIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  flex: none;
+}
+.homeInsightBanner b {
+  font-size: 14px;
+  display: block;
+}
+.homeInsightBanner small {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.homeInsightBanner > svg {
+  color: var(--muted);
+  flex: none;
+}
+
+/* ---------- 3. Report Upgrades (Weekly, Unified Spend Where, Insights) ---------- */
+.sumTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sumMain {
+  font-size: 32px !important;
+  font-weight: 800;
+  margin: 4px 0 4px;
+  letter-spacing: -1px;
+}
+.sumDue {
+  margin-top: 2px;
+}
+.tag.is-down {
+  color: #168252;
+  background: #e6f6ee;
+}
+.tag.is-up {
+  color: #c74c24;
+  background: #fdeee7;
+}
+.dark .tag.is-down {
+  color: #6ee0aa;
+  background: rgba(24, 150, 96, 0.22);
+}
+.dark .tag.is-up {
+  color: #ff9c7a;
+  background: rgba(220, 86, 46, 0.22);
+}
+.statBtn {
+  text-align: left;
+  display: block;
+}
+.sumDash {
+  border-top: 1.5px dashed var(--line);
+  margin: 14px 0 8px;
+}
+.wkBudRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 2px 2px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.wkBudPrompt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.wkBudPrompt svg {
+  color: #5b62e0;
+  font-size: 18px;
+}
+.wkBudRow small {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.repCatBudgets {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.repCbRow .row {
+  padding: 0;
+}
+.repCbRow .row > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+}
+.repCbRow .logo {
+  box-shadow: none;
+}
+
+/* Weekly capsule-track bars */
+.barTopVal {
+  display: block;
+  min-height: 15px;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.weekBars .barTrack {
+  width: 24px;
+  margin: 0 auto 6px;
+  background: var(--dim);
+  border-radius: 10px;
+  padding: 0 2px;
+  overflow: visible;
+}
+.weekBars .barTrack .barCol {
+  width: 16px;
+  max-width: 16px;
+  border-radius: 8px;
+}
+.weekBars .barTrack .barEst {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.weekBars .barTrack .barInc {
+  width: 6px;
+  max-width: 6px;
+  margin-left: 2px;
+  border-radius: 4px;
+}
+.barLbl.isToday {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+/* Unified 支出去向 card */
+.whereHead {
+  margin-bottom: 12px;
+}
+.whereHead b {
+  font-size: 17px;
+}
+.whereHead .pill button {
+  min-width: 54px;
+  height: 31px;
+  font-size: 13px;
+}
+.whereSplit {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0 14px;
+}
+.whereDonut {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.whereDonut .donutSvg {
+  width: 128px;
+  height: 128px;
+}
+.whereDonut .donutSlice {
+  cursor: pointer;
+  transition: stroke-width 0.2s;
+}
+.whereDonut .donutCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.whereDonut .donutCenter b {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+.whereDonut .donutCenter small {
+  font-size: 11.5px;
+  max-width: 72px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.whereTopList {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.whereRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 12px;
+  text-align: left;
+  transition: background 0.18s;
+}
+.whereRow.is-focus {
+  background: var(--dim);
+}
+.whereDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.whereRow small {
+  font-size: 12px;
+}
+.whereRow b {
+  font-size: 15px;
+}
+.whereRow svg {
+  color: var(--muted);
+  font-size: 15px;
+  flex: none;
+}
+.whereAllBtn {
+  width: 100%;
+  height: 44px;
+  border-radius: 15px;
+  background: var(--dim);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.whereHint {
+  margin-bottom: 10px;
+}
+
+/* Currency bar & Stacked Subscriptions banner */
+.curBar {
+  display: flex;
+  gap: 3px;
+  height: 9px;
+  border-radius: 99px;
+  overflow: hidden;
+  margin: 4px 0 12px;
+}
+.curBar i {
+  display: block;
+  border-radius: 99px;
+}
+.curRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  text-align: left;
+}
+.curRow .curVal {
+  font-size: 15px;
+}
+.subSummaryBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.subStackLogos {
+  display: inline-flex;
+  align-items: center;
+  padding-right: 4px;
+  flex: none;
+}
+.subStackLogos .logo {
+  border: 2px solid var(--card);
+  margin-right: -10px;
+}
+.subStackLogos .logo:last-child {
+  margin-right: 0;
+}
+.subSummaryBtn b {
+  font-size: 15px;
+  display: block;
+}
+.subSummaryBtn small {
+  margin-top: 2px;
+}
+.subSummaryBtn > svg {
+  color: var(--muted);
+  flex: none;
+}
+
+/* Insights & Suggestions cards */
+.insightsList {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.insightCard {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+.insIcon {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  flex: none;
+}
+.tone-danger {
+  background: rgba(220, 74, 52, 0.12);
+  color: #cf462d;
+}
+.tone-warn,
+.tone-orange {
+  background: rgba(232, 122, 48, 0.13);
+  color: #c9621d;
+}
+.tone-amber {
+  background: rgba(208, 152, 44, 0.14);
+  color: #a97015;
+}
+.tone-indigo {
+  background: rgba(91, 98, 224, 0.12);
+  color: #555cd6;
+}
+.tone-save {
+  background: rgba(22, 148, 94, 0.13);
+  color: #168555;
+}
+.dark .tone-danger {
+  background: rgba(255, 114, 92, 0.2);
+  color: #ff9884;
+}
+.dark .tone-warn,
+.dark .tone-orange {
+  background: rgba(244, 150, 78, 0.2);
+  color: #ffba82;
+}
+.dark .tone-amber {
+  background: rgba(238, 186, 82, 0.2);
+  color: #f8ce72;
+}
+.dark .tone-indigo {
+  background: rgba(132, 140, 255, 0.22);
+  color: #b4bcff;
+}
+.dark .tone-save {
+  background: rgba(58, 200, 134, 0.2);
+  color: #72e6b1;
+}
+.insBody {
+  flex: 1;
+  min-width: 0;
+}
+.insBody > b {
+  display: block;
+  font-size: 15.5px;
+  line-height: 1.35;
+}
+.insBody > p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.insFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 11px;
+  gap: 8px;
+}
+.insLogos {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.insLogos .logo {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+}
+.insBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* ---------- 4. Cungen-style Budget Amount Keypad & Category Budgets ---------- */
+article.budgetKeypadSheet {
+  padding: 12px 16px calc(var(--bottom) + 18px);
+  background: var(--card);
+}
+.bkSheet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.bkHandle {
+  width: 38px;
+  height: 4.5px;
+  border-radius: 99px;
+  background: var(--muted);
+  opacity: 0.42;
+  margin-bottom: 16px;
+}
+.bkHint {
+  font-size: 14px;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+.bkPill {
+  min-width: 176px;
+  max-width: 100%;
+  padding: 14px 26px;
+  border-radius: 20px;
+  background: #e8effd;
+  color: #181a20;
+  text-align: center;
+  margin-bottom: 16px;
+}
+.dark .bkPill {
+  background: #28334e;
+  color: #f4f6fc;
+}
+#bkVal {
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: -1px;
+  font-variant-numeric: tabular-nums;
+}
+#bkVal em {
+  font-size: 0.56em;
+  font-weight: 700;
+  margin-right: 2px;
+}
+.bkRefRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.bkRefChip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(91, 98, 224, 0.12);
+  color: #5b62e0;
+  font-size: 12px;
+  font-weight: 650;
+}
+.bkGrid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.bkKey {
+  height: 54px;
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.bkKey.is-del {
+  font-size: 21px;
+}
+.bkDone {
+  width: 100%;
+  height: 52px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* Category Budgets Page */
+.cbTopBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.cbTopLbl {
+  font-size: 15px;
+  color: var(--muted);
+}
+.cbTopVal {
+  font-size: 19px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cbTicketBar {
+  display: flex;
+  height: 44px;
+  border-radius: 13px;
+  overflow: hidden;
+  gap: 2px;
+  background: var(--dim);
+  -webkit-mask:
+    radial-gradient(circle at 0 50%, transparent 6px, #000 6.8px) left/51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, transparent 6px, #000 6.8px) right/51% 100% no-repeat;
+}
+.cbSeg {
+  display: block;
+  height: 100%;
+  min-width: 6px;
+}
+.cbSeg.is-unalloc {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(130, 136, 152, 0.16) 0 4px,
+    rgba(130, 136, 152, 0.04) 4px 9px
+  );
+}
+.cbAllocNote {
+  margin-top: 10px;
+}
+.cbRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.cbRow:last-child {
+  border-bottom: 0;
+}
+.cbRow .logo {
+  box-shadow: none;
+}
+.cbRow b {
+  font-size: 15px;
+  display: block;
+}
+.cbRow small {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.cbMeter {
+  margin-top: 6px;
+}
+.cbRowRight {
+  text-align: right;
+  flex: none;
+}
+.cbAddCircle {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--dim);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex: none;
+}
+
+/* ---------- 5. Bank Card Enhancements, Adaptive Cover & Protective Film ---------- */
+.bankLogo {
+  border-radius: 50% !important;
+  overflow: hidden;
+  padding: 1px;
+}
+.bankLogo i {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 50% !important;
+}
+.bankLogo svg {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.plastic {
+  position: relative;
+  overflow: hidden;
+}
+.plastic .cardContent {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  width: 100%;
+}
+.cardCoverLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.cardCoverBlur {
+  position: absolute;
+  inset: -14px;
+  width: calc(100% + 28px);
+  height: calc(100% + 28px);
+  object-fit: cover;
+  filter: blur(18px) brightness(0.75) saturate(1.2);
+}
+.cardCoverImg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.cardCoverScrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 16, 28, 0.52) 0%,
+    rgba(12, 16, 28, 0.16) 44%,
+    rgba(12, 16, 28, 0.66) 100%
+  );
+}
+.plastic.hasCover {
+  color: #fff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+.cardBalRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.cardLast4 {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  margin-left: 6px;
+  opacity: 0.85;
+}
+.cardBrandMark {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+}
+.cardBrandMark svg {
+  width: auto;
+  height: 19px;
+}
+.mini .cardBrandMark svg {
+  height: 14px;
+}
+.miniKind {
+  font-size: 10px;
+  opacity: 0.78;
+  margin-left: auto;
+  flex: none;
+}
+.previewKind {
+  font-size: 12px;
+  opacity: 0.86;
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.plastic.pale .previewKind {
+  background: rgba(25, 25, 37, 0.08);
+}
+
+/* Ice-Mist Optical Card Protective Film (冰雾光学膜) */
+.cardFilm {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: linear-gradient(
+    118deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(232, 240, 255, 0.56) 38%,
+    rgba(255, 255, 255, 0.34) 68%,
+    rgba(220, 232, 255, 0.52) 100%
+  );
+  backdrop-filter: blur(11px) saturate(135%);
+  -webkit-backdrop-filter: blur(11px) saturate(135%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.32s ease;
+  touch-action: pan-y;
+}
+.cardFilm.is-dragging {
+  transition: none;
+}
+.cardFilm.is-peeled {
+  transform: translate3d(-94%, 0, 0);
+  opacity: 0.05;
+}
+.filmPill {
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(24, 30, 52, 0.36);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
+}
+.mini .filmPill {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+.filmEar {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 36px;
+  border-radius: 8px 0 0 8px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: -2px 0 8px rgba(24, 32, 56, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.filmEar span {
+  display: block;
+  width: 1.5px;
+  height: 12px;
+  border-radius: 2px;
+  background: rgba(84, 96, 130, 0.55);
+}
+.walletDeck .buried .cardFilm {
+  display: none;
+}
+.walletDeck .buried .plastic > .cardContent {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+.walletDeck .buried .plastic .cardBottom {
+  opacity: 0;
+  pointer-events: none;
+}
+.setRow .grow > small,
+.setHeadBlock .grow > small,
+.switchRow .grow > small,
+.subSummaryBtn .grow > b {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Account editor upgrades */
+.acctLivePreview {
+  margin-bottom: 12px;
+}
+.acctPreviewCard {
+  height: 184px !important;
+}
+.acctBlock {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.acctBlock:last-child {
+  border-bottom: 0;
+}
+.acctBlkLbl {
+  margin-bottom: 9px;
+  font-size: 13px;
+}
+.acctBlockHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.miniSearch {
+  width: 132px !important;
+  padding: 7px 11px !important;
+  border-radius: 999px !important;
+  background: var(--bg) !important;
+  font-size: 13px !important;
+}
+.chipWrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.acctChip {
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: var(--dim);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+.acctChip.on {
+  background: var(--ink);
+  color: var(--card);
+}
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+.switchRow:last-child {
+  border-bottom: 0;
+}
+.switchRow b {
+  font-size: 14.5px;
+  display: block;
+}
+.switchRow small {
+  font-size: 12px;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.bankIconGrid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px 6px;
+}
+.bankIconBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border-radius: 14px;
+}
+.bankIconBtn.on {
+  background: rgba(91, 98, 224, 0.12);
+  box-shadow: inset 0 0 0 1.8px #5b62e0;
+}
+.bankIconBtn small {
+  font-size: 10.5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cardSwatchGrid {
+  grid-template-columns: repeat(5, 1fr) !important;
+  gap: 9px !important;
+  margin-bottom: 10px;
+}
+.coverBtnGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.miniChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--dim);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.miniChip.on {
+  background: var(--ink);
+  color: var(--card);
+}
+.coverAdjustBox {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg);
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.coverAdjustRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.coverChips {
+  display: inline-flex;
+  gap: 5px;
+}
+
+/* ---------- 6. Settings Sectioned Layout & Visual Customization ---------- */
+.setRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.setRow:last-child {
+  border-bottom: 0;
+}
+section .setRow:first-child {
+  padding-top: 4px;
+}
+section .setRow:last-child {
+  padding-bottom: 4px;
+}
+.setRowIcon {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  color: var(--ink);
+  flex: none;
+}
+.setRow b {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.setRow small {
+  font-size: 12.5px;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.setRowTail {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  flex: none;
+  font-size: 14px;
+}
+.setRowTail em {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0;
+}
+.setCheck {
+  color: #5b62e0;
+  font-size: 19px;
+}
+.setFoot {
+  text-align: center;
+  font-size: 12.5px !important;
+}
+.setHeadBlock {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.setHeadBlock b {
+  display: block;
+  font-size: 15.5px;
+}
+.setHeadBlock small {
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+/* 3-card Theme Mode Preview (跟随系统 / 浅色 / 深色) */
+.themeCardGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.visualPick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.themeThumb {
+  width: 100%;
+  aspect-ratio: 0.88;
+  border-radius: 16px;
+  padding: 10px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  border: 2px solid var(--line);
+  position: relative;
+  overflow: hidden;
+}
+.themeThumb.on {
+  border-color: var(--ink);
+  box-shadow: 0 4px 14px rgba(24, 28, 48, 0.14);
+}
+.tt-light {
+  background: linear-gradient(180deg, #9d6952, #e7c2ab 55%, #f3f2f6 55%);
+}
+.tt-dark {
+  background: linear-gradient(180deg, #3a2319, #1f1715 55%, #16161c 55%);
+}
+.tt-system {
+  background:
+    linear-gradient(112deg, transparent 50%, rgba(16, 16, 22, 0.84) 50.4%),
+    linear-gradient(180deg, #9d6952, #e7c2ab 55%, #f3f2f6 55%);
+}
+.ttStub {
+  width: 44%;
+  height: 46%;
+  border-radius: 8px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.14);
+}
+.tt-dark .ttStub {
+  background: #2c2a32;
+}
+.ttStub i {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: #df7741;
+}
+.ttStub em {
+  width: 56%;
+  height: 3px;
+  border-radius: 3px;
+  background: #333;
+}
+.tt-dark .ttStub em {
+  background: #ddd;
+}
+.ttDrawer {
+  width: 92%;
+  height: 38%;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tt-dark .ttDrawer {
+  background: #25262e;
+}
+.ttDrawer b,
+.ttDrawer u {
+  display: block;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(80, 86, 106, 0.45);
+}
+.ttDrawer u {
+  width: 65%;
+  opacity: 0.6;
+}
+.radioLbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.radioDot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.8px solid var(--muted);
+  display: inline-block;
+  position: relative;
+}
+.radioDot.on {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.radioDot.on::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 2px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--card);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* Home First View visual cards (小票 vs 汇总) */
+.layoutCardGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.miniFrame {
+  width: 100%;
+  aspect-ratio: 1.1;
+  border-radius: 16px;
+  border: 2px solid var(--line);
+  overflow: hidden;
+}
+.miniFrame.on {
+  border-color: var(--ink);
+}
+.miniPhone {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(180deg, #8f5c47, #dfa98c 65%, #f2f2f6);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+.mpStub {
+  width: 44%;
+  height: 48%;
+  border-radius: 10px;
+  background: #fff;
+  margin-bottom: 10px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.mpStub i {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: #dd7740;
+}
+.mpStub em {
+  width: 48%;
+  height: 4px;
+  border-radius: 4px;
+  background: #333;
+}
+.mpSheet {
+  width: 92%;
+  height: 22%;
+  border-radius: 12px 12px 0 0;
+  background: #f5f6fa;
+  padding: 8px;
+}
+.mpSheet.full {
+  height: 76%;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.mpTiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  height: 36%;
+}
+.mpTiles i {
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+}
+.mpRow {
+  height: 16%;
+  border-radius: 6px;
+  background: #fff;
+}
+.mpRow.short {
+  width: 72%;
+}
+
+/* Privacy style selector in Appearance */
+.pvStyleBox {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pvStyleGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.pvStyleCard {
+  padding: 10px 6px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1.8px solid transparent;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.pvStyleCard.on {
+  border-color: #5b62e0;
+  background: rgba(91, 98, 224, 0.07);
+}
+.pvSample {
+  font-size: 16px;
+  font-weight: 800;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pvStyleCard b {
+  font-size: 12.5px;
+}
+.pvStyleCard small {
+  font-size: 10.5px;
+}
+
+/* ---------- 7. Four Artisanal Bottom Nav Themes (液态玻璃 / 青野 / 霜露 / 金穗) ---------- */
+nav[data-theme='meadow'] > .navTrack,
+nav[data-theme='meadow'] > .quickAdd,
+.navSandbox[data-theme='meadow'] .navSandTrack,
+.navSandbox[data-theme='meadow'] .navSandFab {
+  background:
+    radial-gradient(circle at 14% 24%, rgba(255, 255, 245, 0.92) 0 2.2px, rgba(250, 212, 74, 0.85) 2.2px 3.6px, transparent 4px),
+    radial-gradient(circle at 64% 18%, rgba(255, 255, 245, 0.9) 0 2px, rgba(250, 212, 74, 0.8) 2px 3.2px, transparent 3.8px),
+    radial-gradient(circle at 86% 74%, rgba(255, 255, 245, 0.88) 0 2px, transparent 3px),
+    repeating-linear-gradient(
+      105deg,
+      rgba(130, 198, 48, 0.22) 0 2px,
+      rgba(24, 88, 18, 0.22) 2px 5px
+    ),
+    radial-gradient(ellipse at 30% 10%, #64a51f, #2f6b12 58%, #1a4708 100%) !important;
+  color: #fff;
+  box-shadow:
+    0 8px 24px rgba(28, 72, 12, 0.34),
+    inset 0 1px 2px rgba(208, 255, 140, 0.55),
+    0 0 0 1.5px rgba(92, 152, 34, 0.45) !important;
+}
+nav[data-theme='meadow'] button {
+  color: rgba(255, 255, 255, 0.84);
+  text-shadow: 0 1px 3px rgba(10, 34, 4, 0.45);
+}
+nav[data-theme='meadow'] .selected {
+  color: #fff7b8 !important;
+  background: transparent;
+}
+nav[data-theme='meadow'] .navSlider {
+  background: rgba(255, 255, 255, 0.22) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32) !important;
+}
+
+nav[data-theme='frost'] > .navTrack,
+nav[data-theme='frost'] > .quickAdd,
+.navSandbox[data-theme='frost'] .navSandTrack,
+.navSandbox[data-theme='frost'] .navSandFab {
+  background:
+    radial-gradient(circle at 22% 25%, rgba(255, 255, 255, 0.32) 0, transparent 42%),
+    repeating-linear-gradient(
+      125deg,
+      rgba(216, 232, 250, 0.14) 0 2px,
+      rgba(28, 52, 78, 0.16) 2px 5px
+    ),
+    linear-gradient(155deg, #5d7c9b, #36506c 58%, #243952) !important;
+  color: #fff;
+  box-shadow:
+    0 8px 24px rgba(32, 52, 78, 0.32),
+    inset 0 1px 2px rgba(226, 240, 255, 0.55),
+    0 0 0 1.2px rgba(145, 178, 210, 0.45) !important;
+}
+nav[data-theme='frost'] button {
+  color: rgba(240, 248, 255, 0.85);
+}
+nav[data-theme='frost'] .selected {
+  color: #fff !important;
+}
+nav[data-theme='frost'] .navSlider {
+  background: rgba(255, 255, 255, 0.22) !important;
+}
+
+nav[data-theme='wheat'] > .navTrack,
+nav[data-theme='wheat'] > .quickAdd,
+.navSandbox[data-theme='wheat'] .navSandTrack,
+.navSandbox[data-theme='wheat'] .navSandFab {
+  background:
+    radial-gradient(circle at 74% 22%, rgba(255, 224, 152, 0.32) 0, transparent 44%),
+    repeating-linear-gradient(
+      115deg,
+      rgba(235, 176, 86, 0.18) 0 2px,
+      rgba(86, 42, 10, 0.22) 2px 5px
+    ),
+    linear-gradient(155deg, #a76829, #774212 58%, #522909) !important;
+  color: #fff;
+  box-shadow:
+    0 8px 24px rgba(84, 44, 12, 0.34),
+    inset 0 1px 2px rgba(255, 222, 166, 0.5),
+    0 0 0 1.2px rgba(196, 134, 62, 0.45) !important;
+}
+nav[data-theme='wheat'] button {
+  color: rgba(255, 246, 232, 0.84);
+}
+nav[data-theme='wheat'] .selected {
+  color: #ffe8a3 !important;
+}
+nav[data-theme='wheat'] .navSlider {
+  background: rgba(255, 240, 204, 0.22) !important;
+}
+
+/* Nav Sandbox & Orbs in Layout Settings */
+.navSandboxWrap {
+  padding: 18px 12px;
+  border-radius: 18px;
+  background: var(--bg);
+  margin-bottom: 16px;
+}
+.navSandbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.navSandTrack {
+  flex: 1;
+  height: 52px;
+  border-radius: 999px;
+  background: var(--glass);
+  box-shadow: 0 4px 16px rgba(32, 34, 58, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-items: center;
+  padding: 3px;
+}
+.navSandTrack span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 10px;
+  gap: 2px;
+  padding: 5px 0;
+  border-radius: 999px;
+}
+.navSandTrack span svg {
+  font-size: 17px;
+}
+.navSandTrack span i {
+  font-style: normal;
+}
+.navSandTrack span.is-on {
+  background: rgba(255, 255, 255, 0.22);
+  font-weight: 700;
+}
+.navSandbox[data-theme='glass'] .navSandTrack span.is-on {
+  background: var(--line);
+  color: var(--blue);
+}
+.navSandFab {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--glass);
+  box-shadow: 0 4px 16px rgba(32, 34, 58, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  flex: none;
+}
+.navThemeRow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.navOrbBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.navOrb {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2.5px solid transparent;
+  padding: 3px;
+  box-shadow: 0 4px 12px rgba(24, 28, 48, 0.14);
+}
+.navOrb.on {
+  border-color: var(--ink);
+  transform: scale(1.06);
+}
+.orb-glass {
+  background: linear-gradient(135deg, #f3f7fe, #cad9ea);
+}
+.orb-meadow {
+  background: radial-gradient(circle at 35% 30%, #74b928, #2e6b12 68%, #1a4408);
+}
+.orb-frost {
+  background: radial-gradient(circle at 35% 30%, #7c9dbc, #385370 68%, #22354a);
+}
+.orb-wheat {
+  background: radial-gradient(circle at 35% 30%, #cb8336, #7c4412 68%, #4d2608);
+}
+
+/* ---------- 8. Calendar Water Pool Effect & Drain Plug ---------- */
+.calPanel {
+  position: relative;
+}
+.calPanel.hasPool {
+  background:
+    radial-gradient(ellipse at 22% 20%, rgba(255, 255, 255, 0.62) 0, transparent 48%),
+    radial-gradient(ellipse at 78% 72%, rgba(168, 224, 255, 0.34) 0, transparent 52%),
+    repeating-radial-gradient(
+      circle at 35% 30%,
+      rgba(255, 255, 255, 0.22) 0 1px,
+      transparent 1px 28px
+    ),
+    linear-gradient(160deg, rgba(212, 232, 248, 0.72), rgba(242, 249, 255, 0.88)) !important;
+  box-shadow:
+    inset 0 2px 12px rgba(255, 255, 255, 0.78),
+    inset 0 -8px 20px rgba(108, 168, 214, 0.18),
+    0 8px 22px rgba(28, 48, 72, 0.1) !important;
+}
+.dark .calPanel.hasPool {
+  background:
+    radial-gradient(ellipse at 22% 20%, rgba(132, 200, 255, 0.18) 0, transparent 50%),
+    repeating-radial-gradient(
+      circle at 35% 30%,
+      rgba(166, 220, 255, 0.12) 0 1px,
+      transparent 1px 28px
+    ),
+    linear-gradient(160deg, rgba(32, 54, 78, 0.64), rgba(24, 34, 52, 0.78)) !important;
+}
+.calPlug {
+  position: absolute;
+  right: 11px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  opacity: 0.78;
+}
+.plugChain {
+  width: 22px;
+  height: 6px;
+  border-bottom: 2px dotted rgba(96, 108, 128, 0.75);
+  border-radius: 50%;
+}
+.plugCap {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #8a94a6, #434b5a);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.45), 0 2px 4px rgba(0, 0, 0, 0.22);
+}
+.calPlug.is-drained .plugCap {
+  background: radial-gradient(circle at 35% 35%, #b5bcc8, #7b8391);
+  transform: translate(3px, -3px);
+}

@@ -2,7 +2,13 @@ package app.shipiao;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.os.*;
+import android.util.Base64;
 import android.view.*;
 import android.webkit.*;
 import android.widget.Toast;
@@ -101,6 +107,10 @@ public final class MainActivity extends Activity {
                 .show();
     }
     @Override protected void onResume(){super.onResume(); js("window.refresh && refresh(false)");}
+    @Override public void onConfigurationChanged(Configuration newConfig){
+        super.onConfigurationChanged(newConfig);
+        js("window.onSystemThemeChanged && onSystemThemeChanged()");
+    }
     @Override protected void onDestroy(){
         synchronized(LedgerBridge.LOCK){if(LedgerBridge.listener==updated)LedgerBridge.listener=null;}
         billImport.close();
@@ -126,6 +136,17 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void lightNav(boolean b){getPreferences(0).edit().putBoolean("lightNav",b).apply();}
         @JavascriptInterface public void haptic(){runOnUiThread(()->web.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP));}
+        @JavascriptInterface public boolean isSystemDark(){
+            int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            return mode == Configuration.UI_MODE_NIGHT_YES;
+        }
+        @JavascriptInterface public void pickAccountCover(){
+            runOnUiThread(()->{
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                try{startActivityForResult(i,12);}catch(Exception e){message("未找到相册或文件选择器");}
+            });
+        }
         @JavascriptInterface public boolean demo(){return LedgerBridge.ID_DEMO.equals(currentBook());}
         @JavascriptInterface public void choose(boolean b){chooseBook(b?LedgerBridge.ID_DEMO:LedgerBridge.ID_PERSONAL);}
         @JavascriptInterface public String books(){
@@ -269,6 +290,67 @@ public final class MainActivity extends Activity {
                     runOnUiThread(()->js("restore("+JSONObject.quote(json)+")"));
                 }catch(Exception e){message("文件操作失败，请检查格式和权限（最大 12 MB）");}
             },"shipiao-import").start();
+        }else if(code==12){
+            new Thread(()->{
+                try{
+                    byte[] rawBytes;
+                    try(InputStream in=getContentResolver().openInputStream(uri)){
+                        if(in==null)throw new IOException("无法读取图片");
+                        ByteArrayOutputStream bos=new ByteArrayOutputStream();
+                        byte[] buf=new byte[8192];
+                        for(int n;(n=in.read(buf))!=-1;){
+                            if(n==0)continue;
+                            bos.write(buf,0,n);
+                            if(bos.size()>20*1024*1024)throw new IOException("图片过大");
+                        }
+                        rawBytes=bos.toByteArray();
+                    }
+                    BitmapFactory.Options bounds=new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds=true;
+                    BitmapFactory.decodeByteArray(rawBytes,0,rawBytes.length,bounds);
+                    if(bounds.outWidth<=0 || bounds.outHeight<=0)throw new IOException("无效图片");
+                    int maxDim=900;
+                    int sample=1;
+                    while((bounds.outWidth/sample)>maxDim*2 || (bounds.outHeight/sample)>maxDim*2){
+                        sample*=2;
+                    }
+                    BitmapFactory.Options opts=new BitmapFactory.Options();
+                    opts.inSampleSize=sample;
+                    Bitmap bmp=BitmapFactory.decodeByteArray(rawBytes,0,rawBytes.length,opts);
+                    if(bmp==null)throw new IOException("解码图片失败");
+                    int rot=0;
+                    try(InputStream exIn=new ByteArrayInputStream(rawBytes)){
+                        ExifInterface exif=new ExifInterface(exIn);
+                        int ori=exif.getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
+                        if(ori==ExifInterface.ORIENTATION_ROTATE_90)rot=90;
+                        else if(ori==ExifInterface.ORIENTATION_ROTATE_180)rot=180;
+                        else if(ori==ExifInterface.ORIENTATION_ROTATE_270)rot=270;
+                    }catch(Exception ignored){}
+                    if(rot!=0){
+                        Matrix m=new Matrix();
+                        m.postRotate(rot);
+                        Bitmap rotated=Bitmap.createBitmap(bmp,0,0,bmp.getWidth(),bmp.getHeight(),m,true);
+                        if(rotated!=bmp){bmp.recycle();bmp=rotated;}
+                    }
+                    int w=bmp.getWidth(), h=bmp.getHeight();
+                    if(w>maxDim || h>maxDim){
+                        float ratio=Math.min((float)maxDim/w,(float)maxDim/h);
+                        int nw=Math.max(1,Math.round(w*ratio));
+                        int nh=Math.max(1,Math.round(h*ratio));
+                        Bitmap scaled=Bitmap.createScaledBitmap(bmp,nw,nh,true);
+                        if(scaled!=bmp){bmp.recycle();bmp=scaled;}
+                        w=nw; h=nh;
+                    }
+                    ByteArrayOutputStream jpegOut=new ByteArrayOutputStream();
+                    bmp.compress(Bitmap.CompressFormat.JPEG,82,jpegOut);
+                    bmp.recycle();
+                    String b64="data:image/jpeg;base64,"+Base64.encodeToString(jpegOut.toByteArray(),Base64.NO_WRAP);
+                    final int fw=w, fh=h;
+                    runOnUiThread(()->js("window.onAccountCoverPicked && onAccountCoverPicked("+JSONObject.quote(b64)+","+fw+","+fh+")"));
+                }catch(Exception e){
+                    message("导入卡面图片失败，请选择常见 JPG/PNG/WebP 图片");
+                }
+            },"shipiao-cover").start();
         }
     }
 }

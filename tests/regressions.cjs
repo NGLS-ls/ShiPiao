@@ -58,5 +58,36 @@ function fixture() {
   assert.equal(captureStatus({...listener, enabled:false}), '已暂停');
   assert.equal(captureStatus({...listener, a11y:true, wxTrusted:false, ali:true, aliVersion:'12', aliTrusted:true}), '微信需确认版本');
   assert.equal(captureStatus({...listener, a11y:true, ali:true, aliVersion:'12', aliTrusted:false}), '支付宝需确认版本');
+
+  // Cungen UI optimization regressions: prefs, weekly report, category budgets, insights, bank covers
+  book = initial(true);
+  const prefs = ensurePrefs();
+  assert.equal(prefs.themeMode, 'system');
+  assert.equal(prefs.navTheme, 'glass');
+  assert.equal(prefs.privacyStyle, 'stamp');
+  assert.equal(weekStartOf('2026-06-17', 1), '2026-06-15');
+  assert.equal(weekEndOf('2026-06-17', 1), '2026-06-21');
+  assert.equal(weekStartOf('2026-06-17', 0), '2026-06-14');
+  const wkHtml0 = renderMoreDataBody('2026-06-15', 'week', 0);
+  const wkHtml1 = renderMoreDataBody('2026-06-15', 'week', 1);
+  assert.ok(wkHtml0.includes('本周每日'));
+  assert.ok(wkHtml1.includes('本周累计'));
+  book.weekBudget = 800;
+  book.catBudgets = { food: 1200, shopping: 500 };
+  book.methods[0].kind = 'debit';
+  book.methods[0].brand = 'unionpay';
+  book.methods[0].last4 = '8826';
+  book.methods[0].cover = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  book.methods[0].coverFit = 'cover';
+  book.methods[0].coverPos = 'center';
+  book.methods[0].inNetWorth = false;
+  assert.equal(accountInNetWorth(book.methods[0]), false);
+  assert.equal(validBook(book), true);
+  assert.equal(validBook({ ...book, catBudgets: { food: -10 } }), false);
+  assert.equal(validBook({ ...book, weekBudget: -1 }), false);
+  assert.equal(validBook({ ...book, methods: [{ ...book.methods[0], cover: 'javascript:alert(1)' }] }), false);
+  const ins = computeInsights('month', now());
+  assert.ok(ins.some((x) => x.id.startsWith('dup-')));
+  assert.ok(catAvgMonthly('food') > 0);
 }
-console.log('Amount search, category references, annual comparison and capture readiness passed.');
+console.log('Amount search, category references, annual comparison, capture readiness and Cungen UI regressions passed.');

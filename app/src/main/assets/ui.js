@@ -14,13 +14,46 @@ const $ = (s) => document.querySelector(s),
   label = (a, b = '') => row(`<b>${a}</b>`, `<small>${b}</small>`, 'section'),
   empty = (s) => `<div class="empty">${s}</div>`,
   card = (s) => `<section>${s}</section>`,
-  money = (n, c = 'CNY', split = false) => {
-    if (book.hide) return '••••';
+  moneyPlain = (n, c = 'CNY') => {
+    const sym = symbols[c] || '';
+    if (book && book.hide) return sym + '••••';
     let [whole, cent] = Math.abs(round(n)).toFixed(2).split('.');
-    let pre = (n < 0 ? '-' : '') + (symbols[c] || '');
+    let pre = (n < 0 ? '-' : '') + sym;
+    whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return pre + whole + '.' + cent;
+  },
+  money = (n, c = 'CNY', split = false) => {
+    const sym = symbols[c] || '';
+    if (book && book.hide) {
+      const style = typeof ensurePrefs === 'function' ? ensurePrefs().privacyStyle : 'stamp';
+      const digits = String(Math.round(Math.abs(Number(n) || 0))).length;
+      const slots = Math.max(3, Math.min(6, digits + 1));
+      if (style === 'dots') {
+        return `<span class="amtMask amtMask-dots" aria-label="金额已隐藏"><em class="amtSym">${esc(sym)}</em><i class="amtDots" aria-hidden="true">••••</i></span>`;
+      }
+      return `<span class="amtMask amtMask-${esc(style)}" aria-label="金额已隐藏"><em class="amtSym">${esc(sym)}</em><i class="amtSeal" style="--slots:${slots}" aria-hidden="true"></i></span>`;
+    }
+    let [whole, cent] = Math.abs(round(n)).toFixed(2).split('.');
+    let pre = (n < 0 ? '-' : '') + sym;
     whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return split ? `<em>${pre}</em>${whole}<em>.${cent}</em>` : pre + whole + '.' + cent;
+  },
+  resolveDark = () => {
+    const mode = typeof ensurePrefs === 'function' ? ensurePrefs().themeMode : book?.dark ? 'dark' : 'light';
+    if (mode === 'dark') return true;
+    if (mode === 'light') return false;
+    if (typeof Phone !== 'undefined' && typeof Phone.isSystemDark === 'function') {
+      try {
+        return !!Phone.isSystemDark();
+      } catch (ignored) {}
+    }
+    return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
   };
+globalThis.onSystemThemeChanged = () => {
+  if (book && typeof ensurePrefs === 'function' && ensurePrefs().themeMode === 'system') {
+    render(true);
+  }
+};
 let needsRefresh = false;
 let actions = [],
   tab = 0,
@@ -30,6 +63,10 @@ let actions = [],
   reportDate = now(),
   yearView = false,
   annual = false,
+  reportMode = 'month',
+  reportWhereMode = 0,
+  reportFocusCat = 0,
+  priceTagFlipped = false,
   active = '',
   stack = [],
   toastTimer,
@@ -45,17 +82,36 @@ const act = (fn) => `data-a="${actions.push(fn) - 1}"`,
   link = (s, fn) => btn(s + icon('chevron-right'), fn, 'link'),
   line = (title, tail, fn) =>
     btn(`<span>${title}</span><small>${tail} ${icon('chevron-right')}</small>`, fn, 'line'),
-  eye = () =>
-    btn(
+  togglePrivacy = () => {
+    book.hide = !book.hide;
+    save();
+    render(true);
+    toast(book.hide ? '已开启金额防窥，再点即可恢复' : '已显示全部金额');
+  },
+  eye = (variant = 'inline') => {
+    if (variant === 'wallet') {
+      return btn(
+        `<span class="pvIcon">${icon(book.hide ? 'eye-off' : 'eye')}</span><span class="pvTxt">${book.hide ? '已防窥' : '防窥'}</span>`,
+        togglePrivacy,
+        'privacyPill walletPv' + (book.hide ? ' is-hidden' : ''),
+        book.hide ? '显示全部金额' : '隐藏全部金额',
+      );
+    }
+    if (variant === 'report') {
+      return btn(
+        icon(book.hide ? 'eye-off' : 'eye'),
+        togglePrivacy,
+        'circle privacyCircle' + (book.hide ? ' is-hidden' : ''),
+        book.hide ? '显示报告金额' : '隐藏报告金额',
+      );
+    }
+    return btn(
       icon(book.hide ? 'eye-off' : 'eye'),
-      () => {
-        book.hide = !book.hide;
-        save();
-        render(true);
-      },
-      'eye',
-      '隐藏或显示金额',
-    ),
+      togglePrivacy,
+      'eye' + (book.hide ? ' is-hidden' : ''),
+      book.hide ? '显示全部金额' : '隐藏全部金额',
+    );
+  },
   pill = (labels, n, fn) =>
     `<div class="pill"><i class="pillThumb" aria-hidden="true"></i>${join(labels, (l, i) => btn(l, () => fn(i), n === i ? 'current' : ''))}</div>`;
 document.addEventListener('click', (e) => {
@@ -98,28 +154,54 @@ function syncNav(animate = true) {
       slider.style.transform = `translate3d(${tab * 100}%,0,0)`;
     }
   }
+  const navTheme = typeof ensurePrefs === 'function' ? ensurePrefs().navTheme : 'glass';
+  nav.dataset.theme = navTheme;
 }
 function logo(key, size = 38) {
   let spec = catalog.find((x) => x[0] === key),
     brand = Object.prototype.hasOwnProperty.call(icons, 'i-' + key),
+    bankMeta = typeof bankPalette === 'object' && bankPalette && bankPalette[key],
+    isBankEmblem =
+      brand &&
+      [
+        'icbc',
+        'abc',
+        'ccb',
+        'boc',
+        'cmb',
+        'bocom',
+        'psbc',
+        'spdb',
+        'citic',
+        'pingan',
+        'cib',
+        'ceb',
+        'cmbc',
+        'hsbc',
+        'unionpay',
+        'huabei',
+      ].includes(key),
     catSpec = typeof hasCategory === 'function' && hasCategory(key) ? category(key) : null,
     color =
       spec?.[3] ||
+      bankMeta?.[1] ||
       { alipay: '#1685ff', wechat: '#13b965', appstore: '#1d92fe' }[key] ||
       (catSpec ? catSpec[2] : category(key)[2]),
-    bare = [
-      'googlegemini',
-      'icloud',
-      'openai',
-      'cloudflare',
-      'telegram',
-      'spotify',
-      'github',
-      'appstore',
-      'apple',
-    ].includes(key),
+    bare =
+      isBankEmblem ||
+      [
+        'googlegemini',
+        'icloud',
+        'openai',
+        'cloudflare',
+        'telegram',
+        'spotify',
+        'github',
+        'appstore',
+        'apple',
+      ].includes(key),
     svg = brand ? icon('i-' + key) : icon(catSpec ? catSpec[1] : key);
-  return `<span class="logo ${brand ? 'brand' : ''} ${key === 'googlegemini' ? 'gem' : ''}" style="--s:${size}px;--clr:${esc(color)}"><i style="${bare ? 'background:transparent;color:' + (key === 'openai' ? '#17181c' : color) : ''}">${svg}</i></span>`;
+  return `<span class="logo ${brand ? 'brand' : ''} ${isBankEmblem ? 'bankLogo' : ''} ${key === 'googlegemini' ? 'gem' : ''}" style="--s:${size}px;--clr:${esc(color)}"><i style="${bare ? 'background:transparent;color:' + (key === 'openai' ? '#17181c' : color) : ''}">${svg}</i></span>`;
 }
 function tint(k) {
   return (
@@ -299,9 +381,11 @@ function render(keep = false, switchedTab = false) {
   const y = keep ? page.scrollTop : 0;
   const bodyScroll = keep && tab === 0 ? $('#drawerBody')?.scrollTop || 0 : 0;
   if (!stack.length && $('#toast').hidden) actions = [];
-  document.body.classList.toggle('dark', book.dark);
-  Phone.lightNav(!book.dark);
-  Phone.icons(!book.dark && tab > 1);
+  const isDark = resolveDark();
+  book.dark = isDark;
+  document.body.classList.toggle('dark', isDark);
+  Phone.lightNav(!isDark);
+  Phone.icons(!isDark && tab > 1);
   page.style.backgroundImage = '';
   if (typeof rail !== 'undefined' && rail) cancelAnimationFrame(rail.frame);
   if (typeof unmountHomeDrawer === 'function') unmountHomeDrawer();
@@ -312,6 +396,7 @@ function render(keep = false, switchedTab = false) {
   if (tab === 0) {
     mountDeck();
     if (typeof mountHomeDrawer === 'function') mountHomeDrawer(keep, bodyScroll);
+    if (typeof mountCardFilms === 'function') mountCardFilms(page);
     if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, switchedTab || !keep);
   }
   if (tab === 1 && typeof animateCalendar === 'function') animateCalendar(calAnimDir);
@@ -319,7 +404,10 @@ function render(keep = false, switchedTab = false) {
     animateReport(reportAnimDir);
     if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, true);
   }
-  if (tab === 3) layoutWallet();
+  if (tab === 3) {
+    layoutWallet();
+    if (typeof mountCardFilms === 'function') mountCardFilms(page);
+  }
   if (typeof syncAllPills === 'function') syncAllPills(page);
   if (switchedTab && !keep && typeof animateTabEntry === 'function') animateTabEntry(page);
   calAnimDir = 0;

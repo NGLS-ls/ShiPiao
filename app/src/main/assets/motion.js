@@ -309,7 +309,9 @@ function mountHomeDrawer(keep = false, savedScroll = 0) {
   };
 
   const collapsedY = measure();
-  const startExpanded = keep ? lastDrawerExpanded : false;
+  const defaultExp = typeof ensurePrefs === 'function' && ensurePrefs().homeFirst === 'summary';
+  const startExpanded = keep ? lastDrawerExpanded : defaultExp;
+  lastDrawerExpanded = startExpanded;
   homeDrawer = {
     el,
     body,
@@ -817,3 +819,74 @@ page.addEventListener('touchcancel', () => {
   if (gesture?.drag && rail) glide(nearest(rail.position));
   gesture = null;
 });
+
+/* ---------- Interactive Ice-Mist Optical Card Protective Film ---------- */
+function mountCardFilms(root = page) {
+  if (!root) return;
+  root.querySelectorAll('.cardFilm:not(.previewOnly)').forEach((film) => {
+    let startX = 0,
+      startY = 0,
+      peeling = false,
+      peekTimer = 0;
+    const resetFilm = () => {
+      film.classList.remove('is-dragging', 'is-peeled');
+      film.style.transform = '';
+      film.style.opacity = '';
+    };
+    film.addEventListener(
+      'click',
+      (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        clearTimeout(peekTimer);
+        if (book?.haptic) Phone.haptic();
+        film.classList.add('is-peeled');
+        peekTimer = setTimeout(resetFilm, 2200);
+      },
+      false,
+    );
+    film.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length !== 1) return;
+        clearTimeout(peekTimer);
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        peeling = false;
+      },
+      { passive: true },
+    );
+    film.addEventListener(
+      'touchmove',
+      (e) => {
+        if (e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        if (!peeling) {
+          if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) && dx < 0) {
+            peeling = true;
+            film.classList.add('is-dragging');
+            if (book?.haptic) Phone.haptic();
+          } else return;
+        }
+        e.stopPropagation();
+        if (e.cancelable) e.preventDefault();
+        const w = Math.max(120, film.offsetWidth || 220);
+        const shiftX = Math.max(-w * 0.96, Math.min(0, dx));
+        const pct = Math.min(1, Math.abs(shiftX) / (w * 0.85));
+        film.style.transform = `translate3d(${shiftX.toFixed(1)}px,0,0)`;
+        film.style.opacity = String(Math.max(0.06, 1 - pct * 0.92));
+      },
+      { passive: false },
+    );
+    const finishPeel = (e) => {
+      if (!peeling) return;
+      e.stopPropagation();
+      ignoreTapUntil = performance.now() + 260;
+      peeling = false;
+      resetFilm();
+    };
+    film.addEventListener('touchend', finishPeel, { passive: true });
+    film.addEventListener('touchcancel', finishPeel, { passive: true });
+  });
+}
