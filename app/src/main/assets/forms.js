@@ -56,7 +56,7 @@ function txnDetails(t) {
       card(
         kvRow('类型', { expense: '支出', income: '收入', transfer: '转账' }[t.type]) +
           kvRow('分类', esc(category(t.category)[0])) +
-          kvRow('账户', esc(acc?.name || '未指定') + (t.to ? ' → ' + esc(account(t.to)?.name) : '')) +
+          kvRow('账户', esc(acc?.name || '未指定') + (t.to ? ' → ' + esc(account(t.to)?.name || '未指定') : '')) +
           kvRow('日期', esc(t.time.replace('T', ' ').slice(0, 19))) +
           kvRow('来源', esc(t.source || (t.subId ? '周期账单' : '手动记账'))) +
           (t.note ? kvRow('备注', esc(t.note)) : ''),
@@ -142,7 +142,7 @@ function entry(original = {}) {
       const alerts = typeof notifyIfBudgetExceeded === 'function' ? notifyIfBudgetExceeded(t) : [];
       const fmtP = typeof moneyPlain === 'function' ? moneyPlain : money;
       const msg = alerts.length
-        ? '已记 ' + t.title + ' · ' + alerts[0].text.split('（')[0]
+        ? '已记 ' + t.title + ' · ' + String(alerts[0]?.text || '').split('（')[0]
         : '已记 ' + t.title + ' ' + fmtP(n, t.currency);
       finish(msg, original.id ? null : () => undoTxn(t.id));
       if (k === '再记') entry({ accountId: draft.accountId });
