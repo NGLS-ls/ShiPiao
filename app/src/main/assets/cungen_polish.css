@@ -22,114 +22,203 @@
   gap: 6px;
 }
 
-/* ---------- 1. Redesigned Amount Privacy System (3 Styles) ---------- */
-.amtMask {
-  display: inline-flex;
+/* ---------- 1. Hybrid 5-Material Brush Redaction × V1 Scheme B Split-Flap Reveal ---------- */
+.mkAmt {
+  display: inline-flex !important;
   align-items: center;
-  gap: 0.16em;
   vertical-align: baseline;
-  line-height: 1;
+  position: relative;
+  line-height: 1.15;
 }
-.amtMask .amtSym {
-  font-size: 0.62em;
+.mkSym {
+  font-size: 0.64em;
   font-weight: 700;
-  opacity: 0.72;
+  font-style: normal;
+  margin-right: 0.12em;
+  opacity: 0.82;
+  flex: none;
   letter-spacing: 0;
 }
-.amtMask .amtSeal {
-  display: inline-block;
-  height: 0.78em;
-  width: calc(var(--slots, 4) * 0.56em);
-  min-width: 1.9em;
-  border-radius: 0.28em;
-  vertical-align: -0.08em;
+.mkStage {
+  display: inline-grid !important;
+  align-items: center;
+  position: relative;
+}
+.mkStage > * {
+  grid-area: 1 / 1;
+}
+.mkDigits {
+  display: inline-flex !important;
+  align-items: baseline;
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+  transition:
+    clip-path 360ms cubic-bezier(0.24, 0.82, 0.25, 1),
+    opacity 230ms ease;
+}
+.is-pv-hidden .mkDigits {
+  clip-path: inset(0 0 0 100%);
+  opacity: 0;
+  pointer-events: none;
+}
+.is-pv-settled .mkDigits {
+  transition: none !important;
+}
+.is-pv-revealing .mkDigits {
+  transition: none;
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+}
+.mkSlot {
+  display: inline-block !important;
   position: relative;
   overflow: hidden;
+  height: 1.18em;
+  vertical-align: -0.14em;
 }
-/* Style A: 存根密纹 (ShiPiao Signature Banknote Security Hatching) */
-.amtMask-stamp .amtSeal {
-  background:
-    repeating-linear-gradient(
-      -52deg,
-      rgba(74, 86, 152, 0.26) 0 2.5px,
-      rgba(74, 86, 152, 0.06) 2.5px 6px
-    ),
-    linear-gradient(135deg, rgba(97, 98, 220, 0.14), rgba(97, 98, 220, 0.05));
-  box-shadow:
-    inset 0 0 0 1px rgba(97, 98, 220, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+.mkSlot.is-dec {
+  font-size: 0.6em;
+  font-weight: 600;
 }
-.dark .amtMask-stamp .amtSeal {
-  background:
-    repeating-linear-gradient(
-      -52deg,
-      rgba(176, 188, 255, 0.28) 0 2.5px,
-      rgba(176, 188, 255, 0.07) 2.5px 6px
-    ),
-    linear-gradient(135deg, rgba(130, 145, 255, 0.18), rgba(130, 145, 255, 0.06));
-  box-shadow: inset 0 0 0 1px rgba(176, 188, 255, 0.24);
+.mkTrack {
+  display: flex !important;
+  flex-direction: column;
+  transform: translateY(0%);
+  will-change: transform;
 }
-/* Style B: 液态毛玻璃条 (Liquid Frosted Bars) */
-.amtMask-bars .amtSeal {
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    rgba(116, 124, 158, 0.18) 0%,
-    rgba(116, 124, 158, 0.34) 48%,
-    rgba(116, 124, 158, 0.18) 100%
-  );
-  box-shadow: inset 0 0 0 1px rgba(116, 124, 158, 0.18);
+.is-pv-hidden .mkTrack {
+  transform: translateY(-50%);
+  transition: none;
 }
-.dark .amtMask-bars .amtSeal {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.28) 50%,
-    rgba(255, 255, 255, 0.14) 100%
-  );
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+.is-pv-revealing .mkTrack {
+  transform: translateY(0%);
+  transition: transform 420ms cubic-bezier(0.22, 1.16, 0.36, 1);
+  transition-delay: var(--d, 0ms);
 }
-/* Style C: 韵律票孔 (Rhythmic Dots) */
-.amtMask-dots .amtDots {
-  font-style: normal;
-  letter-spacing: 0.12em;
-  font-size: 0.78em;
-  font-weight: 700;
-  opacity: 0.82;
+.mkFace {
+  height: 1.18em;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
 }
-/* On dark/colored plastic bank cards & red price tag: auto invert seal for crisp contrast */
-.plastic:not(.pale) .amtMask .amtSeal,
-.priceTag .amtMask .amtSeal {
-  background:
-    repeating-linear-gradient(
-      -52deg,
-      rgba(255, 255, 255, 0.34) 0 2.5px,
-      rgba(255, 255, 255, 0.1) 2.5px 6px
-    );
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+.mkBlank {
+  opacity: 0;
 }
-.plastic:not(.pale) .amtMask-bars .amtSeal,
-.priceTag .amtMask-bars .amtSeal {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.22));
+.mkStrokeWrap {
+  display: inline-flex !important;
+  align-items: center;
+  width: 3.95em;
+  max-width: 100%;
+  min-width: 2.5em;
+  height: 1.12em;
+  pointer-events: none;
+  position: relative;
+  clip-path: inset(0 100% 0 0);
+  opacity: 0;
+  transform: translateY(0) scale(1);
 }
-
-/* Personalized Privacy Toggles (Home, Wallet, Report) */
-.eye {
-  border-radius: 999px;
-  padding: 3px 7px;
-  background: rgba(97, 98, 220, 0.08);
-  color: var(--muted);
-  transition: background 0.2s, color 0.2s;
+.is-pv-hidden .mkStrokeWrap {
+  opacity: 1;
+  clip-path: inset(-12% -6% -12% -4%);
+  transition:
+    clip-path 400ms cubic-bezier(0.22, 0.88, 0.3, 1),
+    opacity 80ms ease;
 }
-.eye.is-hidden {
-  background: rgba(97, 98, 220, 0.18);
-  color: #5b62e0;
+.is-pv-settled .mkStrokeWrap {
+  transition: none !important;
 }
-.dark .eye.is-hidden {
-  background: rgba(125, 138, 255, 0.24);
-  color: #aeb7ff;
+.is-pv-revealing .mkStrokeWrap {
+  opacity: 0;
+  clip-path: inset(-12% -6% -12% -4%);
+  transform: translateY(-0.22em) scale(0.96);
+  transition:
+    opacity 170ms ease,
+    transform 210ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.mkSvg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
 }
 
+/* 5 Physical Material Tokens (Light / Dark / Vivid Bank Cards) */
+.mat-hl-outer { stroke: #c7ccfe; }
+.mat-hl-inner { stroke: #8ad6ff; }
+.mat-hl-pool  { fill: #8494fa; opacity: 0.35; }
+.dark .mat-hl-outer { stroke: rgba(132, 144, 255, 0.48); }
+.dark .mat-hl-inner { stroke: rgba(124, 214, 255, 0.72); }
+.plastic:not(.pale) .mat-hl-outer { stroke: rgba(255, 255, 255, 0.34); }
+.plastic:not(.pale) .mat-hl-inner { stroke: rgba(210, 240, 255, 0.68); }
+.plastic:not(.pale) .mat-hl-pool  { fill: rgba(255, 255, 255, 0.45); }
+
+.mat-sh-body   { fill: #1d2028; }
+.mat-sh-streak { stroke: rgba(255, 255, 255, 0.16); }
+.mat-sh-edge   { stroke: rgba(255, 255, 255, 0.08); }
+.dark .mat-sh-body   { fill: #d6dae6; }
+.dark .mat-sh-streak { stroke: rgba(24, 26, 36, 0.24); }
+.plastic:not(.pale) .mat-sh-body   { fill: rgba(12, 20, 48, 0.76); }
+.plastic:not(.pale) .mat-sh-streak { stroke: rgba(255, 255, 255, 0.2); }
+
+.mat-ink-wash { fill: rgba(42, 48, 66, 0.16); }
+.mat-ink-core { fill: #262b38; }
+.mat-ink-dry  { stroke: #262b38; opacity: 0.72; }
+.dark .mat-ink-wash { fill: rgba(205, 214, 238, 0.18); }
+.dark .mat-ink-core { fill: #cfd6e8; }
+.dark .mat-ink-dry  { stroke: #cfd6e8; opacity: 0.68; }
+.plastic:not(.pale) .mat-ink-wash { fill: rgba(255, 255, 255, 0.18); }
+.plastic:not(.pale) .mat-ink-core { fill: rgba(255, 255, 255, 0.86); }
+.plastic:not(.pale) .mat-ink-dry  { stroke: rgba(255, 255, 255, 0.72); }
+
+.mat-cr-base  { stroke: #f6b099; }
+.mat-cr-grain { stroke: #ea8368; }
+.mat-cr-dust  { fill: #ea8368; }
+.dark .mat-cr-base  { stroke: rgba(246, 160, 134, 0.62); }
+.dark .mat-cr-grain { stroke: rgba(255, 198, 174, 0.75); }
+.plastic:not(.pale) .mat-cr-base  { stroke: rgba(255, 230, 210, 0.52); }
+.plastic:not(.pale) .mat-cr-grain { stroke: rgba(255, 255, 255, 0.72); }
+
+.mat-tp-body  { fill: #f3ede2; stroke: rgba(164, 148, 122, 0.35); }
+.mat-tp-fiber { stroke: rgba(176, 158, 132, 0.28); }
+.mat-tp-shine { fill: rgba(255, 255, 255, 0.55); }
+.dark .mat-tp-body  { fill: rgba(226, 220, 206, 0.24); stroke: rgba(255, 250, 236, 0.22); }
+.dark .mat-tp-fiber { stroke: rgba(255, 250, 236, 0.16); }
+.dark .mat-tp-shine { fill: rgba(255, 255, 255, 0.12); }
+.plastic:not(.pale) .mat-tp-body  { fill: rgba(255, 255, 255, 0.28); stroke: rgba(255, 255, 255, 0.38); }
+.plastic:not(.pale) .mat-tp-fiber { stroke: rgba(255, 255, 255, 0.22); }
+.plastic:not(.pale) .mat-tp-shine { fill: rgba(255, 255, 255, 0.24); }
+
+/* Non-blocking Compact Floating Toast above Bottom Nav */
+#toast {
+  top: auto !important;
+  bottom: calc(var(--bottom) + 80px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  margin: 0 auto !important;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 11px 16px !important;
+  border-radius: 999px !important;
+  pointer-events: none !important;
+  box-shadow: 0 8px 26px rgba(18, 22, 44, 0.18), inset 0 0 0 1px var(--line) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  gap: 2px;
+}
+#toast span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#toast button {
+  pointer-events: auto !important;
+  margin-left: 10px !important;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(91, 98, 224, 0.12);
+}
+
+/* Personalized Privacy Toggles (Wallet & Report only) */
 .walletNetHead {
   display: flex;
   align-items: center;
@@ -188,110 +277,160 @@
   font-size: 14px;
 }
 
-/* ---------- 2. Home Hanging Price Tag (今日价签) ---------- */
-#stage {
-  position: relative;
+/* ---------- 2. Spacious Recurring Bills & Receipt Stub Layout ---------- */
+.stub {
+  height: auto !important;
+  min-height: 78px;
+  padding: 11px 0 11px 14px !important;
 }
-.priceTag {
-  position: absolute;
-  left: 16px;
-  top: 8px;
-  z-index: 6;
-  width: 84px;
-  perspective: 600px;
-  transform: rotate(-3.5deg);
-  filter: drop-shadow(0 8px 14px rgba(18, 12, 16, 0.26));
-  transition: transform 0.22s ease;
+.stub .grow {
+  padding: 0 10px 0 13px !important;
 }
-.priceTag:active {
-  transform: rotate(-1deg) scale(0.95);
-  opacity: 1;
-}
-.ptagPin {
-  display: block;
-  width: 4px;
-  height: 15px;
-  margin: 0 auto -6px;
-  border-radius: 99px;
-  background: linear-gradient(180deg, #f3f5fa, #989fab);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  position: relative;
-  z-index: 2;
-}
-.ptagInner {
-  display: block;
-  position: relative;
-  width: 84px;
-  min-height: 92px;
-  transform-style: preserve-3d;
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.priceTag.is-flipped .ptagInner {
-  transform: rotateY(180deg);
-}
-.ptagFace {
-  position: absolute;
-  inset: 0;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  border-radius: 14px 14px 13px 13px;
-  clip-path: polygon(16% 0%, 84% 0%, 100% 15%, 100% 100%, 0% 100%, 0% 15%);
-  padding: 18px 6px 8px;
-  display: flex;
-  flex-direction: column;
+.stubMeta {
+  display: inline-flex !important;
   align-items: center;
-  justify-content: space-between;
-  color: #fff;
-  text-align: center;
-}
-.ptagFace::before {
-  content: '';
-  position: absolute;
-  top: 7px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.25);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45);
-}
-.ptagBack {
-  transform: rotateY(180deg);
-}
-.ptagFace small {
-  color: rgba(255, 255, 255, 0.88);
-  font-size: 10.5px;
-  line-height: 1.1;
-}
-.ptagFace strong {
-  font-size: 14.5px;
-  font-weight: 800;
-  letter-spacing: -0.4px;
-  white-space: nowrap;
+  flex-wrap: nowrap;
+  gap: 7px;
+  margin-top: 6px !important;
   max-width: 100%;
+  overflow: hidden;
+}
+.stubMeta > span:first-child {
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ptagFace em {
-  display: block;
-  width: 100%;
-  padding-top: 4px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.34);
+.stubAcct {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px 1px 2px;
+  border-radius: 999px;
+  background: rgba(24, 28, 52, 0.055);
+  flex: none;
+}
+.dark .stubAcct {
+  background: rgba(255, 255, 255, 0.09);
+}
+.stubAcct .logo {
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+.stubAcct em {
+  font-size: 11px;
+  font-style: normal;
+  color: var(--muted);
+  max-width: 58px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stubAuto {
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.86);
+  font-style: normal;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(91, 98, 224, 0.12);
+  color: #5b62e0;
+  flex: none;
 }
-.ptag-over .ptagFace {
-  background: linear-gradient(160deg, #dc4538, #ad2924);
+.subListRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
 }
-.ptag-warn .ptagFace {
-  background: linear-gradient(160deg, #e58335, #c35a1d);
+.subListRow:last-child {
+  border-bottom: 0;
 }
-.ptag-safe .ptagFace {
-  background: linear-gradient(160deg, #279d6c, #187752);
+.subListRow.is-paused {
+  opacity: 0.62;
 }
-.ptag-unset .ptagFace {
-  background: linear-gradient(160deg, #5d64df, #4349b8);
+.subListRow .logo {
+  box-shadow: 0 2px 8px rgba(24, 28, 52, 0.08);
+  flex: none;
+}
+.subRowBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.subRowTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.subRowTitle b {
+  font-size: 15.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.subPauseTag {
+  font-size: 10.5px;
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dim);
+  color: var(--muted);
+  flex: none;
+}
+.subRowMeta {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.subRowRight {
+  text-align: right;
+  flex: none;
+  margin-left: 4px;
+}
+.subRowRight b {
+  display: block;
+  font-size: 15px;
+}
+.subRowRight small {
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.subListRow > svg {
+  color: var(--muted);
+  font-size: 16px;
+  flex: none;
+}
+
+/* 6-Month Smooth Area Line Chart */
+.sixLineWrap {
+  width: 100%;
+  margin-top: 6px;
+}
+.sixLineSvg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+.sixHit {
+  cursor: pointer;
+}
+.sixNode {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.svgNodeVal {
+  font-size: 9.8px;
+  font-weight: 650;
+  fill: var(--muted);
+}
+.isTodayTick {
+  fill: var(--ink) !important;
+  font-weight: 750;
 }
 
 /* Home custom tiles & insight teaser */
@@ -1041,74 +1180,6 @@ article.budgetKeypadSheet {
   background: rgba(25, 25, 37, 0.08);
 }
 
-/* Ice-Mist Optical Card Protective Film (冰雾光学膜) */
-.cardFilm {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  background: linear-gradient(
-    118deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(232, 240, 255, 0.56) 38%,
-    rgba(255, 255, 255, 0.34) 68%,
-    rgba(220, 232, 255, 0.52) 100%
-  );
-  backdrop-filter: blur(11px) saturate(135%);
-  -webkit-backdrop-filter: blur(11px) saturate(135%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.32s ease;
-  touch-action: pan-y;
-}
-.cardFilm.is-dragging {
-  transition: none;
-}
-.cardFilm.is-peeled {
-  transform: translate3d(-94%, 0, 0);
-  opacity: 0.05;
-}
-.filmPill {
-  padding: 6px 13px;
-  border-radius: 999px;
-  background: rgba(24, 30, 52, 0.36);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
-}
-.mini .filmPill {
-  padding: 4px 10px;
-  font-size: 11px;
-}
-.filmEar {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 14px;
-  height: 36px;
-  border-radius: 8px 0 0 8px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: -2px 0 8px rgba(24, 32, 56, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-}
-.filmEar span {
-  display: block;
-  width: 1.5px;
-  height: 12px;
-  border-radius: 2px;
-  background: rgba(84, 96, 130, 0.55);
-}
-.walletDeck .buried .cardFilm {
-  display: none;
-}
 .walletDeck .buried .plastic > .cardContent {
   opacity: 1 !important;
   pointer-events: auto !important;
@@ -1553,18 +1624,48 @@ section .setRow:last-child {
   width: 72%;
 }
 
-/* Privacy style selector in Appearance */
+/* 5-Material Privacy Brush Selector in Appearance */
 .pvStyleBox {
-  padding: 12px 0;
+  padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
-.pvStyleGrid {
+.pvDemoBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg);
+  margin-bottom: 12px;
+}
+.pvDemoVal {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+  margin-top: 2px;
+}
+.pvMatGrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
+.pvMatPreview {
+  width: 100%;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  margin-bottom: 3px;
+}
+.pvMatPreview .mkSvg {
+  height: 22px;
+}
 .pvStyleCard {
-  padding: 10px 6px;
+  padding: 9px 8px;
   border-radius: 14px;
   background: var(--bg);
   border: 1.8px solid transparent;
@@ -1572,19 +1673,11 @@ section .setRow:last-child {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 .pvStyleCard.on {
   border-color: #5b62e0;
-  background: rgba(91, 98, 224, 0.07);
-}
-.pvSample {
-  font-size: 16px;
-  font-weight: 800;
-  min-height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: rgba(91, 98, 224, 0.08);
 }
 .pvStyleCard b {
   font-size: 12.5px;

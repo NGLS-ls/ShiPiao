@@ -229,6 +229,10 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void reminders(){
             if(Build.VERSION.SDK_INT>=33)runOnUiThread(()->requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1));
         }
+        @JavascriptInterface public void notifyBudget(String title, String body, int id){
+            if(title==null || body==null || body.isEmpty()) return;
+            Reminder.notifyBudgetAlert(MainActivity.this, title, body, id > 0 ? id : 88);
+        }
         @JavascriptInterface public void backup(boolean export){
             final String exportSnap;
             final String label;

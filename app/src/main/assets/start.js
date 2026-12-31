@@ -178,13 +178,6 @@ function switchBook(idOrDemo) {
 let lastDay = now(),
   lastPending = -1;
 page.addEventListener('contextmenu', (e) => {
-  const pt = e.target.closest('#homePriceTag');
-  if (pt) {
-    e.preventDefault();
-    if (typeof openBudgetKeypad === 'function') openBudgetKeypad('month');
-    else budgetForm();
-    return;
-  }
   const tile = e.target.closest('.homeTile[data-tile-slot]');
   if (tile) {
     e.preventDefault();

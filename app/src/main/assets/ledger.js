@@ -152,12 +152,10 @@ const pad = (n) => String(n).padStart(2, '0'),
     themeMode: 'system',
     homeFirst: 'ticket',
     homeTiles: ['week', 'gap'],
-    showPriceTag: true,
     navTheme: 'glass',
-    cardFilm: false,
     calPool: true,
     weekStart: 1,
-    privacyStyle: 'stamp',
+    privacyStyle: 'highlighter',
   }),
   timeNow = () => new Date().toTimeString().slice(0, 8);
 function initial(demo) {
@@ -365,12 +363,12 @@ const defaultCatKeys = (type) =>
       validTiles.includes(p.homeTiles[0]) ? p.homeTiles[0] : 'week',
       validTiles.includes(p.homeTiles[1]) ? p.homeTiles[1] : 'gap',
     ];
-    if (typeof p.showPriceTag !== 'boolean') p.showPriceTag = true;
     if (!['glass', 'meadow', 'frost', 'wheat'].includes(p.navTheme)) p.navTheme = 'glass';
-    if (typeof p.cardFilm !== 'boolean') p.cardFilm = false;
     if (typeof p.calPool !== 'boolean') p.calPool = true;
     if (p.weekStart !== 0 && p.weekStart !== 1) p.weekStart = 1;
-    if (!['stamp', 'bars', 'dots'].includes(p.privacyStyle)) p.privacyStyle = 'stamp';
+    if (!['highlighter', 'sharpie', 'ink', 'crayon', 'tape'].includes(p.privacyStyle)) {
+      p.privacyStyle = 'highlighter';
+    }
     if (typeof b.weekBudget !== 'number' || !Number.isFinite(b.weekBudget) || b.weekBudget < 0) {
       b.weekBudget = 0;
     }
@@ -724,10 +722,68 @@ function remove(t) {
     if (s && s.date === t.next) s.date = t.due;
   }
 }
+function evaluateBudgetAlerts(txn) {
+  if (!book || !txn || txn.type !== 'expense' || !txn.time) return [];
+  const prefs = ensurePrefs();
+  const today = now();
+  const txnDate = txn.time.slice(0, 10);
+  const curMonth = month(today);
+  const wkStart = weekStartOf(today, prefs.weekStart);
+  const wkEnd = shift(wkStart, 6);
+  const alerts = [];
+  const fmt = (n) => '¥' + round(n).toFixed(2);
+
+  if (txnDate >= wkStart && txnDate <= wkEnd && book.weekBudget > 0) {
+    const wkSpent = total(recordsInRange(wkStart, wkEnd));
+    if (wkSpent > book.weekBudget) {
+      alerts.push({
+        scope: 'week',
+        over: round(wkSpent - book.weekBudget),
+        text: `周预算超支 ${fmt(wkSpent - book.weekBudget)}（预算 ${fmt(book.weekBudget)}，已花 ${fmt(wkSpent)}）`,
+      });
+    }
+  }
+  if (txnDate.startsWith(curMonth)) {
+    const catLim = Number(book.catBudgets?.[txn.category] || 0);
+    if (catLim > 0) {
+      const catSpent = total(records(curMonth).filter((t) => t.category === txn.category));
+      if (catSpent > catLim) {
+        alerts.push({
+          scope: 'category',
+          category: txn.category,
+          over: round(catSpent - catLim),
+          text: `${category(txn.category)[0]}分类超支 ${fmt(catSpent - catLim)}（上限 ${fmt(catLim)}，本月已花 ${fmt(catSpent)}）`,
+        });
+      }
+    }
+    if (book.budget > 0) {
+      const mSpent = total(records(curMonth));
+      if (mSpent > book.budget) {
+        alerts.push({
+          scope: 'month',
+          over: round(mSpent - book.budget),
+          text: `月总预算超支 ${fmt(mSpent - book.budget)}（预算 ${fmt(book.budget)}，已花 ${fmt(mSpent)}）`,
+        });
+      }
+    }
+  }
+  return alerts;
+}
+function notifyIfBudgetExceeded(txn) {
+  const alerts = evaluateBudgetAlerts(txn);
+  if (!alerts.length) return alerts;
+  const body = alerts.map((a) => a.text).join('；');
+  if (typeof Phone !== 'undefined' && typeof Phone.notifyBudget === 'function') {
+    try {
+      Phone.notifyBudget('预算超额提醒', body, 88);
+    } catch (ignored) {}
+  }
+  return alerts;
+}
 function settle(s) {
   let due = s.date,
     next = nextDate(s);
-  insert({
+  const t = {
     subId: s.id,
     due,
     next,
@@ -739,8 +795,10 @@ function settle(s) {
     currency: s.currency,
     amount: s.amount,
     type: 'expense',
-  });
+  };
+  insert(t);
   s.date = next;
+  notifyIfBudgetExceeded(t);
 }
 function healBookCats(b) {
   if (!b || typeof b !== 'object') return 0;

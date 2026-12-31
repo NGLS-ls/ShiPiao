@@ -4,6 +4,7 @@ let walletOpen = false,
   rail,
   gesture,
   homeDrawer = null,
+  reportRevealObserver = null,
   lastDrawerExpanded = false,
   ignoreTapUntil = 0;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -80,66 +81,171 @@ function animateReport(dir = 0) {
       { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     );
   }
-  body.querySelectorAll('.barCol').forEach((bar) => {
-    const col = Number(bar.dataset.col || 0);
-    bar.animate(
-      [
-        { transform: 'scaleY(0.02)', opacity: 0.35 },
-        { transform: 'scaleY(1.03)', opacity: 1, offset: 0.78 },
-        { transform: 'scaleY(1)', opacity: 1 },
-      ],
-      {
-        duration: 420,
-        delay: Math.min(col * 28, 220),
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'backwards',
-      },
-    );
-  });
-  body.querySelectorAll('.donutSlice').forEach((slice) => {
-    const finalDash = Number(slice.dataset.finalDash || 0);
-    const circ = Number(slice.dataset.circ || 340);
-    const idx = Number(slice.dataset.idx || 0);
-    slice.animate(
-      [
-        { strokeDasharray: `0 ${circ.toFixed(2)}`, opacity: 0.4 },
-        { strokeDasharray: `${finalDash.toFixed(2)} ${circ.toFixed(2)}`, opacity: 1 },
-      ],
-      {
-        duration: 480,
-        delay: 40 + Math.min(idx * 38, 240),
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'backwards',
-      },
-    );
-  });
-  const donutCenter = body.querySelector('.donutCenter');
-  if (donutCenter) {
-    donutCenter.animate(
-      [
-        { opacity: 0, transform: 'scale(0.88)' },
-        { opacity: 1, transform: 'scale(1)' },
-      ],
-      { duration: 300, delay: 90, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
-    );
+}
+function animateReportCard(el) {
+  if (reduced() || !el) return;
+  const kind = el.dataset.reveal;
+  if (kind === 'budget') {
+    animateBudgetCharge(el, true);
+    return;
   }
-  body.querySelectorAll('.meterFill').forEach((fill) => {
-    const idx = Number(fill.dataset.idx || 0);
-    if (idx > 8) return;
-    fill.animate(
-      [
-        { transform: 'scaleX(0.02)', opacity: 0.4 },
-        { transform: 'scaleX(1)', opacity: 1 },
-      ],
-      {
-        duration: 380,
-        delay: 50 + idx * 28,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  if (kind === 'weekbars' || kind === 'yearbars') {
+    el.querySelectorAll('.barCol').forEach((bar) => {
+      const col = Number(bar.dataset.col || 0);
+      bar.animate(
+        [
+          { transform: 'scaleY(0.02)', opacity: 0.35 },
+          { transform: 'scaleY(1.03)', opacity: 1, offset: 0.78 },
+          { transform: 'scaleY(1)', opacity: 1 },
+        ],
+        {
+          duration: 420,
+          delay: Math.min(col * 28, 220),
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+    });
+    return;
+  }
+  if (kind === 'sixline') {
+    el.querySelectorAll('.sixLinePath').forEach((path, idx) => {
+      let len = 380;
+      try {
+        if (typeof path.getTotalLength === 'function') len = Math.max(1, path.getTotalLength());
+      } catch {}
+      const prevDash = path.style.strokeDasharray;
+      path.style.strokeDasharray = `${len.toFixed(1)} ${len.toFixed(1)}`;
+      const anim = path.animate(
+        [
+          { strokeDashoffset: len, opacity: 0.3 },
+          { strokeDashoffset: 0, opacity: 1 },
+        ],
+        {
+          duration: 540,
+          delay: idx * 75,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+      const restore = () => {
+        if (path.style) path.style.strokeDasharray = prevDash;
+      };
+      anim.onfinish = restore;
+      anim.oncancel = restore;
+    });
+    el.querySelectorAll('.sixAreaPath').forEach((area) => {
+      area.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 420,
+        delay: 110,
+        easing: 'ease-out',
         fill: 'backwards',
-      },
-    );
-  });
-  animateMoreData(body);
+      });
+    });
+    el.querySelectorAll('.sixNode').forEach((node) => {
+      const idx = Number(node.dataset.idx || 0);
+      node.animate(
+        [
+          { opacity: 0, transform: 'scale(0.3)' },
+          { opacity: 1, transform: 'scale(1)' },
+        ],
+        {
+          duration: 300,
+          delay: 120 + idx * 45,
+          easing: 'cubic-bezier(0.22, 1.3, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+    });
+    return;
+  }
+  if (kind === 'where') {
+    el.querySelectorAll('.donutSlice').forEach((slice) => {
+      const finalDash = Number(slice.dataset.finalDash || 0);
+      const circ = Number(slice.dataset.circ || 310);
+      const idx = Number(slice.dataset.idx || 0);
+      slice.animate(
+        [
+          { strokeDasharray: `0 ${circ.toFixed(2)}`, opacity: 0.4 },
+          { strokeDasharray: `${finalDash.toFixed(2)} ${circ.toFixed(2)}`, opacity: 1 },
+        ],
+        {
+          duration: 480,
+          delay: 35 + Math.min(idx * 38, 220),
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+    });
+    const donutCenter = el.querySelector('.donutCenter');
+    if (donutCenter) {
+      donutCenter.animate(
+        [
+          { opacity: 0, transform: 'scale(0.86)' },
+          { opacity: 1, transform: 'scale(1)' },
+        ],
+        { duration: 300, delay: 80, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
+      );
+    }
+    el.querySelectorAll('.meterFill').forEach((fill) => {
+      const idx = Number(fill.dataset.idx || 0);
+      if (idx > 8) return;
+      fill.animate(
+        [
+          { transform: 'scaleX(0.02)', opacity: 0.4 },
+          { transform: 'scaleX(1)', opacity: 1 },
+        ],
+        {
+          duration: 380,
+          delay: 50 + idx * 28,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+    });
+    return;
+  }
+  if (kind === 'more') {
+    animateMoreData(el);
+  }
+}
+function unmountReportReveal() {
+  if (reportRevealObserver) {
+    reportRevealObserver.disconnect();
+    reportRevealObserver = null;
+  }
+}
+function mountReportReveal() {
+  unmountReportReveal();
+  if (reduced() || !page) return;
+  const targets = page.querySelectorAll('[data-reveal]');
+  if (!targets.length) return;
+  if (typeof IntersectionObserver !== 'function') {
+    targets.forEach((el) => animateReportCard(el));
+    return;
+  }
+  const state = new WeakMap();
+  reportRevealObserver = new IntersectionObserver(
+    (entries) => {
+      const nowTs = performance.now();
+      entries.forEach((entry) => {
+        const el = entry.target;
+        const st = state.get(el) || { visible: false, lastAnim: 0 };
+        if (entry.isIntersecting) {
+          if (!st.visible && nowTs - st.lastAnim > 460) {
+            st.lastAnim = nowTs;
+            animateReportCard(el);
+          }
+          st.visible = true;
+        } else {
+          st.visible = false;
+        }
+        state.set(el, st);
+      });
+    },
+    { root: page, threshold: 0.16 },
+  );
+  targets.forEach((el) => reportRevealObserver.observe(el));
 }
 function animateMoreData(root = page) {
   if (reduced() || !root || typeof root.querySelectorAll !== 'function') return;
@@ -819,74 +925,3 @@ page.addEventListener('touchcancel', () => {
   if (gesture?.drag && rail) glide(nearest(rail.position));
   gesture = null;
 });
-
-/* ---------- Interactive Ice-Mist Optical Card Protective Film ---------- */
-function mountCardFilms(root = page) {
-  if (!root) return;
-  root.querySelectorAll('.cardFilm:not(.previewOnly)').forEach((film) => {
-    let startX = 0,
-      startY = 0,
-      peeling = false,
-      peekTimer = 0;
-    const resetFilm = () => {
-      film.classList.remove('is-dragging', 'is-peeled');
-      film.style.transform = '';
-      film.style.opacity = '';
-    };
-    film.addEventListener(
-      'click',
-      (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        clearTimeout(peekTimer);
-        if (book?.haptic) Phone.haptic();
-        film.classList.add('is-peeled');
-        peekTimer = setTimeout(resetFilm, 2200);
-      },
-      false,
-    );
-    film.addEventListener(
-      'touchstart',
-      (e) => {
-        if (e.touches.length !== 1) return;
-        clearTimeout(peekTimer);
-        startX = e.touches[0].clientX;
-        startY = e.touches[0].clientY;
-        peeling = false;
-      },
-      { passive: true },
-    );
-    film.addEventListener(
-      'touchmove',
-      (e) => {
-        if (e.touches.length !== 1) return;
-        const dx = e.touches[0].clientX - startX;
-        const dy = e.touches[0].clientY - startY;
-        if (!peeling) {
-          if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) && dx < 0) {
-            peeling = true;
-            film.classList.add('is-dragging');
-            if (book?.haptic) Phone.haptic();
-          } else return;
-        }
-        e.stopPropagation();
-        if (e.cancelable) e.preventDefault();
-        const w = Math.max(120, film.offsetWidth || 220);
-        const shiftX = Math.max(-w * 0.96, Math.min(0, dx));
-        const pct = Math.min(1, Math.abs(shiftX) / (w * 0.85));
-        film.style.transform = `translate3d(${shiftX.toFixed(1)}px,0,0)`;
-        film.style.opacity = String(Math.max(0.06, 1 - pct * 0.92));
-      },
-      { passive: false },
-    );
-    const finishPeel = (e) => {
-      if (!peeling) return;
-      e.stopPropagation();
-      ignoreTapUntil = performance.now() + 260;
-      peeling = false;
-      resetFilm();
-    };
-    film.addEventListener('touchend', finishPeel, { passive: true });
-    film.addEventListener('touchcancel', finishPeel, { passive: true });
-  });
-}

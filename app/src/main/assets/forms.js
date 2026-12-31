@@ -139,8 +139,12 @@ function entry(original = {}) {
       };
       if (original.id) remove(original);
       insert(t);
+      const alerts = typeof notifyIfBudgetExceeded === 'function' ? notifyIfBudgetExceeded(t) : [];
       const fmtP = typeof moneyPlain === 'function' ? moneyPlain : money;
-      finish('已记 ' + t.title + ' ' + fmtP(n, t.currency), original.id ? null : () => undoTxn(t.id));
+      const msg = alerts.length
+        ? '已记 ' + t.title + ' · ' + alerts[0].text.split('（')[0]
+        : '已记 ' + t.title + ' ' + fmtP(n, t.currency);
+      finish(msg, original.id ? null : () => undoTxn(t.id));
       if (k === '再记') entry({ accountId: draft.accountId });
       return;
     } else if (k === '+' || k === '-') expr = String(result()) + k;
@@ -412,8 +416,12 @@ function quickAdd(q) {
     currency: account(q.accountId).currency,
   };
   insert(t);
+  const alerts = typeof notifyIfBudgetExceeded === 'function' ? notifyIfBudgetExceeded(t) : [];
   const fmtP = typeof moneyPlain === 'function' ? moneyPlain : money;
-  finish('已记 ' + q.title + ' ' + fmtP(q.amount, t.currency), () => undoTxn(t.id));
+  const msg = alerts.length
+    ? '已记 ' + q.title + ' · ' + alerts[0].text.split('（')[0]
+    : '已记 ' + q.title + ' ' + fmtP(q.amount, t.currency);
+  finish(msg, () => undoTxn(t.id));
 }
 function quickManage() {
   openSheet(
@@ -504,6 +512,11 @@ function openBudgetKeypad(scope = 'month', catKey = '', onSaved = null) {
       book.budget = n;
     }
     if (!save()) return;
+    if (n > 0 && typeof Phone !== 'undefined' && typeof Phone.reminders === 'function') {
+      try {
+        Phone.reminders();
+      } catch (ignored) {}
+    }
     stack.pop();
     paintSheet();
     render(true);
@@ -616,13 +629,19 @@ function subscriptions() {
     () =>
       submit(catalogPage, '＋ 添加周期账单') +
       card(
-        join(book.subs, (s) =>
-          line(
-            logo(s.icon || s.category, 32) + esc(s.title),
-            s.paused ? '已暂停' : md(s.date) + ' · ' + money(s.amount, s.currency),
+        join(book.subs, (s) => {
+          const acct = account(s.accountId);
+          const metaParts = [
+            s.paused ? '已暂停' : md(s.date) + ' 扣款',
+            periods[s.period] || '每月',
+            acct ? acct.name : '',
+          ].filter(Boolean);
+          return btn(
+            `${logo(s.icon || s.category, 42)}<span class="grow subRowBody"><span class="subRowTitle"><b>${esc(s.title)}</b>${s.paused ? '<em class="subPauseTag">暂停</em>' : ''}</span><small class="subRowMeta">${esc(metaParts.join(' · '))}</small></span><span class="subRowRight"><b>${money(s.amount, s.currency)}</b><small>${s.currency !== 'CNY' ? '≈ ' + money(value(s)) : esc(category(s.category)[0])}</small></span>${icon('chevron-right')}`,
             () => subDetails(s),
-          ),
-        ) || empty('暂无周期账单'),
+            'subListRow' + (s.paused ? ' is-paused' : ''),
+          );
+        }) || empty('暂无周期账单'),
       ),
   );
 }
@@ -744,7 +763,6 @@ function editAccount(a = {}) {
     coverFit = a.coverFit || 'cover',
     coverPos = a.coverPos || 'center',
     coverDim = a.coverDim || '',
-    previewFilm = false,
     iconQuery = '';
 
   const iconList =
@@ -800,15 +818,11 @@ function editAccount(a = {}) {
     const pale = !hasCover && color === 7;
     const kindLbl = accountKindLabel(kind);
     const brandSvg = brand && icons['net-' + brand] ? `<span class="cardBrandMark">${icons['net-' + brand]}</span>` : '';
-    host.innerHTML = `<div class="plastic acctPreviewCard ${pale ? 'pale' : ''}${hasCover ? ' hasCover' : ''}${previewFilm ? ' hasFilm' : ''}" style="--c:${esc(c)}">${renderCardCoverHtml(mockAcc)}<div class="cardContent">${row(
+    host.innerHTML = `<div class="plastic acctPreviewCard ${pale ? 'pale' : ''}${hasCover ? ' hasCover' : ''}" style="--c:${esc(c)}">${renderCardCoverHtml(mockAcc)}<div class="cardContent">${row(
       logo(ic, 34) + `<span class="cardMeta"><b>${esc(nameVal)}</b><small class="cardTag">${esc(curVal)}${last4Val ? ' · •••• ' + esc(last4Val) : ''}</small></span>`,
       kindLbl ? `<span class="previewKind">${esc(kindLbl)}</span>` : '',
       'cardTopRow',
-    )}<div class="cardBottom"><div class="cardBalRow"><small>${track ? '余额' : '不跟踪余额'}</small>${brandSvg}</div><strong>${money(balNum, curVal, true)}</strong></div></div>${
-      previewFilm
-        ? `<span class="cardFilm previewOnly"><span class="filmPill">← 滑动撕膜查看余额</span><i class="filmEar"><span></span><span></span><span></span></i></span>`
-        : ''
-    }</div>`;
+    )}<div class="cardBottom"><div class="cardBalRow"><small>${track ? '余额' : '不跟踪余额'}</small>${brandSvg}</div><strong>${money(balNum, curVal, true)}</strong></div></div></div>`;
   };
 
   const renderCoverControls = () => {
@@ -906,7 +920,7 @@ function editAccount(a = {}) {
           )}</div>`,
       ) +
       card(
-        `<div class="acctBlockHead"><b>卡面与自定义底图</b><div class="coverBtnGroup"><button type="button" class="miniChip" id="pickCoverBtn">${icon('image')} 相册选图</button><button type="button" class="miniChip" id="clearCoverBtn" ${cover ? '' : 'hidden'}>清除底图</button><button type="button" class="miniChip" id="filmPrevBtn">预览贴膜</button></div></div>` +
+        `<div class="acctBlockHead"><b>卡面与自定义底图</b><div class="coverBtnGroup"><button type="button" class="miniChip" id="pickCoverBtn">${icon('image')} 相册选图</button><button type="button" class="miniChip" id="clearCoverBtn" ${cover ? '' : 'hidden'}>清除底图</button></div></div>` +
           `<input type="file" id="coverFileInput" accept="image/*" hidden>` +
           `<div id="coverCtrlSlot"></div>` +
           `<div class="choices cardSwatchGrid" id="colorGrid">${join(cardColors, (c, i) =>
@@ -1045,14 +1059,6 @@ function editAccount(a = {}) {
           coverDim = '';
           clearBtn.hidden = true;
           renderCoverControls();
-          updatePreview();
-        };
-      }
-      const filmBtn = $('#filmPrevBtn');
-      if (filmBtn) {
-        filmBtn.onclick = () => {
-          previewFilm = !previewFilm;
-          filmBtn.classList.toggle('on', previewFilm);
           updatePreview();
         };
       }
@@ -1475,13 +1481,7 @@ function layoutSettings() {
             },
           )}</div>` +
           settingRow('chart-no-axes-column', '左边小卡', '汇总里并排的两张小卡之一', esc(tileTitle(prefs.homeTiles[0])), () => pickHomeTile(0)) +
-          settingRow('wallet', '右边小卡', '在首页长按小卡也能随时换', esc(tileTitle(prefs.homeTiles[1])), () => pickHomeTile(1)) +
-          settingSwitch('tag', '今日价签', '挂在概览左上方，写着今天还能花多少。点一下翻面，长按改预算', prefs.showPriceTag, () => {
-            prefs.showPriceTag = !prefs.showPriceTag;
-            save();
-            render(true);
-            paintSheet();
-          }),
+          settingRow('wallet', '右边小卡', '在首页长按小卡也能随时换', esc(tileTitle(prefs.homeTiles[1])), () => pickHomeTile(1)),
       ) +
       label('底栏样子', '点选即实时生效') +
       card(
@@ -1515,77 +1515,107 @@ function layoutSettings() {
   openSheet('界面布置', buildBody);
 }
 function appearanceSettings() {
-  const pvStyles = [
-    ['stamp', '存根密纹', '票据斜纹保密封条'],
-    ['bars', '液态毛玻璃', '柔光胶囊遮罩条'],
-    ['dots', '韵律票孔', '币种 + 齐整圆点'],
-  ];
+  let demoHidden = true;
+  let demoRevTimer = 0;
+  const buildDemoAmt = (matKey) => {
+    const val = '12,680.00';
+    const slots = [...val]
+      .map(
+        (ch, idx) =>
+          `<span class="mkSlot"><span class="mkTrack" style="--d:${idx * 22}ms"><span class="mkFace">${ch}</span><span class="mkFace mkBlank">0</span></span></span>`,
+      )
+      .join('');
+    return `<span class="mkAmt"><em class="mkSym">¥</em><span class="mkStage"><span class="mkDigits">${slots}</span><span class="mkStrokeWrap">${privacyMaterialSvg(matKey)}</span></span></span>`;
+  };
   const buildBody = () => {
     const prefs = ensurePrefs();
-    return (
-      card(
-        `<div class="setHeadBlock"><span class="setRowIcon">${icon('moon')}</span><span class="grow"><b>深色模式</b><small>选「跟随系统」时，手机切到深色，拾票也跟着变</small></span></div>` +
-          `<div class="themeCardGrid">${join(
-            [
-              ['system', '跟随系统'],
-              ['light', '浅色'],
-              ['dark', '深色'],
-            ],
-            ([k, name]) => {
-              const on = prefs.themeMode === k;
+    return card(
+      `<div class="setHeadBlock"><span class="setRowIcon">${icon('moon')}</span><span class="grow"><b>深色模式</b><small>选「跟随系统」时，手机切到深色，拾票也跟着变</small></span></div>` +
+        `<div class="themeCardGrid">${join(
+          [
+            ['system', '跟随系统'],
+            ['light', '浅色'],
+            ['dark', '深色'],
+          ],
+          ([k, name]) => {
+            const on = prefs.themeMode === k;
+            return btn(
+              `<div class="themeThumb tt-${k}${on ? ' on' : ''}"><span class="ttStub"><i></i><em></em></span><span class="ttDrawer"><b></b><u></u></span></div><div class="radioLbl"><i class="radioDot ${on ? 'on' : ''}"></i><span>${name}</span></div>`,
+              () => {
+                prefs.themeMode = k;
+                book.dark = resolveDark();
+                save();
+                render(true);
+                paintSheet();
+              },
+              'visualPick',
+            );
+          },
+        )}</div>` +
+        settingRow('layout-grid', '界面布置', '概览首屏、左右小卡、底栏样子、日历水波', '', layoutSettings) +
+        settingSwitch('eye-off', '防窥金额隐藏', '仅在「报告」与「钱包」生效；隐藏时左→右笔触涂抹，显现时逐位翻牌', !!book.hide, () => {
+          book.hide = !book.hide;
+          save();
+          render(true);
+          paintSheet();
+        }) +
+        `<div class="pvStyleBox">
+          <div class="pvDemoBar ${demoHidden ? 'is-pv-hidden' : ''}" id="apMatDemo">
+            <div><small>动效预览（点右侧试效果）</small><div class="pvDemoVal">${buildDemoAmt(prefs.privacyStyle)}</div></div>
+            ${btn(icon(demoHidden ? 'eye-off' : 'eye'), () => {
+              clearTimeout(demoRevTimer);
+              demoHidden = !demoHidden;
+              const box = $('#apMatDemo');
+              if (!box) return;
+              if (demoHidden) {
+                box.classList.remove('is-pv-revealing');
+                void box.offsetWidth;
+                box.classList.add('is-pv-hidden');
+              } else {
+                box.classList.remove('is-pv-hidden');
+                box.classList.add('is-pv-revealing');
+                demoRevTimer = setTimeout(() => box.classList.remove('is-pv-revealing'), 780);
+              }
+              const b = box.querySelector('.privacyCircle');
+              if (b) {
+                b.classList.toggle('is-hidden', demoHidden);
+                b.innerHTML = icon(demoHidden ? 'eye-off' : 'eye');
+              }
+            }, 'circle privacyCircle' + (demoHidden ? ' is-hidden' : ''), '演示涂抹与翻牌动效')}
+          </div>
+          <small class="acctBlkLbl">涂抹笔触材质（5 种可选）</small>
+          <div class="pvMatGrid">${join(
+            typeof PRIVACY_MATERIALS === 'object' ? PRIVACY_MATERIALS : [],
+            (m) => {
+              const on = prefs.privacyStyle === m.key;
               return btn(
-                `<div class="themeThumb tt-${k}${on ? ' on' : ''}"><span class="ttStub"><i></i><em></em></span><span class="ttDrawer"><b></b><u></u></span></div><div class="radioLbl"><i class="radioDot ${on ? 'on' : ''}"></i><span>${name}</span></div>`,
+                `<div class="pvMatPreview">${m.svg()}</div><b>${esc(m.name)}</b><small>${esc(m.sub)}</small>`,
                 () => {
-                  prefs.themeMode = k;
-                  book.dark = resolveDark();
+                  prefs.privacyStyle = m.key;
+                  demoHidden = true;
                   save();
                   render(true);
                   paintSheet();
-                },
-                'visualPick',
-              );
-            },
-          )}</div>` +
-          settingRow('layout-grid', '界面布置', '概览放什么、底栏样子、今日价签、日历水波', '', layoutSettings) +
-          settingSwitch('eye-off', '藏起全部金额', '给别人看手机时一键防窥。首页、钱包和报告均可快捷切换', !!book.hide, () => {
-            book.hide = !book.hide;
-            save();
-            render(true);
-            paintSheet();
-          }) +
-          `<div class="pvStyleBox"><small class="acctBlkLbl">金额隐藏风格</small><div class="pvStyleGrid">${join(
-            pvStyles,
-            ([k, title, sub]) => {
-              const on = prefs.privacyStyle === k;
-              const sample =
-                k === 'dots'
-                  ? `<span class="amtMask amtMask-dots"><em class="amtSym">¥</em><i class="amtDots">••••</i></span>`
-                  : `<span class="amtMask amtMask-${k}"><em class="amtSym">¥</em><i class="amtSeal" style="--slots:4"></i></span>`;
-              return btn(
-                `<div class="pvSample">${sample}</div><b>${title}</b><small>${sub}</small>`,
-                () => {
-                  prefs.privacyStyle = k;
-                  save();
-                  render(true);
-                  paintSheet();
+                  setTimeout(() => {
+                    const box = $('#apMatDemo');
+                    if (box) {
+                      box.classList.remove('is-pv-hidden');
+                      void box.offsetWidth;
+                      box.classList.add('is-pv-hidden');
+                    }
+                  }, 30);
                 },
                 'pvStyleCard' + (on ? ' on' : ''),
               );
             },
-          )}</div></div>` +
-          settingSwitch('sticky-note', '卡片保护膜', '账户卡片贴着冰雾光学膜遮住余额，按住或左滑右边拉耳撕开即可查看', prefs.cardFilm, () => {
-            prefs.cardFilm = !prefs.cardFilm;
-            save();
-            render(true);
-            paintSheet();
-          }) +
-          settingSwitch('sparkles', '震动反馈', '拨刻度尺、按键盘、切换标签时轻轻震一下', !!book.haptic, () => {
-            book.haptic = !book.haptic;
-            save();
-            render(true);
-            paintSheet();
-          }),
-      )
+          )}</div>
+        </div>` +
+        settingSwitch('sparkles', '震动反馈', '拨刻度尺、按键盘、切换标签时轻轻震一下', !!book.haptic, () => {
+          book.haptic = !book.haptic;
+          save();
+          render(true);
+          paintSheet();
+        }),
     );
   };
   openSheet('外观', buildBody);

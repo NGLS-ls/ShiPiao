@@ -64,7 +64,7 @@ function fixture() {
   const prefs = ensurePrefs();
   assert.equal(prefs.themeMode, 'system');
   assert.equal(prefs.navTheme, 'glass');
-  assert.equal(prefs.privacyStyle, 'stamp');
+  assert.equal(prefs.privacyStyle, 'highlighter');
   assert.equal(weekStartOf('2026-06-17', 1), '2026-06-15');
   assert.equal(weekEndOf('2026-06-17', 1), '2026-06-21');
   assert.equal(weekStartOf('2026-06-17', 0), '2026-06-14');
@@ -72,6 +72,19 @@ function fixture() {
   const wkHtml1 = renderMoreDataBody('2026-06-15', 'week', 1);
   assert.ok(wkHtml0.includes('本周每日'));
   assert.ok(wkHtml1.includes('本周累计'));
+  book.weekBudget = 800;
+  book.catBudgets = { food: 1200, shopping: 500 };
+  // Budget overrun alert engine checks (week, category, month)
+  const cleanBook = initial(false);
+  book = cleanBook;
+  book.budget = 500;
+  book.weekBudget = 200;
+  book.catBudgets = { food: 100 };
+  const overTxn = { type: 'expense', category: 'food', accountId: 'ali', currency: 'CNY', amount: 600, time: now() + 'T12:00:00' };
+  insert(overTxn);
+  const alerts = evaluateBudgetAlerts(overTxn);
+  assert.deepEqual(alerts.map((a) => a.scope), ['week', 'category', 'month']);
+  book = initial(true);
   book.weekBudget = 800;
   book.catBudgets = { food: 1200, shopping: 500 };
   book.methods[0].kind = 'debit';

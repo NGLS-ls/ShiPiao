@@ -400,7 +400,7 @@ public final class LedgerBridge {
                     return LedgerCodec.AppendResult.fail("此单号已记入其他账本，请核对原流水");
             }
             ensureLedgerFileExists(c, targetId);
-            File targetFile = file(c, targetId);
+            final File targetFile = file(c, targetId);
 
             result = LedgerCodec.appendRecordToFile(
                     targetFile, record, cfg.isUpdateBalanceEnabled(), learn && record.possibleDuplicate,
@@ -418,6 +418,10 @@ public final class LedgerBridge {
                         record.category, result.accountId, record.title);
             }
             cb = listener;
+            if (!result.duplicate && ParsedRecord.TYPE_EXPENSE.equals(record.type)) {
+                final String txnDate = LedgerCodec.formatIso(record.timestampMs > 0 ? record.timestampMs : System.currentTimeMillis());
+                app.shipiao.Reminder.checkBudgetOverrunsForLedger(c, targetFile, record.category, txnDate);
+            }
         }
         // Invoke listener outside LOCK to prevent UI-thread lock contention or deadlock
         if (cb != null) {

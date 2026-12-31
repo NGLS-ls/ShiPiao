@@ -24,8 +24,9 @@ function budget(spent, limitOverride = null, labelText = '月预算', onTap = nu
     }
     segs += `<i class="budgetSeg${on ? ' is-on ' + zone : ''}${tip ? ' is-tip' : ''}" data-seg="${i}"></i>`;
   }
+  const pvHidden = typeof isPrivacyHiddenNow === 'function' ? isPrivacyHiddenNow() : false;
   let leftHtml = limit
-    ? `<span class="budgetTopLeft"><small>${esc(labelText)}</small><b class="budgetPct">${book.hide ? '••%' : used + '%'}</b><em class="budgetTag">· ${tag}</em></span>`
+    ? `<span class="budgetTopLeft"><small>${esc(labelText)}</small><b class="budgetPct" data-pv-real="${used}%" data-pv-mask="••%">${pvHidden ? '••%' : used + '%'}</b><em class="budgetTag">· ${tag}</em></span>`
     : `<span class="budgetTopLeft"><small>${esc(labelText)}</small><b class="budgetPct">未设置</b><em class="budgetTag">· 点击设定</em></span>`;
   let rightHtml = limit
     ? `<span class="budgetTopRight"><small>${spent > limit ? '超出' : '还剩'}</small><b class="budgetRemain">${money(Math.abs(limit - spent))}</b></span>`
@@ -71,51 +72,6 @@ function renderHomeUpdateBtn() {
     `<path d="M12 4.5v10.2"></path><path d="M8.2 11.2 12 15l3.8-3.8"></path><path d="M6.5 18.5h11"></path></svg>` +
     `<i class="updDot" aria-hidden="true"></i>`;
   return btn(html, updateSheet, 'circle updateCircle is-avail', '发现新版本，点击查看更新');
-}
-function renderPriceTag(sp, inc) {
-  const prefs = ensurePrefs();
-  if (!prefs.showPriceTag) return '';
-  const today = now();
-  const totalDays = day(end(today));
-  const remainDays = Math.max(1, totalDays - day(today) + 1);
-  const lim = book.budget;
-  let cls = 'ptag-unset';
-  let frontTop = '今日价签';
-  let frontMain = '设预算';
-  let frontFoot = `剩 ${remainDays} 天`;
-  let backTop = '本月支出';
-  let backMain = money(sp);
-  let backFoot = `收入 +${money(inc)}`;
-  if (lim > 0) {
-    const diff = round(lim - sp);
-    const pct = Math.round((sp / lim) * 100);
-    if (diff < 0) {
-      cls = 'ptag-over';
-      frontTop = '本月超了';
-      frontMain = money(Math.abs(diff));
-      frontFoot = `剩 ${remainDays} 天`;
-    } else {
-      const daily = diff / remainDays;
-      cls = pct >= 80 ? 'ptag-warn' : 'ptag-safe';
-      frontTop = '今日可花';
-      frontMain = money(daily);
-      frontFoot = `剩 ${remainDays} 天`;
-    }
-    backTop = book.hide ? '已用 ••%' : `已用 ${pct}%`;
-    backMain = money(Math.abs(diff));
-    backFoot = diff < 0 ? '已超预算' : '本月还剩';
-  }
-  const flipped = !!priceTagFlipped;
-  return `<button type="button" class="priceTag ${cls}${flipped ? ' is-flipped' : ''}" id="homePriceTag" aria-label="今日价签，点一下翻面，长按改预算" ${act(() => {
-    if (!lim) {
-      if (typeof openBudgetKeypad === 'function') openBudgetKeypad('month');
-      else budgetForm();
-      return;
-    }
-    priceTagFlipped = !priceTagFlipped;
-    const el = $('#homePriceTag');
-    if (el) el.classList.toggle('is-flipped', priceTagFlipped);
-  })}><span class="ptagPin" aria-hidden="true"></span><span class="ptagInner"><span class="ptagFace ptagFront"><small>${esc(frontTop)}</small><strong>${frontMain}</strong><em>${esc(frontFoot)}</em></span><span class="ptagFace ptagBack"><small>${esc(backTop)}</small><strong>${backMain}</strong><em>${esc(backFoot)}</em></span></span></button>`;
 }
 const HOME_TILE_OPTIONS = [
   ['week', '本周支出', '7日柱状消费节奏'],
@@ -204,11 +160,11 @@ function home() {
   const topIns = insights[0];
   page.style.setProperty('--h', Number(hue) || 0);
   return `<header class="homeHead">${row(`<div><h1 id="distance">${when(focusDate)}</h1><div class="dayRow"><span id="dayLabel">${weekday(focusDate)} · ${md(focusDate)}</span>${btn(esc(curBookName) + ' ▾', booksPage, 'bookPill' + (demo ? ' isDemo' : ''), '切换或管理账本')}</div></div>`, `<div class="tools${hasActiveUpdate() ? ' hasUpdate' : ''}" id="homeTools"><span id="updateSlot">${renderHomeUpdateBtn()}</span>${circ('bot', assistant, '助手')}${circ('search', search, '搜索')}</div>`)}
- </header><div id="stage">${renderPriceTag(sp, inc)}<div class="deck" ${act(openTicket)}></div><div class="scale"><div class="ruler"></div><i class="pointer"></i></div></div>
+ </header><div id="stage"><div class="deck" ${act(openTicket)}></div><div class="scale"><div class="ruler"></div><i class="pointer"></i></div></div>
  <div class="drawer" id="homeDrawer" data-state="collapsed"><button type="button" class="handle" id="drawerHandle" aria-label="展开或收起账单抽屉" aria-expanded="false"></button>
  <div class="drawerBody" id="drawerBody">
  ${demo ? btn('<span>当前为示例账本（虚构数据）</span><b>切换或新建 ›</b>', booksPage, 'demoBanner') : ''}
- ${row(`<div><small class="inlineLabel">${+m.slice(5)}月支出 ${eye('inline')}</small><h1>${money(sp, 'CNY', true)}</h1></div>`, `<div class="right"><small>收入 <b class="profit">+${money(inc)}</b></small><small>${a.length} 笔</small></div>`)}
+ ${row(`<div><small class="inlineLabel">${+m.slice(5)}月支出</small><h1>${money(sp, 'CNY', true)}</h1></div>`, `<div class="right"><small>收入 <b class="profit">+${money(inc)}</b></small><small>${a.length} 笔</small></div>`)}
  ${budget(sp)}
  ${pending ? card(line('待核对的自动记账', pending + ' 笔', historyPage)) : ''}
  ${label('随手记', link('管理', quickManage))}<div class="horizontal">${join(quick, (q) => btn(logo(q.category, 34) + `<span><b>${esc(q.title)}</b><small>${money(q.amount, account(q.accountId)?.currency)} · ${esc(account(q.accountId)?.name)}</small></span>`, () => quickAdd(q), 'quick'))}${btn(icon('plus'), () => quickEdit(), 'quick')}</div>
@@ -267,7 +223,7 @@ function calendar() {
               ? logo(big.icon || big.category, 36)
               : day(s) +
                   (tx.length
-                    ? `<small>${book.hide ? '••' : cost >= 1000 ? (cost / 1000).toFixed(1) + 'k' : cost ? round(cost) : '+' + round(total(tx, 'income'))}</small>`
+                    ? `<small>${cost >= 1000 ? (cost / 1000).toFixed(1) + 'k' : cost ? round(cost) : '+' + round(total(tx, 'income'))}</small>`
                     : ''),
             () => {
               calDate = s;
@@ -335,12 +291,16 @@ function step(n) {
   }
   render();
 }
-function axisMoney(v) {
-  if (book.hide) return '••';
+function axisMoneyRaw(v) {
   if (v <= 0) return '0';
   if (v >= 10000) return (v / 10000).toFixed(1).replace(/\.0$/, '') + 'w';
   if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
   return String(Math.round(v));
+}
+function axisMoney(v) {
+  const pvHidden = typeof isPrivacyHiddenNow === 'function' ? isPrivacyHiddenNow() : !!(book && book.hide);
+  if (pvHidden) return '••';
+  return axisMoneyRaw(v);
 }
 function fmtPct(v) {
   if (v == null || !Number.isFinite(v)) return '—';
@@ -726,7 +686,7 @@ function renderMoreDataCard(d, rMode) {
       : rMode === 'week'
         ? ['每日对比', '累计对比']
         : ['每日趋势', '累计对比'];
-  return `<section class="moreCard" id="moreDataCard">${row(
+  return `<section class="moreCard" id="moreDataCard" data-reveal="more">${row(
     '<b>更多数据</b>',
     pill(labels, mode, (i) => {
       if (reportMoreMode === i) return;
@@ -771,7 +731,8 @@ function whereDonutSvg(cats, sp, focusIdx = 0) {
       }
     })}/>`;
   });
-  return `<div class="whereDonut"><svg viewBox="0 0 128 128" class="donutSvg" aria-label="支出分类构成"><circle cx="64" cy="64" r="${r}" fill="none" stroke="var(--dim)" stroke-width="16" opacity="0.5"/>${slices.join('')}</svg><div class="donutCenter"><b>${book.hide ? '••%' : focusPct + '%'}</b><small>${esc(focused ? focused[0] : '暂无')}</small></div></div>`;
+  const pvHidden = typeof isPrivacyHiddenNow === 'function' ? isPrivacyHiddenNow() : false;
+  return `<div class="whereDonut"><svg viewBox="0 0 128 128" class="donutSvg" aria-label="支出分类构成"><circle cx="64" cy="64" r="${r}" fill="none" stroke="var(--dim)" stroke-width="16" opacity="0.5"/>${slices.join('')}</svg><div class="donutCenter"><b data-pv-real="${focusPct}%" data-pv-mask="••%">${pvHidden ? '••%' : focusPct + '%'}</b><small>${esc(focused ? focused[0] : '暂无')}</small></div></div>`;
 }
 function renderSpendWhereBody(data) {
   const { cats, merchants, sp } = data;
@@ -869,6 +830,79 @@ function renderMonthCatBudgetsPreview(outTxns) {
     return `<div class="repCbRow">${row(`<span>${logo(k, 20)}<b>${esc(name)}</b></span>`, `<small class="${over ? 'dangerTxt' : ''}">${money(spent)} / ${money(lim)}</small>`)}<div class="meter"><i style="width:${pct}%;background:${over ? '#db5235' : esc(clr)}"></i></div></div>`;
   })}</div>`;
 }
+function smoothLinePath(pts) {
+  if (!pts.length) return '';
+  if (pts.length === 1) return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+function renderSixMonthLineChart(months, bars) {
+  const W = 328,
+    H = 176,
+    L = 36,
+    R = 310,
+    T = 26,
+    B = 138,
+    PW = R - L,
+    PH = B - T;
+  const maxV = Math.max(10, ...bars.map(([e, inc, est]) => Math.max(e + est, inc)));
+  const toX = (i) => L + (i / Math.max(1, months.length - 1)) * PW;
+  const toY = (v) => B - (v / maxV) * PH;
+  const expPts = bars.map(([e], i) => [toX(i), toY(e)]);
+  const incPts = bars.map(([, inc], i) => [toX(i), toY(inc)]);
+  const expCurve = smoothLinePath(expPts);
+  const incCurve = smoothLinePath(incPts);
+  const expArea = `${expCurve} L${expPts[expPts.length - 1][0].toFixed(1)},${B} L${expPts[0][0].toFixed(1)},${B} Z`;
+  const pvHidden = typeof isPrivacyHiddenNow === 'function' ? isPrivacyHiddenNow() : false;
+  const yTicks = [0, maxV / 2, maxV]
+    .map((val) => {
+      const y = toY(val).toFixed(1);
+      const raw = axisMoneyRaw(val);
+      return `<line x1="${L}" y1="${y}" x2="${R}" y2="${y}" class="svgGrid"/><text x="${L - 6}" y="${(+y + 3.5).toFixed(1)}" text-anchor="end" class="svgTick" data-pv-real="${esc(raw)}" data-pv-mask="••">${pvHidden ? '••' : esc(raw)}</text>`;
+    })
+    .join('');
+  const lastIdx = months.length - 1;
+  const lastEst = bars[lastIdx][2];
+  const estMarker =
+    lastEst > 0
+      ? `<line x1="${expPts[lastIdx][0].toFixed(1)}" y1="${expPts[lastIdx][1].toFixed(1)}" x2="${expPts[lastIdx][0].toFixed(1)}" y2="${toY(bars[lastIdx][0] + lastEst).toFixed(1)}" stroke="#6162dc" stroke-width="2" stroke-dasharray="3 3" opacity="0.72" class="sixLinePath"/><circle cx="${expPts[lastIdx][0].toFixed(1)}" cy="${toY(bars[lastIdx][0] + lastEst).toFixed(1)}" r="4.2" fill="var(--card)" stroke="#6162dc" stroke-width="2" stroke-dasharray="2 1.5" class="sixNode" data-idx="${lastIdx}"/>`
+      : '';
+  const nodes = months
+    .map((m, i) => {
+      const [e, inc] = bars[i];
+      const [ex, ey] = expPts[i];
+      const [ix, iy] = incPts[i];
+      const rawE = e > 0 ? axisMoneyRaw(e) : '';
+      return `<g class="sixHit" ${act(() => showList(m, records(m)))}>
+        <rect x="${(ex - 22).toFixed(1)}" y="${T - 10}" width="44" height="${B - T + 34}" fill="transparent"/>
+        <circle cx="${ix.toFixed(1)}" cy="${iy.toFixed(1)}" r="3.1" fill="#2eb67d" stroke="var(--card)" stroke-width="1.6" class="sixNode" data-idx="${i}"/>
+        <circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="${i === lastIdx ? 4.8 : 3.8}" fill="#5b62e0" stroke="var(--card)" stroke-width="2" class="sixNode" data-idx="${i}"/>
+        ${rawE ? `<text x="${ex.toFixed(1)}" y="${Math.max(13, ey - 10).toFixed(1)}" text-anchor="middle" class="svgNodeVal" data-pv-real="${esc(rawE)}" data-pv-mask="••">${pvHidden ? '••' : esc(rawE)}</text>` : ''}
+        <text x="${ex.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="svgTick${i === lastIdx ? ' isTodayTick' : ''}">${+m.slice(5)}月</text>
+      </g>`;
+    })
+    .join('');
+  return `<div class="sixLineWrap"><svg viewBox="0 0 ${W} ${H}" class="sixLineSvg" aria-label="近 6 个月收支折线趋势图">
+    <defs><linearGradient id="sixExpGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#5b62e0" stop-opacity="0.26"/><stop offset="100%" stop-color="#5b62e0" stop-opacity="0.01"/></linearGradient></defs>
+    ${yTicks}
+    <path d="${expArea}" fill="url(#sixExpGrad)" class="sixAreaPath"/>
+    <path d="${incCurve}" fill="none" stroke="#2eb67d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.88" class="sixLinePath"/>
+    <path d="${expCurve}" fill="none" stroke="#5b62e0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" class="sixLinePath"/>
+    ${estMarker}
+    ${nodes}
+  </svg></div>`;
+}
 function report() {
   const prefs = ensurePrefs();
   const mode = reportMode || (annual ? 'year' : 'month');
@@ -953,19 +987,20 @@ function report() {
       return { ds, dayTx, dayExp, dayInc, dayDue, lbl: ds === today ? '今天' : wkChars[i], isToday: ds === today };
     });
     const maxW = Math.max(1, ...dayRows.map((r) => Math.max(r.dayExp + r.dayDue, r.dayInc)));
-    trendCardHtml = card(
+    trendCardHtml = `<section data-reveal="weekbars">${
       label('每天收支', '<i class="legend"></i>支出　<i class="legend est"></i>预计　<i class="legend in"></i>收入') +
         `<div class="bars weekBars">${join(dayRows, (r, j) => {
           const expH = r.dayExp ? Math.max(6, (r.dayExp / maxW) * 100) : 0;
           const dueH = r.dayDue ? Math.max(6, (r.dayDue / maxW) * 100) : 0;
           const incH = r.dayInc ? Math.max(6, (r.dayInc / maxW) * 100) : 0;
           const topVal = r.dayExp + r.dayDue;
+          const rawTop = topVal > 0 ? axisMoneyRaw(topVal) : '';
           return btn(
-            `<small class="barTopVal">${topVal > 0 ? esc(axisMoney(topVal)) : ''}</small><div class="barTrack"><i class="barCol" data-col="${j}" style="height:${expH}px"></i><i class="barCol barEst" data-col="${j}" style="bottom:${expH}px;height:${dueH}px"></i><i class="barCol barInc" data-col="${j}" style="height:${incH}px"></i></div><span class="barLbl${r.isToday ? ' isToday' : ''}">${r.lbl}</span>`,
+            `<small class="barTopVal" ${rawTop ? `data-pv-real="${esc(rawTop)}" data-pv-mask="••"` : ''}>${topVal > 0 ? esc(axisMoney(topVal)) : ''}</small><div class="barTrack"><i class="barCol" data-col="${j}" style="height:${expH}px"></i><i class="barCol barEst" data-col="${j}" style="bottom:${expH}px;height:${dueH}px"></i><i class="barCol barInc" data-col="${j}" style="height:${incH}px"></i></div><span class="barLbl${r.isToday ? ' isToday' : ''}">${r.lbl}</span>`,
             () => showList(md(r.ds) + ' ' + weekday(r.ds), r.dayTx),
           );
-        })}</div>`,
-    );
+        })}</div>`
+    }</section>`;
   } else {
     const months = Array.from({ length: mode === 'year' ? 12 : 6 }, (_, i) =>
       month(move(mode === 'year' ? start : d, mode === 'year' ? i : i - 5)),
@@ -975,14 +1010,18 @@ function report() {
       total(records(m), 'income'),
       sum(schedule(m + '-01', end(m)), value),
     ]);
-    const max = Math.max(1, ...bars.map(([e, i, b]) => Math.max(e + b, i)));
-    trendCardHtml = card(
-      label(
-        mode === 'year' ? '每月收支' : '近 6 个月',
-        '<i class="legend"></i>支出　<i class="legend est"></i>预计　<i class="legend in"></i>收入',
-      ) +
-        `<div class="bars ${mode === 'year' ? 'isAnnual' : ''}">${join(bars, ([v, i, b], j) => btn(`<small class="barTopVal">${v > 0 && mode !== 'year' ? esc(axisMoney(v)) : ''}</small><div><i class="barCol" data-col="${j}" style="height:${(v / max) * 100}px"></i><i class="barCol" data-col="${j}" style="bottom:${(v / max) * 100}px;height:${(b / max) * 100}px"></i><i class="barCol" data-col="${j}" style="height:${(i / max) * 100}px"></i></div><span class="barLbl">${+months[j].slice(5)}月</span>`, () => showList(months[j], records(months[j]))))}</div>`,
-    );
+    if (mode === 'month') {
+      trendCardHtml = `<section data-reveal="sixline">${
+        label('近 6 个月', '<i class="legend"></i>支出　<i class="legend est"></i>预计　<i class="legend in"></i>收入') +
+        renderSixMonthLineChart(months, bars)
+      }</section>`;
+    } else {
+      const max = Math.max(1, ...bars.map(([e, i, b]) => Math.max(e + b, i)));
+      trendCardHtml = `<section data-reveal="yearbars">${
+        label('每月收支', '<i class="legend"></i>支出　<i class="legend est"></i>预计　<i class="legend in"></i>收入') +
+        `<div class="bars isAnnual">${join(bars, ([v, i, b], j) => btn(`<div><i class="barCol" data-col="${j}" style="height:${(v / max) * 100}px"></i><i class="barCol" data-col="${j}" style="bottom:${(v / max) * 100}px;height:${(b / max) * 100}px"></i><i class="barCol" data-col="${j}" style="height:${(i / max) * 100}px"></i></div><span class="barLbl">${+months[j].slice(5)}月</span>`, () => showList(months[j], records(months[j]))))}</div>`
+      }</section>`;
+    }
   }
 
   // Currency bar card
@@ -1034,7 +1073,7 @@ function report() {
   // Month budget card with category budgets entry
   const monthBudgetCardHtml =
     mode === 'month'
-      ? card(
+      ? `<section data-reveal="budget">${
           budget(sp, book.budget, '月预算', () =>
             typeof openBudgetKeypad === 'function' ? openBudgetKeypad('month') : budgetForm(),
           ) +
@@ -1044,8 +1083,8 @@ function report() {
               `<span class="wkBudPrompt">${icon('layout-grid')}<span>按分类设预算</span></span><small>${Object.values(book.catBudgets || {}).filter((v) => v > 0).length ? Object.values(book.catBudgets || {}).filter((v) => v > 0).length + ' 个已设 ' : ''}${icon('chevron-right')}</small>`,
               () => (typeof categoryBudgetsPage === 'function' ? categoryBudgetsPage() : budgetForm()),
               'wkBudRow',
-            ),
-        )
+            )
+        }</section>`
       : '';
 
   const insights = computeInsights(mode, d);
@@ -1088,7 +1127,7 @@ function report() {
     ) +
     monthBudgetCardHtml +
     trendCardHtml +
-    `<section class="whereCard" id="spendWhereCard">${row(
+    `<section class="whereCard" id="spendWhereCard" data-reveal="where">${row(
       '<b>支出去向</b>',
       pill(['分类', '商户'], reportWhereMode, (i) => {
         if (reportWhereMode === i) return;
@@ -1127,15 +1166,13 @@ function renderCardCoverHtml(a) {
   return `<span class="cardCoverLayer fit-${fit}" aria-hidden="true">${backdrop}<img class="cardCoverImg" src="${esc(a.cover)}" style="object-fit:${fit};object-position:${pos}" alt=""><i class="cardCoverScrim"></i></span>`;
 }
 function walletCard(a, mini = false) {
-  const prefs = ensurePrefs();
   let due = upcoming().find((s) => s.accountId === a.id && shortage(s) > 0),
     c = cardColors[a.color] || '#347cc6',
     hasCover = !!a.cover,
     pale = !hasCover && a.color === 7,
     kindLbl = accountKindLabel(a.kind),
     brandSvg = a.brand && icons['net-' + a.brand] ? `<span class="cardBrandMark">${icons['net-' + a.brand]}</span>` : '',
-    last4Html = a.last4 ? `<span class="cardLast4">•••• ${esc(a.last4)}</span>` : '',
-    showFilm = !!prefs.cardFilm && !book.hide && a.track !== false;
+    last4Html = a.last4 ? `<span class="cardLast4">•••• ${esc(a.last4)}</span>` : '';
 
   let topRow = mini
     ? row(logo(a.icon, 24) + '<b class="cardName">' + esc(a.name) + '</b>', kindLbl ? `<small class="miniKind">${esc(kindLbl)}</small>` : '')
@@ -1145,13 +1182,10 @@ function walletCard(a, mini = false) {
         `<span class="cardPeekBal">${money(a.balance, a.currency, true)}</span>`,
         'cardTopRow',
       );
-  const filmHtml = showFilm
-    ? `<span class="cardFilm" data-film="${esc(a.id)}" aria-label="按住或向左撕膜查看余额"><span class="filmPill">${mini ? '← 撕膜查看' : '← 滑动撕膜查看余额'}</span><i class="filmEar" aria-hidden="true"><span></span><span></span><span></span></i></span>`
-    : '';
   return btn(
-    `<div class="plastic ${pale ? 'pale' : ''}${hasCover ? ' hasCover' : ''}${showFilm ? ' hasFilm' : ''}" style="--c:${esc(c)}">${renderCardCoverHtml(a)}<div class="cardContent">${topRow}
+    `<div class="plastic ${pale ? 'pale' : ''}${hasCover ? ' hasCover' : ''}" style="--c:${esc(c)}">${renderCardCoverHtml(a)}<div class="cardContent">${topRow}
  <div class="cardBottom"><div class="cardBalRow"><small>${mini ? '' : a.track === false ? '不跟踪余额' : '余额'}${!mini && last4Html ? ' ' + last4Html : ''}</small>${!mini ? brandSvg : ''}</div>${row('<strong>' + money(a.balance, a.currency, true) + '</strong>', mini ? brandSvg : '<small>≈ ' + money(a.balance * fx(a.currency)) + '</small>')}
- <small class="cardFootNote">${due ? md(due.date) + ' 不足 · 差 ' + money(shortage(due)) : mini ? esc(a.currency) + ' · ' + money(a.balance * fx(a.currency)) : book.methods.length > 1 ? '点主卡展开 · 左右滑动换卡' : '查看账户流水　›'}</small></div></div>${filmHtml}</div>`,
+ <small class="cardFootNote">${due ? md(due.date) + ' 不足 · 差 ' + money(shortage(due)) : mini ? esc(a.currency) + ' · ' + money(a.balance * fx(a.currency)) : book.methods.length > 1 ? '点主卡展开 · 左右滑动换卡' : '查看账户流水　›'}</small></div></div></div>`,
     () => {
       if (mini) {
         active = a.id;

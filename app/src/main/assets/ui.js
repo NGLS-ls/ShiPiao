@@ -1,4 +1,45 @@
 'use strict';
+const PRIVACY_MATERIALS = [
+  {
+    key: 'highlighter',
+    name: '荧光马克笔',
+    sub: '双层半透晕染',
+    svg: () =>
+      `<svg class="mkSvg" viewBox="0 0 190 36" preserveAspectRatio="none"><path class="mat-hl-outer" d="M11 19 C38 12, 70 23, 102 17 C134 11, 158 21, 179 16" fill="none" stroke-width="22" stroke-linecap="round" opacity="0.86"/><path class="mat-hl-inner" d="M18 19 C44 14, 74 21, 104 17 C134 13, 156 19, 172 17" fill="none" stroke-width="9.5" stroke-linecap="round" opacity="0.84"/><ellipse class="mat-hl-pool" cx="12" cy="19" rx="6" ry="8.5"/><ellipse class="mat-hl-pool" cx="178" cy="16" rx="5.5" ry="8"/></svg>`,
+  },
+  {
+    key: 'sharpie',
+    name: '油性记号笔',
+    sub: '斜切粗头涂黑',
+    svg: () =>
+      `<svg class="mkSvg" viewBox="0 0 190 36" preserveAspectRatio="none"><path class="mat-sh-body" d="M10 9.5 C46 7.5, 96 10.5, 146 8.2 L182 7.2 L176 26.8 C132 28.2, 76 25.5, 34 27.6 L4 28.5 Z"/><path class="mat-sh-streak" d="M14 15.2 C58 13.8, 112 16.4, 174 14.2" fill="none" stroke-width="1.35" stroke-linecap="round"/><path class="mat-sh-edge" d="M12 22.4 C62 20.6, 122 22.8, 172 21.4" fill="none" stroke-width="1.1" stroke-linecap="round"/></svg>`,
+  },
+  {
+    key: 'ink',
+    name: '宣纸水墨笔',
+    sub: '顿笔晕墨飞白',
+    svg: () =>
+      `<svg class="mkSvg" viewBox="0 0 190 36" preserveAspectRatio="none"><g filter="url(#fInkBleed)"><path class="mat-ink-wash" d="M12 10 C38 6, 86 11, 134 8 C154 7, 170 11, 178 14 C166 25, 128 29, 76 27 C42 26, 16 28, 7 22 C4 16, 6 12, 12 10 Z"/><path class="mat-ink-core" d="M14 12 C38 9, 82 13, 128 11 C146 10, 160 12, 168 15 C154 22, 124 24, 78 23 C46 22, 22 25, 12 21 C8 18, 9 14, 14 12 Z"/></g><path class="mat-ink-dry" d="M150 13.5 C163 13, 174 12.2, 185 11.5" fill="none" stroke-width="2.2" stroke-linecap="round"/><path class="mat-ink-dry" d="M154 18.2 C166 18.4, 176 17.6, 187 17" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="18 4 8 3"/><path class="mat-ink-dry" d="M148 22 C160 22.8, 170 22.2, 181 22.5" fill="none" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="12 5 6 4"/></svg>`,
+  },
+  {
+    key: 'crayon',
+    name: '纸纹蜡笔',
+    sub: '水彩纸颗粒感',
+    svg: () =>
+      `<svg class="mkSvg" viewBox="0 0 190 36" preserveAspectRatio="none"><g filter="url(#fCrayonTooth)"><path class="mat-cr-base" d="M10 18 C42 13, 80 22, 118 16 C148 12, 166 19, 180 16" fill="none" stroke-width="21" stroke-linecap="round"/><path class="mat-cr-grain" d="M14 19 C48 15, 84 21, 120 17 C150 13, 166 18, 176 16" fill="none" stroke-width="13" stroke-linecap="round" opacity="0.82"/></g><circle class="mat-cr-dust" cx="22" cy="8.5" r="1.2" opacity="0.45"/><circle class="mat-cr-dust" cx="96" cy="28.5" r="1.4" opacity="0.4"/><circle class="mat-cr-dust" cx="164" cy="9" r="1.1" opacity="0.42"/></svg>`,
+  },
+  {
+    key: 'tape',
+    name: '和纸涂改带',
+    sub: '锯齿撕口胶带',
+    svg: () =>
+      `<svg class="mkSvg" viewBox="0 0 190 36" preserveAspectRatio="none"><g filter="url(#fTapeShadow)"><path class="mat-tp-body" d="M8 7 L182 5.5 L178.5 10.5 L182.5 15 L178.5 19.5 L182 24.5 L178 29 L6 30.5 L9.5 25.5 L5.5 21 L9.5 16.5 L6 11.5 Z" stroke-width="1.1"/><path class="mat-tp-shine" d="M16 10 L172 8.8 L171 13.5 L15 14.5 Z"/><path class="mat-tp-fiber" d="M24 23 L48 13 M68 24 L92 12 M116 23 L138 12 M154 22 L170 14" fill="none" stroke-width="1.1" stroke-linecap="round"/></g></svg>`,
+  },
+];
+const privacyMaterialSvg = (key) =>
+  (PRIVACY_MATERIALS.find((m) => m.key === key) || PRIVACY_MATERIALS[0]).svg();
+const isPrivacyScope = () => tab === 2 || tab === 3;
+const isPrivacyHiddenNow = () => !!(book && book.hide && isPrivacyScope());
 const $ = (s) => document.querySelector(s),
   page = $('#page'),
   nav = $('nav'),
@@ -16,7 +57,7 @@ const $ = (s) => document.querySelector(s),
   card = (s) => `<section>${s}</section>`,
   moneyPlain = (n, c = 'CNY') => {
     const sym = symbols[c] || '';
-    if (book && book.hide) return sym + '••••';
+    if (isPrivacyHiddenNow()) return sym + '••••';
     let [whole, cent] = Math.abs(round(n)).toFixed(2).split('.');
     let pre = (n < 0 ? '-' : '') + sym;
     whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -24,18 +65,22 @@ const $ = (s) => document.querySelector(s),
   },
   money = (n, c = 'CNY', split = false) => {
     const sym = symbols[c] || '';
-    if (book && book.hide) {
-      const style = typeof ensurePrefs === 'function' ? ensurePrefs().privacyStyle : 'stamp';
-      const digits = String(Math.round(Math.abs(Number(n) || 0))).length;
-      const slots = Math.max(3, Math.min(6, digits + 1));
-      if (style === 'dots') {
-        return `<span class="amtMask amtMask-dots" aria-label="金额已隐藏"><em class="amtSym">${esc(sym)}</em><i class="amtDots" aria-hidden="true">••••</i></span>`;
-      }
-      return `<span class="amtMask amtMask-${esc(style)}" aria-label="金额已隐藏"><em class="amtSym">${esc(sym)}</em><i class="amtSeal" style="--slots:${slots}" aria-hidden="true"></i></span>`;
-    }
     let [whole, cent] = Math.abs(round(n)).toFixed(2).split('.');
-    let pre = (n < 0 ? '-' : '') + sym;
+    let sign = n < 0 ? '-' : '';
+    let pre = sign + sym;
     whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    if (isPrivacyScope()) {
+      const style = typeof ensurePrefs === 'function' ? ensurePrefs().privacyStyle : 'highlighter';
+      const digitsStr = whole + '.' + cent;
+      const decStart = whole.length;
+      const slots = [...digitsStr]
+        .map((ch, idx) => {
+          const isDec = split && idx >= decStart;
+          return `<span class="mkSlot${isDec ? ' is-dec' : ''}"><span class="mkTrack" style="--d:${Math.min(idx * 22, 220)}ms"><span class="mkFace">${esc(ch)}</span><span class="mkFace mkBlank" aria-hidden="true">0</span></span></span>`;
+        })
+        .join('');
+      return `<span class="mkAmt${split ? ' is-split' : ''}"><em class="mkSym">${esc(pre)}</em><span class="mkStage"><span class="mkDigits">${slots}</span><span class="mkStrokeWrap" aria-hidden="true">${privacyMaterialSvg(style)}</span></span></span>`;
+    }
     return split ? `<em>${pre}</em>${whole}<em>.${cent}</em>` : pre + whole + '.' + cent;
   },
   resolveDark = () => {
@@ -66,7 +111,7 @@ let actions = [],
   reportMode = 'month',
   reportWhereMode = 0,
   reportFocusCat = 0,
-  priceTagFlipped = false,
+  pvRevealTimer = 0,
   active = '',
   stack = [],
   toastTimer,
@@ -83,33 +128,53 @@ const act = (fn) => `data-a="${actions.push(fn) - 1}"`,
   line = (title, tail, fn) =>
     btn(`<span>${title}</span><small>${tail} ${icon('chevron-right')}</small>`, fn, 'line'),
   togglePrivacy = () => {
+    clearTimeout(pvRevealTimer);
     book.hide = !book.hide;
     save();
-    render(true);
-    toast(book.hide ? '已开启金额防窥，再点即可恢复' : '已显示全部金额');
+    const hidden = !!book.hide;
+    if (page && isPrivacyScope()) {
+      page.classList.remove('is-pv-settled');
+      if (hidden) {
+        page.classList.remove('is-pv-revealing');
+        void page.offsetWidth;
+        page.classList.add('is-pv-hidden');
+      } else {
+        page.classList.remove('is-pv-hidden');
+        page.classList.add('is-pv-revealing');
+        pvRevealTimer = setTimeout(() => {
+          page.classList.remove('is-pv-revealing');
+        }, 780);
+      }
+      // Sync toggle button visual states & chart axis labels in-place without rebuilding DOM
+      page.querySelectorAll('.privacyPill, .privacyCircle').forEach((b) => {
+        b.classList.toggle('is-hidden', hidden);
+        const ic = b.querySelector('.pvIcon');
+        if (ic) ic.innerHTML = icon(hidden ? 'eye-off' : 'eye');
+        else if (b.classList.contains('privacyCircle')) b.innerHTML = icon(hidden ? 'eye-off' : 'eye');
+        const txt = b.querySelector('.pvTxt');
+        if (txt) txt.textContent = hidden ? '已防窥' : '防窥';
+      });
+      page.querySelectorAll('[data-pv-real]').forEach((el) => {
+        el.textContent = hidden ? el.dataset.pvMask || '••' : el.dataset.pvReal;
+      });
+    } else {
+      render(true);
+    }
   },
-  eye = (variant = 'inline') => {
+  eye = (variant = 'wallet') => {
     if (variant === 'wallet') {
       return btn(
         `<span class="pvIcon">${icon(book.hide ? 'eye-off' : 'eye')}</span><span class="pvTxt">${book.hide ? '已防窥' : '防窥'}</span>`,
         togglePrivacy,
         'privacyPill walletPv' + (book.hide ? ' is-hidden' : ''),
-        book.hide ? '显示全部金额' : '隐藏全部金额',
-      );
-    }
-    if (variant === 'report') {
-      return btn(
-        icon(book.hide ? 'eye-off' : 'eye'),
-        togglePrivacy,
-        'circle privacyCircle' + (book.hide ? ' is-hidden' : ''),
-        book.hide ? '显示报告金额' : '隐藏报告金额',
+        book.hide ? '显示钱包金额' : '隐藏钱包金额',
       );
     }
     return btn(
       icon(book.hide ? 'eye-off' : 'eye'),
       togglePrivacy,
-      'eye' + (book.hide ? ' is-hidden' : ''),
-      book.hide ? '显示全部金额' : '隐藏全部金额',
+      'circle privacyCircle' + (book.hide ? ' is-hidden' : ''),
+      book.hide ? '显示报告金额' : '隐藏报告金额',
     );
   },
   pill = (labels, n, fn) =>
@@ -236,12 +301,12 @@ function receipt(t, pending = false) {
     title = t.title || category(t.category)[0],
     time = pending ? t.date : t.time.slice(0, 10),
     info = pending
-      ? md(time) + ' · 待扣'
-      : (time === now() ? '今天' : md(time)) + ' ' + t.time.slice(11, 19),
+      ? md(time) + ' · 待扣' + (t.period && periods[t.period] ? ' · ' + periods[t.period] : '')
+      : (time === now() ? '今天' : md(time)) + ' ' + t.time.slice(11, 16),
     amt = (t.type === 'income' ? '+' : t.type === 'expense' && !isSub ? '-' : '') + money(value(t)),
     tail = t.currency !== 'CNY' ? money(t.amount, t.currency) : category(t.category)[0];
   return btn(
-    `<span class="stub" style="--h:${Number(tint(key)) || 0}">${logo(key, 41)}<span class="grow"><b>${esc(title)}</b><small>${esc(info)} ${a ? logo(a.icon, 18) : ''} ${t.source ? '自动' : ''}</small></span>${isSub ? '<i class="stamp">已扣</i>' : ''}<span class="price ${t.type === 'income' ? 'profit' : ''}">${amt}<small>${esc(tail)}</small></span></span>`,
+    `<span class="stub" style="--h:${Number(tint(key)) || 0}">${logo(key, 42)}<span class="grow"><b>${esc(title)}</b><small class="stubMeta"><span>${esc(info)}</span>${a ? `<span class="stubAcct">${logo(a.icon, 16)}<em>${esc(a.name)}</em></span>` : ''}${t.source ? '<em class="stubAuto">自动</em>' : ''}</small></span>${isSub ? '<i class="stamp">已扣</i>' : ''}<span class="price ${t.type === 'income' ? 'profit' : ''}">${amt}<small>${tail}</small></span></span>`,
     () => (pending ? subDetails(book.subs.find((s) => s.id === t.id)) : txnDetails(t)),
     'receipt',
   );
@@ -276,7 +341,7 @@ function toast(text, action, caption = '撤销') {
         t.classList.remove('leaving');
       }
     }, 170);
-  }, 3200);
+  }, action ? 2800 : 1850);
 }
 function openSheet(title, body, ready, cls = '') {
   clearTimeout(sheetCloseTimer);
@@ -389,24 +454,24 @@ function render(keep = false, switchedTab = false) {
   page.style.backgroundImage = '';
   if (typeof rail !== 'undefined' && rail) cancelAnimationFrame(rail.frame);
   if (typeof unmountHomeDrawer === 'function') unmountHomeDrawer();
-  page.className = ['home', 'calendar', 'report', 'wallet'][tab];
+  if (typeof unmountReportReveal === 'function') unmountReportReveal();
+  const pvSettled = isPrivacyHiddenNow() ? ' is-pv-hidden is-pv-settled' : '';
+  page.className = ['home', 'calendar', 'report', 'wallet'][tab] + pvSettled;
   page.innerHTML = [home, calendar, report, wallet][tab]();
   syncNav(switchedTab || prevTab !== -1);
   page.scrollTop = y;
   if (tab === 0) {
     mountDeck();
     if (typeof mountHomeDrawer === 'function') mountHomeDrawer(keep, bodyScroll);
-    if (typeof mountCardFilms === 'function') mountCardFilms(page);
     if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, switchedTab || !keep);
   }
   if (tab === 1 && typeof animateCalendar === 'function') animateCalendar(calAnimDir);
-  if (tab === 2 && typeof animateReport === 'function') {
-    animateReport(reportAnimDir);
-    if (typeof animateBudgetCharge === 'function') animateBudgetCharge(page, true);
+  if (tab === 2) {
+    if (typeof animateReport === 'function') animateReport(reportAnimDir);
+    if (typeof mountReportReveal === 'function') mountReportReveal();
   }
   if (tab === 3) {
     layoutWallet();
-    if (typeof mountCardFilms === 'function') mountCardFilms(page);
   }
   if (typeof syncAllPills === 'function') syncAllPills(page);
   if (switchedTab && !keep && typeof animateTabEntry === 'function') animateTabEntry(page);
