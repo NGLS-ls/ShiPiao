@@ -92,28 +92,90 @@ const pad = (n) => String(n).padStart(2, '0'),
     ['bilibili', '哔哩哔哩', 25, '#e87596', 'CNY'],
     ['apple', 'Apple Music', 11, '#f05a67', 'CNY'],
   ],
-  cardColors = ['#34479e', '#0ca46e', '#1981e1', '#262938', '#ba4051', '#8657bd', '#dd793e', '#edf0ff'],
-  periods = { week: '每周', monthly: '每月', quarter: '每季', year: '每年' },
+  cardColors = [
+    '#34479e',
+    '#0ca46e',
+    '#1981e1',
+    '#262938',
+    '#ba4051',
+    '#8657bd',
+    '#dd793e',
+    '#edf0ff',
+    '#1a58c8',
+    '#363b47',
+  ],
+  cardColorNames = ['靛蓝', '翠绿', '天蓝', '曜黑', '银行红', '暮紫', '暖橙', '霜白', '深海蓝', '钛灰'],
+  accountKinds = [
+    ['debit', '储蓄卡'],
+    ['credit', '信用卡'],
+    ['creditline', '花呗白条'],
+    ['virtual', '虚拟卡'],
+    ['wallet', '钱包'],
+    ['cash', '现金'],
+    ['store', 'Apple Store'],
+    ['other', '其他'],
+  ],
+  cardBrands = [
+    ['', '无标识'],
+    ['unionpay', '银联'],
+    ['visa', 'VISA'],
+    ['mastercard', 'Mastercard'],
+    ['amex', 'AMEX'],
+    ['jcb', 'JCB'],
+  ],
+  periods = {
+    monthly: '每月',
+    quarter: '每季',
+    halfyear: '每半年',
+    year: '每年',
+    week: '每周',
+    days: '按天重复',
+  },
+  periodLabel = (s) =>
+    s && s.period === 'days'
+      ? `每 ${Math.max(1, Math.round(Number(s.intervalDays) || 30))} 天`
+      : periods[s?.period] || '每月',
+  subMonthlyFactor = (s) => {
+    if (!s) return 1;
+    if (s.period === 'days') return 30.4375 / Math.max(1, Math.round(Number(s.intervalDays) || 30));
+    return { monthly: 1, week: 52 / 12, quarter: 1 / 3, halfyear: 1 / 6, year: 1 / 12 }[s.period] || 1;
+  },
   nextDate = (s) =>
     s.period === 'week'
       ? shift(s.date, 7)
-      : move(s.date, { monthly: 1, quarter: 3, year: 12 }[s.period], s.anchor || day(s.date)),
+      : s.period === 'days'
+        ? shift(s.date, Math.max(1, Math.round(Number(s.intervalDays) || 30)))
+        : move(s.date, { monthly: 1, quarter: 3, halfyear: 6, year: 12 }[s.period] || 1, s.anchor || day(s.date)),
   accounts = [
-    ['ali', '支付宝', 'alipay', 2, 1842.6],
-    ['wx', '微信', 'wechat', 1, 1266],
-    ['cash', '现金', 'banknote', 3, 650],
-    ['plasma', 'Plasma 卡', 'circle-dollar-sign', 0, 69.05, 'USD'],
-    ['app', '美国区', 'appstore', 7, -133.03, 'USD'],
-    ['bank', '招商银行', 'landmark', 4, 12680],
+    ['ali', '支付宝', 'alipay', 2, 1842.6, 'CNY', 'wallet', ''],
+    ['wx', '微信', 'wechat', 1, 1266, 'CNY', 'wallet', ''],
+    ['cash', '现金', 'banknote', 3, 650, 'CNY', 'cash', ''],
+    ['plasma', 'Plasma 卡', 'circle-dollar-sign', 0, 69.05, 'USD', 'virtual', 'visa'],
+    ['app', '美国区', 'appstore', 7, -133.03, 'USD', 'store', ''],
+    ['bank', '招商银行', 'cmb', 4, 12680, 'CNY', 'debit', 'unionpay'],
   ],
-  makeAccount = ([id, name, icon, color, balance, currency = 'CNY']) => ({
+  makeAccount = ([id, name, icon, color, balance, currency = 'CNY', kind = 'wallet', brand = '']) => ({
     id,
     name,
     icon,
     color,
     balance,
     currency,
+    kind,
+    brand,
     track: true,
+    inNetWorth: true,
+  }),
+  defaultPrefs = () => ({
+    themeMode: 'system',
+    homeFirst: 'ticket',
+    homeTiles: ['week', 'gap'],
+    navTheme: 'glass',
+    navPaused: false,
+    autoSettleSubs: false,
+    calPool: true,
+    weekStart: 1,
+    privacyStyle: 'highlighter',
   }),
   timeNow = () => new Date().toTimeString().slice(0, 8);
 function initial(demo) {
@@ -125,6 +187,9 @@ function initial(demo) {
     subs: [],
     debts: [],
     budget: demo ? 12000 : 0,
+    weekBudget: 0,
+    catBudgets: {},
+    prefs: defaultPrefs(),
     rates: {
       CNY: 1,
       USD: 6.675,
@@ -296,12 +361,350 @@ const defaultCatKeys = (type) =>
   value = (x) => round(x.amount * fx(x.currency)),
   byDate = (a, b) => b.time.localeCompare(a.time),
   records = (prefix) => book.txns.filter((t) => t.time.startsWith(prefix)).sort(byDate),
+  recordsInRange = (startIso, endIso) =>
+    book.txns
+      .filter((t) => {
+        const d = t.time.slice(0, 10);
+        return d >= startIso && d <= endIso;
+      })
+      .sort(byDate),
+  ensurePrefs = (b = book) => {
+    const base = defaultPrefs();
+    if (!b || typeof b !== 'object') return base;
+    if (!b.prefs || typeof b.prefs !== 'object') {
+      b.prefs = { ...base, themeMode: b.dark ? 'dark' : 'light' };
+    }
+    const p = b.prefs;
+    if (!['system', 'light', 'dark'].includes(p.themeMode)) p.themeMode = b.dark ? 'dark' : 'light';
+    if (!['ticket', 'summary'].includes(p.homeFirst)) p.homeFirst = 'ticket';
+    const validTiles = ['week', 'gap', 'net', 'balance', 'topCat', 'upcoming'];
+    if (!Array.isArray(p.homeTiles) || p.homeTiles.length < 2) p.homeTiles = ['week', 'gap'];
+    else p.homeTiles = [
+      validTiles.includes(p.homeTiles[0]) ? p.homeTiles[0] : 'week',
+      validTiles.includes(p.homeTiles[1]) ? p.homeTiles[1] : 'gap',
+    ];
+    const legacyNavMap = { meadow: 'leaf', frost: 'peak', wheat: 'flame' };
+    if (legacyNavMap[p.navTheme]) p.navTheme = legacyNavMap[p.navTheme];
+    const validNavThemes = [
+      'glass', 'ink', 'orbit', 'train', 'jelly', 'flower', 'peak',
+      'flame', 'leaf', 'bolt', 'lotus', 'fish', 'sunset',
+    ];
+    if (!validNavThemes.includes(p.navTheme)) p.navTheme = 'glass';
+    if (typeof p.navPaused !== 'boolean') p.navPaused = false;
+    if (typeof p.autoSettleSubs !== 'boolean') p.autoSettleSubs = false;
+    if (typeof p.calPool !== 'boolean') p.calPool = true;
+    if (p.weekStart !== 0 && p.weekStart !== 1) p.weekStart = 1;
+    if (!['highlighter', 'sharpie', 'ink', 'crayon', 'tape'].includes(p.privacyStyle)) {
+      p.privacyStyle = 'highlighter';
+    }
+    if (typeof b.weekBudget !== 'number' || !Number.isFinite(b.weekBudget) || b.weekBudget < 0) {
+      b.weekBudget = 0;
+    }
+    if (!b.catBudgets || typeof b.catBudgets !== 'object' || Array.isArray(b.catBudgets)) {
+      b.catBudgets = {};
+    }
+    return p;
+  },
+  weekStartOf = (s, startDay) => {
+    const ws = startDay != null ? startDay : ensurePrefs().weekStart;
+    const dow = date(s).getDay();
+    const diff = (dow - ws + 7) % 7;
+    return shift(s, -diff);
+  },
+  weekEndOf = (s, startDay) => shift(weekStartOf(s, startDay), 6),
+  catAvgMonthly = (catKey) => {
+    if (!book || !Array.isArray(book.txns)) return 0;
+    const curM = month(now());
+    const byMonth = new Map();
+    for (const t of book.txns) {
+      if (t.type !== 'expense' || t.category !== catKey) continue;
+      const m = month(t.time);
+      if (m > curM) continue;
+      byMonth.set(m, round((byMonth.get(m) || 0) + value(t)));
+    }
+    const vals = [...byMonth.values()].filter((v) => v > 0);
+    if (!vals.length) return 0;
+    return round(vals.reduce((s, v) => s + v, 0) / vals.length);
+  },
+  accountInNetWorth = (a) => !!a && a.track !== false && a.inNetWorth !== false,
   total = (a, type = 'expense') =>
     sum(
       a.filter((t) => t.type === type),
       value,
     ),
   upcoming = () => book.subs.filter((x) => !x.paused).sort((a, b) => a.date.localeCompare(b.date));
+
+function computeInsights(mode = 'month', refDate = now()) {
+  const out = [];
+  if (!book || !Array.isArray(book.txns)) return out;
+  const prefs = ensurePrefs();
+  const today = now();
+  let start, last, prevStart, prevLast, periodLabel, prevLabel;
+  if (mode === 'week') {
+    start = weekStartOf(refDate, prefs.weekStart);
+    last = shift(start, 6);
+    prevStart = shift(start, -7);
+    const elapsed = today >= start && today <= last ? Math.max(0, days(today, start)) : 6;
+    prevLast = shift(prevStart, elapsed);
+    periodLabel = '本周';
+    prevLabel = '上周同期';
+  } else if (mode === 'year') {
+    const y = refDate.slice(0, 4);
+    const py = String(+y - 1);
+    start = y + '-01-01';
+    last = y + '-12-31';
+    prevStart = py + '-01-01';
+    prevLast = y === today.slice(0, 4) ? py + today.slice(4, 10) : py + '-12-31';
+    periodLabel = '本年';
+    prevLabel = '去年同期';
+  } else {
+    const p = month(refDate);
+    start = p + '-01';
+    last = end(refDate);
+    const prevD = move(refDate, -1);
+    const pm = month(prevD);
+    prevStart = pm + '-01';
+    const cutoffDay = p === month(today) ? Math.min(day(today), day(end(pm + '-01'))) : day(end(pm + '-01'));
+    prevLast = pm + '-' + pad(cutoffDay);
+    periodLabel = '本月';
+    prevLabel = '上月同期';
+  }
+  const curTxns = recordsInRange(start, last);
+  const prevTxns = recordsInRange(prevStart, prevLast);
+  const curExp = curTxns.filter((t) => t.type === 'expense');
+  const curSp = total(curTxns);
+  const curInc = total(curTxns, 'income');
+  const prevSp = total(prevTxns);
+
+  // 1. Total budget alert (month or week)
+  if (mode === 'month' && book.budget > 0) {
+    if (curSp > book.budget) {
+      out.push({
+        id: 'budget-over',
+        tone: 'danger',
+        icon: 'target',
+        title: `${periodLabel}已超预算`,
+        amount: curSp - book.budget,
+        desc: `预算 ${money(book.budget)}，已花 ${money(curSp)}。可以看看哪个分类花得最多`,
+        action: 'catBudget',
+      });
+    } else if (curSp / book.budget >= 0.8) {
+      const pct = Math.round((curSp / book.budget) * 100);
+      out.push({
+        id: 'budget-warn',
+        tone: 'warn',
+        icon: 'target',
+        title: `${periodLabel}预算已用 ${pct}%`,
+        desc: `还剩 ${money(book.budget - curSp)}，近期消费可以稍微放缓节奏`,
+        action: 'catBudget',
+      });
+    }
+  } else if (mode === 'week' && book.weekBudget > 0 && curSp > book.weekBudget) {
+    out.push({
+      id: 'wbudget-over',
+      tone: 'danger',
+      icon: 'target',
+      title: `本周已超预算`,
+      amount: curSp - book.weekBudget,
+      desc: `每周预算 ${money(book.weekBudget)}，本周已花 ${money(curSp)}`,
+      action: 'weekBudget',
+    });
+  }
+
+  // 2. Category budget breaches (month)
+  if (mode === 'month' && book.catBudgets) {
+    const overCats = [];
+    for (const [k, lim] of Object.entries(book.catBudgets)) {
+      if (!(lim > 0)) continue;
+      const spent = total(curExp.filter((t) => t.category === k));
+      if (spent > lim) overCats.push({ k, lim, spent, over: spent - lim });
+    }
+    overCats.sort((a, b) => b.over - a.over);
+    if (overCats.length) {
+      const top = overCats[0];
+      out.push({
+        id: 'cat-over-' + top.k,
+        tone: 'warn',
+        icon: 'layout-grid',
+        title: `${category(top.k)[0]}分类超预算`,
+        amount: top.over,
+        desc: `上限 ${money(top.lim)}，本月已花 ${money(top.spent)}${overCats.length > 1 ? `；另有 ${overCats.length - 1} 个分类超支` : ''}`,
+        icons: [top.k],
+        action: 'catBudget',
+      });
+    }
+  }
+
+  // 3. Top category surge vs prior comparable period
+  const byCat = (list) => {
+    const m = new Map();
+    for (const t of list) {
+      if (t.type !== 'expense') continue;
+      m.set(t.category, round((m.get(t.category) || 0) + value(t)));
+    }
+    return m;
+  };
+  const curCatMap = byCat(curTxns);
+  const prevCatMap = byCat(prevTxns);
+  let biggestSurge = null;
+  for (const [k, v] of curCatMap) {
+    const pv = prevCatMap.get(k) || 0;
+    const diff = round(v - pv);
+    if (diff >= 100 && (pv === 0 || diff / pv >= 0.28)) {
+      if (!biggestSurge || diff > biggestSurge.diff) biggestSurge = { k, v, pv, diff };
+    }
+  }
+  if (biggestSurge) {
+    out.push({
+      id: 'surge-' + biggestSurge.k,
+      tone: 'orange',
+      icon: 'trending-up',
+      title: `${category(biggestSurge.k)[0]}比${prevLabel}多`,
+      amount: biggestSurge.diff,
+      desc: `${periodLabel} ${money(biggestSurge.v)}，${prevLabel} ${money(biggestSurge.pv)}`,
+      icons: [biggestSurge.k],
+      catKey: biggestSurge.k,
+    });
+  }
+
+  // 4. High-frequency small-ticket habit (drinks / food / frequent merchant)
+  const drinks = curExp.filter((t) => t.category === 'drink');
+  if (drinks.length >= 4) {
+    const dSum = total(drinks);
+    out.push({
+      id: 'habit-drink',
+      tone: 'amber',
+      icon: 'coffee',
+      title: `${periodLabel}买了 ${drinks.length} 次咖啡饮品`,
+      desc: `一共 ${money(dSum)}，平均每笔 ${money(dSum / drinks.length)}`,
+      icons: ['drink'],
+      catKey: 'drink',
+    });
+  } else {
+    const mCounts = new Map();
+    for (const t of curExp) {
+      const k = t.title || category(t.category)[0];
+      const item = mCounts.get(k) || { k, n: 0, v: 0, icon: t.icon || t.category };
+      item.n++;
+      item.v = round(item.v + value(t));
+      mCounts.set(k, item);
+    }
+    const topFreq = [...mCounts.values()].filter((x) => x.n >= 4).sort((a, b) => b.n - a.n)[0];
+    if (topFreq) {
+      out.push({
+        id: 'habit-freq',
+        tone: 'amber',
+        icon: 'sparkles',
+        title: `${periodLabel}在「${topFreq.k}」消费 ${topFreq.n} 次`,
+        desc: `累计 ${money(topFreq.v)}，平均每笔 ${money(topFreq.v / topFreq.n)}`,
+        icons: [topFreq.icon],
+      });
+    }
+  }
+
+  // 5. Duplicate subscription clusters & annual savings
+  const activeSubs = upcoming();
+  const subMonthly = (s) => value(s) * subMonthlyFactor(s);
+  const clusters = [
+    { name: 'AI 助手', match: ['claude', 'openai', 'googlegemini', 'perplexity', 'githubcopilot'], kw: /\b(claude|gpt|chatgpt|gemini|perplexity|copilot|ai)\b/i },
+    { name: '音乐会员', match: ['spotify', 'apple'], kw: /spotify|apple music|网易云|黑胶|qq音乐/i },
+    { name: '视频流媒体', match: ['youtube', 'netflix', 'bilibili'], kw: /youtube|netflix|bilibili|哔哩哔哩|爱奇艺|腾讯视频|优酷/i },
+  ];
+  for (const cl of clusters) {
+    const hit = activeSubs.filter((s) => cl.match.includes(s.icon) || cl.kw.test(s.title || ''));
+    if (hit.length >= 2) {
+      const monthlyTotal = sum(hit, subMonthly);
+      const minMonthly = Math.min(...hit.map(subMonthly));
+      const saveYear = round((monthlyTotal - minMonthly) * 12);
+      if (saveYear > 0) {
+        out.push({
+          id: 'dup-' + cl.name,
+          tone: 'indigo',
+          icon: 'copy',
+          title: `${hit.length} 个${cl.name}同时在扣`,
+          desc: `${hit.map((x) => x.title).slice(0, 3).join('、')}，每月共 ${money(monthlyTotal)}。只留一个的话，最多每年可省 ${money(saveYear)}`,
+          icons: hit.slice(0, 4).map((x) => x.icon || x.category),
+          badge: `每年省 ${money(saveYear)}`,
+          badgeTone: 'save',
+          action: 'subs',
+        });
+      }
+    }
+  }
+
+  // 6. Upcoming renewal alert within 14 days
+  const soonSub = activeSubs.find((s) => {
+    const d = days(s.date, today);
+    return d >= 0 && d <= 14 && (s.period === 'year' || s.period === 'quarter' || value(s) >= 80);
+  });
+  if (soonSub) {
+    const dLeft = days(soonSub.date, today);
+    out.push({
+      id: 'renew-' + soonSub.id,
+      tone: 'amber',
+      icon: 'bell',
+      title: `${soonSub.title} ${dLeft === 0 ? '今天' : dLeft + ' 天后'}续费`,
+      desc: `${md(soonSub.date)} 将扣 ${money(soonSub.amount, soonSub.currency)}（${periods[soonSub.period]}）。不再用的话记得提前取消`,
+      icons: [soonSub.icon || soonSub.category],
+      action: 'subs',
+    });
+  }
+
+  // 7. Account balance shortage alert
+  const shortMap = new Map();
+  for (const s of activeSubs) {
+    const a = account(s.accountId);
+    if (!a || a.track === false) continue;
+    const list = activeSubs.filter((t) => t.accountId === a.id);
+    const idx = list.findIndex((t) => t.id === s.id);
+    const left = Math.max(0, round(a.balance * fx(a.currency)) - sum(list.slice(0, idx), value));
+    const gap = Math.max(0, round(value(s) - left));
+    if (gap > 0) {
+      const prev = shortMap.get(a.id) || { a, first: s, totalGap: 0 };
+      prev.totalGap = round(prev.totalGap + gap);
+      shortMap.set(a.id, prev);
+    }
+  }
+  const firstShort = [...shortMap.values()][0];
+  if (firstShort) {
+    out.push({
+      id: 'short-' + firstShort.a.id,
+      tone: 'danger',
+      icon: 'shield-alert',
+      title: `${firstShort.a.name} ${md(firstShort.first.date)}不足`,
+      desc: `${firstShort.first.title} 可能扣款失败，合计还差 ${money(firstShort.totalGap)}`,
+      icons: [firstShort.a.icon],
+      accountId: firstShort.a.id,
+      action: 'wallet',
+    });
+  }
+
+  // 8. Positive trend praise if spending dropped nicely or healthy savings
+  if (prevSp > 0 && curSp < prevSp * 0.88 && prevSp - curSp >= 50) {
+    const saved = round(prevSp - curSp);
+    out.push({
+      id: 'praise-drop',
+      tone: 'save',
+      icon: 'trending-down',
+      title: `${periodLabel}支出明显放缓`,
+      desc: `较${prevLabel}少花了 ${money(saved)}，继续保持这份克制节奏`,
+      badge: `少花 ${money(saved)}`,
+      badgeTone: 'save',
+    });
+  } else if (curInc > 0 && curInc > curSp && out.length < 2) {
+    const rate = Math.round(((curInc - curSp) / curInc) * 100);
+    out.push({
+      id: 'praise-save',
+      tone: 'save',
+      icon: 'sparkles',
+      title: `${periodLabel}结余率 ${rate}%`,
+      desc: `收入 ${money(curInc)}，净结余 ${money(curInc - curSp)}，收支结构很稳健`,
+      badge: `结余 ${money(curInc - curSp)}`,
+      badgeTone: 'save',
+    });
+  }
+  return out;
+}
 function schedule(start, until) {
   const list = [];
   for (const s of upcoming()) {
@@ -346,23 +749,111 @@ function remove(t) {
     if (s && s.date === t.next) s.date = t.due;
   }
 }
-function settle(s) {
+function evaluateBudgetAlerts(txn) {
+  if (!book || !txn || txn.type !== 'expense' || !txn.time) return [];
+  const prefs = ensurePrefs();
+  const today = now();
+  const txnDate = txn.time.slice(0, 10);
+  const curMonth = month(today);
+  const wkStart = weekStartOf(today, prefs.weekStart);
+  const wkEnd = shift(wkStart, 6);
+  const alerts = [];
+  const fmt = (n) => '¥' + round(n).toFixed(2);
+
+  if (txnDate >= wkStart && txnDate <= wkEnd && book.weekBudget > 0) {
+    const wkSpent = total(recordsInRange(wkStart, wkEnd));
+    if (wkSpent > book.weekBudget) {
+      alerts.push({
+        scope: 'week',
+        over: round(wkSpent - book.weekBudget),
+        text: `周预算超支 ${fmt(wkSpent - book.weekBudget)}（预算 ${fmt(book.weekBudget)}，已花 ${fmt(wkSpent)}）`,
+      });
+    }
+  }
+  if (txnDate.startsWith(curMonth)) {
+    const catLim = Number(book.catBudgets?.[txn.category] || 0);
+    if (catLim > 0) {
+      const catSpent = total(records(curMonth).filter((t) => t.category === txn.category));
+      if (catSpent > catLim) {
+        alerts.push({
+          scope: 'category',
+          category: txn.category,
+          over: round(catSpent - catLim),
+          text: `${category(txn.category)[0]}分类超支 ${fmt(catSpent - catLim)}（上限 ${fmt(catLim)}，本月已花 ${fmt(catSpent)}）`,
+        });
+      }
+    }
+    if (book.budget > 0) {
+      const mSpent = total(records(curMonth));
+      if (mSpent > book.budget) {
+        alerts.push({
+          scope: 'month',
+          over: round(mSpent - book.budget),
+          text: `月总预算超支 ${fmt(mSpent - book.budget)}（预算 ${fmt(book.budget)}，已花 ${fmt(mSpent)}）`,
+        });
+      }
+    }
+  }
+  return alerts;
+}
+function notifyIfBudgetExceeded(txn) {
+  const alerts = evaluateBudgetAlerts(txn);
+  if (!alerts.length) return alerts;
+  const body = alerts.map((a) => a.text).join('；');
+  if (typeof Phone !== 'undefined' && typeof Phone.notifyBudget === 'function') {
+    try {
+      Phone.notifyBudget('预算超额提醒', body, 88);
+    } catch (ignored) {}
+  }
+  return alerts;
+}
+function subHistory(s) {
+  if (!book || !Array.isArray(book.txns) || !s) return [];
+  return book.txns
+    .filter(
+      (t) =>
+        t.subId === s.id ||
+        (t.subId && s.icon && t.icon === s.icon && t.title === s.title),
+    )
+    .sort(byDate);
+}
+function settle(s, atTime) {
   let due = s.date,
     next = nextDate(s);
-  insert({
+  const t = {
     subId: s.id,
     due,
     next,
     title: s.title,
     icon: s.icon,
-    time: now() + 'T' + timeNow(),
+    time: atTime || now() + 'T' + timeNow(),
     accountId: s.accountId,
     category: s.category,
     currency: s.currency,
     amount: s.amount,
-    type: 'expense',
-  });
+    type: s.type === 'income' ? 'income' : 'expense',
+    ...(s.note ? { note: s.note } : {}),
+  };
+  insert(t);
   s.date = next;
+  if (t.type === 'expense') notifyIfBudgetExceeded(t);
+  return t;
+}
+function autoSettleDueSubs(isDemoBook = false) {
+  if (!book || isDemoBook || !ensurePrefs().autoSettleSubs) return 0;
+  const today = now();
+  let count = 0;
+  for (const s of upcoming()) {
+    let guard = 0;
+    while (s.date <= today && guard < 24) {
+      const prev = s.date;
+      settle(s, prev + 'T09:00:00');
+      count++;
+      guard++;
+      if (s.date <= prev) break;
+    }
+  }
+  return count;
 }
 function healBookCats(b) {
   if (!b || typeof b !== 'object') return 0;
@@ -406,6 +897,12 @@ function validBook(b) {
     b.format === 'ShiPiao/1' &&
     b.version === 3 &&
     num(b.budget) &&
+    (b.weekBudget == null || (num(b.weekBudget) && b.weekBudget >= 0)) &&
+    (b.catBudgets == null ||
+      (typeof b.catBudgets === 'object' &&
+        !Array.isArray(b.catBudgets) &&
+        Object.entries(b.catBudgets).every(([k, v]) => safe(k) && num(v) && v >= 0))) &&
+    (b.prefs == null || (typeof b.prefs === 'object' && !Array.isArray(b.prefs))) &&
     b.methods.length > 0 &&
     (!b.reminder || /^([01]\d|2[0-3]):[0-5]\d$/.test(b.reminder)) &&
     [b.methods, b.txns, b.subs, b.quick, b.debts].every(
@@ -430,6 +927,12 @@ function validBook(b) {
         str(m.name) &&
         num(m.balance) &&
         (m.color == null || Number.isInteger(m.color)) &&
+        (m.kind == null || safe(m.kind)) &&
+        (m.brand == null || m.brand === '' || safe(m.brand)) &&
+        (m.last4 == null || str(m.last4)) &&
+        (m.cover == null ||
+          m.cover === '' ||
+          (str(m.cover) && m.cover.startsWith('data:image/') && m.cover.length < 1500000)) &&
         num(b.rates[m.currency]),
     ) &&
     b.txns.every(
@@ -448,7 +951,13 @@ function validBook(b) {
         Object.keys(periods).includes(s.period) &&
         Number.isInteger(s.anchor) &&
         s.anchor >= 1 &&
-        s.anchor <= 31,
+        s.anchor <= 31 &&
+        (!s.type || s.type === 'expense' || s.type === 'income') &&
+        (!s.intervalDays || (Number.isInteger(s.intervalDays) && s.intervalDays >= 1 && s.intervalDays <= 3650)) &&
+        (s.remindDays == null || Number.isInteger(s.remindDays)) &&
+        (!s.startDate || dayOK(s.startDate)) &&
+        (!s.subTitle || str(s.subTitle)) &&
+        (!s.note || str(s.note)),
     ) &&
     b.quick.every((q) => num(q.amount) && q.amount > 0 && str(q.title) && acct(q.accountId)) &&
     b.debts.every((d) => num(d.balance) && num(d.total) && dayOK(d.date)) &&

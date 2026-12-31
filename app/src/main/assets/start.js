@@ -160,6 +160,9 @@ function switchBook(idOrDemo) {
   bookId = id;
   demo = id === 'demo';
   book = nextBook;
+  if (!demo && typeof autoSettleDueSubs === 'function' && autoSettleDueSubs(demo) > 0) {
+    save();
+  }
   if (Phone.chooseBook) Phone.chooseBook(id);
   else Phone.choose(demo);
   active = '';
@@ -169,12 +172,21 @@ function switchBook(idOrDemo) {
     (demo ? upcoming().find((t) => t.icon === 'claude')?.date : null) || upcoming()[0]?.date || now();
   calDate = reportDate = now();
   yearView = annual = false;
+  reportMode = 'month';
+  reportWhereMode = 0;
+  reportFocusCat = 0;
   go(0);
   return true;
 }
 let lastDay = now(),
   lastPending = -1;
 page.addEventListener('contextmenu', (e) => {
+  const tile = e.target.closest('.homeTile[data-tile-slot]');
+  if (tile) {
+    e.preventDefault();
+    if (typeof pickHomeTile === 'function') pickHomeTile(+tile.dataset.tileSlot);
+    return;
+  }
   const target = e.target.closest('.quick');
   if (!target) return;
   e.preventDefault();

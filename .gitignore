@@ -9,5 +9,7 @@ local.properties
 *.idsig
 *.zip
 .idea/
+.agents/
+.agent/
 .DS_Store
 Thumbs.db
