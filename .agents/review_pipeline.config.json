@@ -1,0 +1,16 @@
+{
+  "mode": "hook",
+  "reviewer": {
+    "model": "gemini-helium-high",
+    "provider": "agy"
+  },
+  "hook": {
+    "intercept_git_push": true
+  },
+  "pre_checks": {
+    "enabled": true,
+    "commands": [
+      "powershell -NoProfile -ExecutionPolicy Bypass -File .\\test.ps1"
+    ]
+  }
+}
