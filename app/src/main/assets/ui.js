@@ -369,7 +369,7 @@ function paintSheet(instant = false) {
   }
   const view = stack[stack.length - 1];
   if (aside.contains(document.activeElement)) Phone.keyboard(false);
-  if (view) Phone.icons(!book.dark && view.cls.includes('screen'));
+  if (view) Phone.icons(!book.dark && view.cls.includes('screen') && !view.cls.includes('darkHero'));
   if (!view) {
     const wasVisible = !aside.hidden && aside.innerHTML.trim().length > 0;
     const finishClose = () => {

@@ -2208,3 +2208,763 @@ nav.hasCanvasTheme .navSlider {
   background: radial-gradient(circle at 35% 35%, #b5bcc8, #7b8391);
   transform: translate(3px, -3px);
 }
+
+/* ---------- 9. Cungen-Style Recurring Bills Suite (List / Catalog / Detail / Editor) ---------- */
+.cgSubTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex: none;
+}
+.cgSubTopBar h2 {
+  flex: 1;
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: -0.3px;
+}
+.cgSubTopBar .circle {
+  width: 42px;
+  height: 42px;
+  font-size: 20px;
+  flex: none;
+}
+.cgSubTopBar > i {
+  width: 42px;
+  height: 42px;
+}
+
+/* 9a. Recurring Bills List Screen */
+.subListScreen,
+.subCatalogScreen {
+  background: var(--bg);
+}
+.subListScreen .scroll,
+.subCatalogScreen .scroll {
+  padding-bottom: 24px;
+}
+.subHeroCard {
+  background: var(--card);
+  border-radius: 24px;
+  padding: 20px 18px 14px;
+  margin-bottom: 6px;
+  box-shadow: 0 6px 20px rgba(22, 24, 42, 0.06);
+}
+.subHeroHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.subHeroLbl {
+  font-size: 13.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.subHeroIncBadge {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--paid);
+  background: rgba(19, 156, 113, 0.12);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.subHeroAmt {
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: -1.1px;
+  line-height: 1.18;
+  margin: 6px 0 4px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.subHeroSub {
+  font-size: 13px;
+  color: var(--muted);
+}
+.subHeroDivider {
+  height: 1px;
+  background: var(--line);
+  margin: 16px 0 12px;
+}
+.subAutoToggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: left;
+  padding: 2px 0 4px;
+}
+.subAutoToggle b {
+  display: block;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.subAutoToggle small {
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow: visible;
+}
+.cgSubRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.cgSubRow:first-child {
+  padding-top: 4px;
+}
+.cgSubRow:last-child {
+  padding-bottom: 4px;
+  border-bottom: 0;
+}
+.cgSubRow.is-paused {
+  opacity: 0.58;
+}
+.cgSubRow .logo {
+  flex: none;
+  box-shadow: 0 2px 8px rgba(18, 22, 42, 0.08);
+}
+.cgSubMid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cgSubMid b {
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.cgSubMid small {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.cgSubRight {
+  flex: none;
+  text-align: right;
+  margin-left: 8px;
+}
+.cgSubRight b {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.cgSubRight small {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* 9b. Add Recurring Bill Catalog Screen */
+.subCatHeader {
+  padding: 2px 2px 14px;
+}
+.subCatHeader h1 {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.8px;
+}
+.subCatHeader small {
+  margin-top: 5px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.subCatSearch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--card);
+  border-radius: 999px;
+  padding: 0 16px;
+  height: 48px;
+  box-shadow: 0 4px 14px rgba(24, 26, 46, 0.05);
+  margin-bottom: 16px;
+  color: var(--muted);
+}
+.subCatSearch svg {
+  font-size: 19px;
+  flex: none;
+}
+.subCatSearch input {
+  flex: 1;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: 15px;
+  color: var(--ink);
+  outline: 0;
+}
+.subQuickGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.subQuickCard {
+  background: var(--card);
+  border-radius: 20px;
+  padding: 14px 12px 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  box-shadow: 0 4px 14px rgba(24, 26, 46, 0.05);
+}
+.subQuickCard b {
+  margin-top: 10px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.subQuickCard small {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.sqBadge {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+}
+.sq-inc {
+  background: rgba(19, 156, 113, 0.14);
+  color: #139c71;
+}
+.sq-life {
+  background: rgba(152, 95, 211, 0.14);
+  color: #8b56c9;
+}
+.sq-custom {
+  background: var(--dim);
+  color: var(--ink);
+}
+.subCatGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 8px;
+  padding: 4px 2px 6px;
+}
+.subCatTile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.subCatTile .logo {
+  border-radius: 16px;
+  box-shadow: 0 4px 12px rgba(22, 24, 42, 0.08);
+}
+.subCatTile span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 9c. Full-Bleed Atmospheric Recurring Bill Detail Screen */
+article.subDetailScreen,
+article.subEditScreen {
+  padding: 0 !important;
+  overflow: hidden;
+}
+.subDetailCanvas {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(
+    180deg,
+    hsl(var(--h), 18%, 40%) 0%,
+    hsl(var(--h), 16%, 60%) 34%,
+    hsl(var(--h), 14%, 88%) 64%,
+    var(--bg) 88%
+  );
+}
+.dark .subDetailCanvas {
+  background: linear-gradient(
+    180deg,
+    hsl(var(--h), 24%, 20%) 0%,
+    hsl(var(--h), 20%, 15%) 42%,
+    var(--bg) 80%
+  );
+}
+.subDetailTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(var(--top) + 10px) 16px 8px;
+  flex: none;
+}
+.subDetailTop .circle,
+.subHeroBar .circle {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36),
+    0 4px 14px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.subDetailScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px calc(var(--bottom) + 28px);
+}
+.subDetailStage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0 18px;
+}
+.subDetailTicketWrap {
+  width: 214px;
+  height: 292px;
+  filter: drop-shadow(0 16px 28px rgba(14, 18, 32, 0.18));
+}
+.subDetailTicketWrap .ticket {
+  border-radius: 30px;
+  background: linear-gradient(160deg, #ffffff, #fafafd);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.9);
+}
+.dark .subDetailTicketWrap .ticket {
+  background: linear-gradient(160deg, #2d2c36, #24232d);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.subDetailTicketWrap .ticket .logo {
+  margin: 26px auto 14px !important;
+  --s: 64px !important;
+  border-radius: 18px;
+  box-shadow: 0 6px 16px rgba(20, 22, 38, 0.12);
+}
+.subDetailTicketWrap .ticket b {
+  font-size: 18px !important;
+  font-weight: 700 !important;
+  max-width: 100% !important;
+  padding: 0 14px;
+}
+.subDetailTicketWrap .ticket small {
+  font-size: 13px !important;
+  margin-top: 5px !important;
+}
+.subDetailTicketWrap .ticket .tear {
+  top: 60% !important;
+  left: 12% !important;
+  right: 12% !important;
+}
+.subDetailTicketWrap .ticket strong {
+  top: 67.5% !important;
+  font-size: 30px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.8px !important;
+}
+.subDetailTicketWrap .ticket small:last-child {
+  top: 84% !important;
+  font-size: 13.5px !important;
+}
+.subCountPill {
+  margin-top: 16px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  color: #1e202c;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(18, 20, 34, 0.08);
+  backdrop-filter: blur(12px);
+}
+.dark .subCountPill {
+  background: rgba(38, 40, 52, 0.82);
+  color: #f0f2f8;
+}
+.subCountPill.is-paused {
+  opacity: 0.78;
+}
+.subOpsRow {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.subOpBtn {
+  flex: 1;
+  height: 70px;
+  border-radius: 22px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 6px 18px rgba(20, 22, 38, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.subOpBtn svg {
+  font-size: 20px;
+}
+.subOpBtn.is-danger {
+  color: #df4334;
+}
+.dark .subOpBtn.is-danger {
+  color: #ff7c6e;
+}
+.subInfoCard {
+  background: var(--card);
+  border-radius: 26px;
+  padding: 16px 18px;
+  box-shadow: 0 6px 20px rgba(20, 22, 38, 0.06);
+}
+.subAcctPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.subAcctPill .logo {
+  box-shadow: none;
+  border-radius: 50%;
+}
+.subHistSec {
+  margin-top: 10px;
+}
+.subHistStrip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  margin: 0 -2px;
+}
+.subHistStub {
+  position: relative;
+  flex: none;
+  width: 112px;
+  height: 126px;
+  border-radius: 18px;
+  background: var(--card);
+  padding: 14px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: 0 6px 16px rgba(20, 22, 38, 0.07);
+  overflow: hidden;
+  -webkit-mask:
+    radial-gradient(circle at 0 46%, transparent 5.5px, #000 6px) left/51% 100% no-repeat,
+    radial-gradient(circle at 100% 46%, transparent 5.5px, #000 6px) right/51% 100% no-repeat;
+}
+.shDate {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.shState {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.shAmt {
+  margin-top: 14px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.shStamp {
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(210, 74, 62, 0.62);
+  box-shadow: inset 0 0 0 2.5px var(--card), inset 0 0 0 3.3px rgba(210, 74, 62, 0.42);
+  color: rgba(210, 74, 62, 0.8);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transform: rotate(-16deg);
+  pointer-events: none;
+}
+.shStamp.is-inc {
+  border-color: rgba(19, 156, 113, 0.62);
+  box-shadow: inset 0 0 0 2.5px var(--card), inset 0 0 0 3.3px rgba(19, 156, 113, 0.42);
+  color: rgba(19, 156, 113, 0.84);
+}
+.shStamp i {
+  font-style: normal;
+  font-size: 6.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1;
+}
+.shStamp em {
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.subHistEmpty {
+  background: var(--card);
+  border-radius: 18px;
+  padding: 18px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* 9d. Cungen-Style Recurring Bill Editor Screen */
+.subEditWrap {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(
+    180deg,
+    hsl(var(--h), 20%, 26%) 0%,
+    hsl(var(--h), 18%, 38%) 340px,
+    hsl(var(--h), 16%, 54%) 420px,
+    var(--bg) 480px
+  );
+}
+.dark .subEditWrap {
+  background: linear-gradient(
+    180deg,
+    hsl(var(--h), 24%, 18%) 0%,
+    hsl(var(--h), 18%, 24%) 340px,
+    var(--bg) 480px
+  );
+}
+.subEditHero {
+  padding: calc(var(--top) + 10px) 16px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #fff;
+}
+.subHeroBar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.subHeroBar b {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff;
+}
+.subHeroSaveBtn {
+  padding: 7px 15px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+.subEditLogo .logo {
+  border-radius: 18px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+}
+.subTitleField {
+  margin-top: 12px;
+  text-align: center;
+  background: transparent !important;
+  color: #fff !important;
+  font-size: 24px;
+  font-weight: 800;
+  padding: 4px 12px !important;
+  border-radius: 10px !important;
+  outline: 0;
+}
+.subTitleField::placeholder {
+  color: rgba(255, 255, 255, 0.56);
+}
+.subSubField {
+  text-align: center;
+  background: transparent !important;
+  color: rgba(255, 255, 255, 0.88) !important;
+  font-size: 13.5px;
+  padding: 2px 12px 10px !important;
+  outline: 0;
+}
+.subSubField::placeholder {
+  color: rgba(255, 255, 255, 0.62);
+}
+.subAmtHeroBtn {
+  margin-top: 6px;
+  min-width: 196px;
+  padding: 14px 26px 12px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34),
+    0 8px 22px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.subAmtVal {
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: -1px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.subAmtHeroBtn small {
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 12.5px;
+}
+.subEditSheet {
+  background: var(--card);
+  border-radius: 30px 30px 0 0;
+  padding: 22px 18px calc(var(--bottom) + 28px);
+  min-height: 55%;
+  box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.08);
+}
+.subFormBlk {
+  margin-bottom: 20px;
+}
+.subFormLbl {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.subChipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.subChipCol {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+}
+.subChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 550;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+.subChip svg {
+  font-size: 15px;
+}
+.subChip.on {
+  background: var(--ink);
+  color: var(--card);
+  font-weight: 650;
+}
+.subChip.is-more {
+  color: var(--muted);
+}
+.subAcctChip {
+  padding: 7px 14px 7px 8px;
+}
+.subAcctChip .logo {
+  box-shadow: none;
+  border-radius: 50%;
+}
+.subDaysRow {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.subDaysRow input {
+  width: 78px !important;
+  text-align: center;
+  padding: 8px 10px !important;
+  border-radius: 12px !important;
+  background: var(--bg) !important;
+  font-weight: 700;
+}
+.subDateStrip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.subDateCard {
+  height: 70px;
+  border-radius: 18px;
+  background: var(--bg);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.subDateCard small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.subDateCard b {
+  font-size: 19px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.subDateCard.on {
+  background: var(--ink);
+  color: var(--card);
+}
+.subDateCard.on small {
+  color: rgba(255, 255, 255, 0.72);
+}
+.dark .subDateCard.on small {
+  color: rgba(20, 22, 32, 0.68);
+}
+.subDateCard.is-other svg {
+  font-size: 19px;
+}
+.subDateCard.is-other span {
+  font-size: 12px;
+  font-weight: 600;
+}
+.subDateHint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.subNoteField {
+  background: var(--bg) !important;
+  border-radius: 16px !important;
+  padding: 13px 15px !important;
+  font-size: 14.5px;
+  color: var(--ink);
+}

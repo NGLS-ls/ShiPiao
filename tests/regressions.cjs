@@ -87,6 +87,24 @@ function fixture() {
   book.prefs.navPaused = true;
   assert.equal(ensurePrefs().navPaused, true);
   book.prefs.navPaused = false;
+  // Recurring bills Cungen upgrades: halfyear/days periods, recurring income, subHistory, autoSettleDueSubs
+  const halfSub = { id: 'sub_hy', title: '域名', amount: 120, currency: 'CNY', period: 'halfyear', date: '2026-01-15', anchor: 15, accountId: 'ali', category: 'digital' };
+  assert.equal(nextDate(halfSub), '2026-07-15');
+  assert.equal(round(subMonthlyFactor(halfSub)), round(1 / 6));
+  const daysSub = { id: 'sub_days', title: '滤芯', amount: 90, currency: 'CNY', period: 'days', intervalDays: 45, date: '2026-06-01', anchor: 1, accountId: 'ali', category: 'daily' };
+  assert.equal(nextDate(daysSub), '2026-07-16');
+  assert.equal(periodLabel(daysSub), '每 45 天');
+  book = initial(false);
+  const salarySub = { id: 'sub_sal', type: 'income', title: '工资', amount: 10000, currency: 'CNY', period: 'monthly', date: '2026-06-10', anchor: 10, accountId: 'ali', category: 'salary', remindDays: 1, startDate: '2026-06-10' };
+  book.subs.push(salarySub);
+  assert.equal(validBook(book), true);
+  ensurePrefs().autoSettleSubs = true;
+  const settledN = autoSettleDueSubs(false);
+  assert.equal(settledN, 1);
+  assert.equal(salarySub.date, '2026-07-10');
+  assert.equal(book.txns[0].type, 'income');
+  assert.equal(subHistory(salarySub).length, 1);
+  book = initial(true);
   assert.equal(weekStartOf('2026-06-17', 1), '2026-06-15');
   assert.equal(weekEndOf('2026-06-17', 1), '2026-06-21');
   assert.equal(weekStartOf('2026-06-17', 0), '2026-06-14');

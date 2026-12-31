@@ -160,6 +160,9 @@ function switchBook(idOrDemo) {
   bookId = id;
   demo = id === 'demo';
   book = nextBook;
+  if (!demo && typeof autoSettleDueSubs === 'function' && autoSettleDueSubs(demo) > 0) {
+    save();
+  }
   if (Phone.chooseBook) Phone.chooseBook(id);
   else Phone.choose(demo);
   active = '';

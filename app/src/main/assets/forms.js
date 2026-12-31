@@ -623,122 +623,650 @@ function categoryBudgetsPage() {
   };
   openSheet('分类预算', buildBody);
 }
-function subscriptions() {
+const SUB_PLANS = {
+  claude: [
+    ['Claude Pro', 20, 'USD', 'monthly'],
+    ['Claude Max 5x', 100, 'USD', 'monthly'],
+    ['Claude Max 20x', 200, 'USD', 'monthly'],
+  ],
+  openai: [
+    ['ChatGPT Plus', 20, 'USD', 'monthly'],
+    ['ChatGPT Pro', 200, 'USD', 'monthly'],
+  ],
+  googlegemini: [
+    ['Google AI Pro', 19.99, 'USD', 'monthly'],
+    ['Google AI Ultra', 249.99, 'USD', 'monthly'],
+  ],
+  perplexity: [
+    ['Perplexity Pro', 20, 'USD', 'monthly'],
+    ['Perplexity 年付', 200, 'USD', 'year'],
+  ],
+  github: [
+    ['GitHub Pro', 4, 'USD', 'monthly'],
+    ['Copilot Pro', 10, 'USD', 'monthly'],
+    ['Copilot Pro 年付', 100, 'USD', 'year'],
+  ],
+  githubcopilot: [
+    ['Copilot Pro', 10, 'USD', 'monthly'],
+    ['GitHub Pro', 4, 'USD', 'monthly'],
+    ['Copilot Pro 年付', 100, 'USD', 'year'],
+  ],
+  cloudflare: [
+    ['Workers Paid', 5, 'USD', 'monthly'],
+    ['Cloudflare Pro', 20, 'USD', 'monthly'],
+  ],
+  vercel: [['Vercel Pro', 20, 'USD', 'monthly']],
+  notion: [
+    ['Notion Plus', 12, 'USD', 'monthly'],
+    ['Notion Plus 年付', 120, 'USD', 'year'],
+  ],
+  figma: [
+    ['Figma Pro', 15, 'USD', 'monthly'],
+    ['Figma 年付', 144, 'USD', 'year'],
+  ],
+  icloud: [
+    ['iCloud+ 50GB', 6, 'CNY', 'monthly'],
+    ['iCloud+ 200GB', 21, 'CNY', 'monthly'],
+    ['iCloud+ 2TB', 68, 'CNY', 'monthly'],
+  ],
+  spotify: [
+    ['Spotify 个人', 11.99, 'USD', 'monthly'],
+    ['Spotify 家庭', 19.99, 'USD', 'monthly'],
+  ],
+  youtube: [
+    ['YouTube Premium', 13.99, 'USD', 'monthly'],
+    ['YouTube 家庭', 22.99, 'USD', 'monthly'],
+  ],
+  netflix: [
+    ['Netflix 标准', 17.99, 'USD', 'monthly'],
+    ['Netflix 高级 4K', 24.99, 'USD', 'monthly'],
+  ],
+  telegram: [
+    ['Telegram Premium', 4.99, 'USD', 'monthly'],
+    ['Telegram 年付', 35.99, 'USD', 'year'],
+  ],
+  x: [
+    ['X 订阅 (土区)', 19.4, 'TRY', 'monthly'],
+    ['X Premium', 8, 'USD', 'monthly'],
+  ],
+  bilibili: [
+    ['大会员月卡', 25, 'CNY', 'monthly'],
+    ['大会员季卡', 68, 'CNY', 'quarter'],
+    ['大会员年卡', 233, 'CNY', 'year'],
+  ],
+  apple: [
+    ['Apple Music 个人', 11, 'CNY', 'monthly'],
+    ['Apple Music 家庭', 17, 'CNY', 'monthly'],
+  ],
+};
+const CURRENCY_NAMES = {
+  CNY: '人民币',
+  USD: '美元',
+  TRY: '土耳其里拉',
+  HKD: '港币',
+  EUR: '欧元',
+  JPY: '日元',
+  GBP: '英镑',
+  TWD: '新台币',
+  KRW: '韩元',
+  SGD: '新元',
+  AUD: '澳元',
+  CAD: '加元',
+};
+const SUB_REMIND_OPTIONS = [
+  [-1, '不提醒'],
+  [0, '当天'],
+  [1, '提前 1 天'],
+  [3, '提前 3 天'],
+  [7, '提前 7 天'],
+];
+function subRemindText(daysVal) {
+  const n = daysVal == null ? 1 : Number(daysVal);
+  const found = SUB_REMIND_OPTIONS.find(([v]) => v === n);
+  return found ? found[1] : '提前 1 天';
+}
+function fmtCnYmd(isoDate) {
+  if (!isoDate || isoDate.length < 10) return '';
+  return `${+isoDate.slice(0, 4)}年${+isoDate.slice(5, 7)}月${+isoDate.slice(8, 10)}日`;
+}
+function openSubAmountKeypad(curAmount, currency, onCommit) {
+  const sym = symbols[currency] || '¥';
+  let expr = curAmount > 0 ? String(curAmount) : '';
+  const paintDisp = () => {
+    const el = $('#bkVal');
+    if (!el) return;
+    if (!expr) {
+      el.innerHTML = `<em>${esc(sym)}</em>0`;
+      return;
+    }
+    const [w, d] = expr.split('.');
+    const wFmt = (w || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    el.innerHTML = `<em>${esc(sym)}</em>${esc(wFmt)}${d != null ? '<em>.' + esc(d) + '</em>' : ''}`;
+  };
+  const press = (k) => {
+    if (k === '⌫') expr = expr.slice(0, -1);
+    else if (k === '.') {
+      if (expr.includes('.')) return;
+      expr = (expr || '0') + '.';
+    } else {
+      const [w, d] = expr.split('.');
+      if (d != null && d.length >= 2) return;
+      if (d == null && w.length >= 9) return;
+      expr = expr === '0' ? k : expr + k;
+    }
+    paintDisp();
+  };
+  const commit = () => {
+    const n = expr ? round(Number(expr)) : 0;
+    if (!ok(n)) return toast('请输入大于 0 的金额');
+    stack.pop();
+    paintSheet();
+    onCommit(n);
+  };
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'];
   openSheet(
-    '周期账单',
+    '',
     () =>
-      submit(catalogPage, '＋ 添加周期账单') +
-      card(
-        join(book.subs, (s) => {
-          const acct = account(s.accountId);
-          const metaParts = [
-            s.paused ? '已暂停' : md(s.date) + ' 扣款',
-            periods[s.period] || '每月',
-            acct ? acct.name : '',
-          ].filter(Boolean);
-          return btn(
-            `${logo(s.icon || s.category, 42)}<span class="grow subRowBody"><span class="subRowTitle"><b>${esc(s.title)}</b>${s.paused ? '<em class="subPauseTag">暂停</em>' : ''}</span><small class="subRowMeta">${esc(metaParts.join(' · '))}</small></span><span class="subRowRight"><b>${money(s.amount, s.currency)}</b><small>${s.currency !== 'CNY' ? '≈ ' + money(value(s)) : esc(category(s.category)[0])}</small></span>${icon('chevron-right')}`,
-            () => subDetails(s),
-            'subListRow' + (s.paused ? ' is-paused' : ''),
-          );
-        }) || empty('暂无周期账单'),
-      ),
+      `<div class="bkSheet">
+        <div class="bkHandle" ${act(back)}></div>
+        <div class="bkHint">每期金额（${esc(CURRENCY_NAMES[currency] || currency)}）</div>
+        <div class="bkPill"><span id="bkVal"></span></div>
+        <div class="bkGrid">${join(keys, (k) =>
+          btn(k === '⌫' ? icon('delete') : k, () => press(k), 'bkKey' + (k === '⌫' ? ' is-del' : ''), k === '⌫' ? '退格' : k),
+        )}</div>
+        ${btn('确定', commit, 'bkDone')}
+      </div>`,
+    () => paintDisp(),
+    'budgetKeypadSheet',
   );
 }
+function subscriptions() {
+  const fmt = typeof moneyRaw === 'function' ? moneyRaw : money;
+  const pLbl = (s) => (typeof periodLabel === 'function' ? periodLabel(s) : periods[s.period] || '每月');
+  const mFac = (s) => (typeof subMonthlyFactor === 'function' ? subMonthlyFactor(s) : 1);
+  const buildBody = () => {
+    const prefs = ensurePrefs();
+    const activeExp = book.subs
+      .filter((s) => !s.paused && s.type !== 'income')
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const activeInc = book.subs
+      .filter((s) => !s.paused && s.type === 'income')
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const activeAll = [...activeExp, ...activeInc].sort((a, b) => a.date.localeCompare(b.date));
+    const pausedList = book.subs
+      .filter((s) => s.paused)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const monthlyOut = sum(activeExp, (s) => value(s) * mFac(s));
+    const yearlyOut = round(monthlyOut * 12);
+    const monthlyIn = sum(activeInc, (s) => value(s) * mFac(s));
+
+    const renderSubItem = (s) => {
+      const acct = account(s.accountId);
+      const isInc = s.type === 'income';
+      const titleLine = s.subTitle ? `${esc(s.title)} · ${esc(s.subTitle)}` : esc(s.title);
+      const dateMeta = s.paused
+        ? `${pLbl(s)} · 已暂停`
+        : `${pLbl(s)} · ${md(s.date)}（${when(s.date)}）`;
+      return btn(
+        `${logo(s.icon || s.category, 44)}<span class="grow cgSubMid"><b>${titleLine}</b><small>${esc(dateMeta)}</small></span><span class="cgSubRight"><b class="${isInc ? 'profit' : ''}">${isInc ? '+' : ''}${fmt(s.amount, s.currency)}</b><small>${esc(acct ? acct.name : '未指定')}</small></span>`,
+        () => subDetails(s),
+        'cgSubRow' + (s.paused ? ' is-paused' : ''),
+      );
+    };
+
+    return (
+      `<div class="cgSubTopBar">${circ('arrow-left', back, '返回')}<h2>周期账单</h2>${circ('plus', catalogPage, '添加周期账单')}</div>` +
+      `<div class="scroll">` +
+      `<section class="subHeroCard">
+        <div class="subHeroHead">
+          <span class="subHeroLbl">每月固定支出</span>
+          ${monthlyIn > 0 ? `<span class="subHeroIncBadge">月固定收入 +${fmt(monthlyIn)}</span>` : ''}
+        </div>
+        <div class="subHeroAmt">${fmt(monthlyOut, 'CNY', true)}</div>
+        <small class="subHeroSub">${activeExp.length ? `${activeExp.length} 个在扣 · 一年约 ${fmt(yearlyOut)}` : '还没有在扣的周期支出'}</small>
+        <div class="subHeroDivider"></div>
+        ${btn(
+          `<span class="grow"><b>到期自动记一笔</b><small>每一期到了日期，自动记成一笔支出或收入</small></span><span class="switch ${prefs.autoSettleSubs ? 'checked' : ''}" aria-hidden="true"></span>`,
+          () => {
+            prefs.autoSettleSubs = !prefs.autoSettleSubs;
+            let settledCount = 0;
+            if (prefs.autoSettleSubs && !demo && typeof autoSettleDueSubs === 'function') {
+              settledCount = autoSettleDueSubs(demo);
+            }
+            save();
+            render(true);
+            paintSheet();
+            toast(
+              prefs.autoSettleSubs
+                ? settledCount > 0
+                  ? `已开启自动记账，并补记了 ${settledCount} 笔到期账单`
+                  : '已开启到期自动记账'
+                : '已关闭到期自动记账',
+            );
+          },
+          'subAutoToggle',
+        )}
+      </section>` +
+      (activeAll.length
+        ? label('在扣', `${activeAll.length} 个`) + card(join(activeAll, renderSubItem))
+        : '') +
+      (pausedList.length
+        ? label('已暂停', `${pausedList.length} 个`) + card(join(pausedList, renderSubItem))
+        : '') +
+      (!book.subs.length
+        ? empty('还没有周期账单') + submit(catalogPage, '＋ 添加第一笔周期账单')
+        : '') +
+      `</div>`
+    );
+  };
+  openSheet('', buildBody, null, 'screen subListScreen');
+}
 function catalogPage() {
+  const groups = [
+    ['AI 工具', 0, 4],
+    ['开发与效率', 4, 10],
+    ['影音与云存储', 10, 18],
+  ];
   openSheet(
-    '添加周期账单',
+    '',
     () =>
-      '<input id="filter" placeholder="搜索 Claude、网盘、音乐…">' +
-      card(line('＋ 自定义账单', '房租、保险等', () => editSub())) +
-      join(
-        [
-          ['AI 工具', 0, 4],
-          ['开发与效率', 4, 10],
-          ['云存储与娱乐', 10, 18],
-        ],
-        ([name, start, last]) =>
-          label(name) +
-          `<div class="catalog">${join(catalog.slice(start, last), ([icon, title, amount, color, currency = 'USD']) => btn(logo(icon, 48) + esc(title.split(' ')[0]), () => editSub({ icon, title, amount, currency })))}</div>`,
-      ),
+      `<div class="cgSubTopBar">${circ('arrow-left', back, '返回')}<i></i><i></i></div>` +
+      `<div class="scroll subCatScroll">
+        <div class="subCatHeader">
+          <h1>添加周期账单</h1>
+          <small>选一个服务，常见套餐会自动填好</small>
+        </div>
+        <div class="subCatSearch">${icon('search')}<input id="filter" placeholder="搜索 Claude、网盘、音乐…"></div>
+        <div class="subQuickGrid">
+          ${btn(`<span class="sqBadge sq-inc">${icon('trending-up')}</span><b>周期收入</b><small>工资、收租</small>`, () => editSub({ type: 'income', category: 'salary', title: '工资', amount: 0, currency: 'CNY', period: 'monthly' }), 'subQuickCard')}
+          ${btn(`<span class="sqBadge sq-life">${icon('house')}</span><b>固定生活</b><small>房租、话费</small>`, () => editSub({ type: 'expense', category: 'housing', title: '房租', amount: 0, currency: 'CNY', period: 'monthly' }), 'subQuickCard')}
+          ${btn(`<span class="sqBadge sq-custom">${icon('plus')}</span><b>自己填一个</b><small>自定义账单</small>`, () => editSub({ type: 'expense', category: 'digital', title: '', amount: 0, currency: 'CNY', period: 'monthly' }), 'subQuickCard')}
+        </div>
+        ${join(
+          groups,
+          ([name, start, last]) =>
+            `<div class="subCatGroup" data-cat-group="${esc(name)}">${label(name)}<div class="subCatGrid">${join(
+              catalog.slice(start, last),
+              ([ic, title, amount, , currency = 'USD']) => {
+                const shortName = title.split(' ')[0];
+                return btn(
+                  `${logo(ic, 56)}<span>${esc(shortName)}</span>`,
+                  () => editSub({ icon: ic, title, amount, currency, type: 'expense', period: 'monthly', category: 'digital' }),
+                  'subCatTile',
+                );
+              },
+            )}</div></div>`,
+        )}
+      </div>`,
     () => {
-      $('#filter').oninput = () =>
-        document
-          .querySelectorAll('.catalog button')
-          .forEach(
-            (b) => (b.hidden = !b.textContent.toLowerCase().includes(val('filter').toLowerCase())),
-          );
+      const inp = $('#filter');
+      if (!inp) return;
+      inp.oninput = () => {
+        const q = inp.value.trim().toLowerCase();
+        document.querySelectorAll('.subCatGroup').forEach((g) => {
+          let visible = 0;
+          g.querySelectorAll('.subCatTile').forEach((b) => {
+            const hit = !q || b.textContent.toLowerCase().includes(q);
+            b.hidden = !hit;
+            if (hit) visible++;
+          });
+          g.hidden = visible === 0;
+        });
+      };
     },
+    'screen subCatalogScreen',
   );
 }
 function editSub(s = {}) {
-  openSheet(
-    s.id ? '编辑账单' : '周期账单',
-    () =>
-      card(
-        field('名称', 'title', s.title) +
-          field('金额', 'amt', s.amount, 'number') +
-          curr(s.currency || 'CNY') +
-          select('周期', 'period', Object.entries(periods), s.period || 'monthly') +
-          field('下次扣款', 'date', s.date || now(), 'date') +
-          accountSelect('acct', s.accountId) +
-          catSelect(s.category || 'digital'),
-      ) +
-      '<p>预估金额可修改。标记已扣后计入支出并推算下期日期。</p>' +
-      submit(() => {
-        if (
-          !val('title') ||
-          !ok(getMoney('amt')) ||
-          val('date') < '1900-01-01' ||
-          val('date') > '2200-12-31'
-        )
-          return warn();
-        put(book.subs, {
-          ...s,
-          title: val('title'),
-          amount: getMoney('amt'),
-          currency: val('cur'),
-          period: val('period'),
-          date: val('date'),
-          anchor: val('date') === s.date ? s.anchor : day(val('date')),
-          accountId: val('acct'),
-          category: val('cat'),
-        });
-        focusDate = val('date');
-        finish('周期账单已保存');
-      }),
-  );
+  const isEdit = !!s.id;
+  const fmt = typeof moneyRaw === 'function' ? moneyRaw : money;
+  const draft = {
+    id: s.id || '',
+    type: s.type === 'income' ? 'income' : 'expense',
+    icon: s.icon || '',
+    title: s.title || '',
+    subTitle: s.subTitle || '',
+    amount: Number(s.amount) > 0 ? round(Number(s.amount)) : 0,
+    currency: s.currency || 'CNY',
+    period: s.period && periods[s.period] ? s.period : 'monthly',
+    intervalDays: Number(s.intervalDays) > 0 ? Math.round(Number(s.intervalDays)) : 30,
+    date: s.date || now(),
+    anchor: s.anchor || day(s.date || now()),
+    accountId: s.accountId && account(s.accountId) ? s.accountId : book.methods[0]?.id || 'ali',
+    category: s.category || (s.type === 'income' ? 'salary' : 'digital'),
+    remindDays: s.remindDays == null ? 1 : Number(s.remindDays),
+    note: s.note || '',
+    startDate: s.startDate || now(),
+    paused: !!s.paused,
+  };
+  let showMoreCurr = !['CNY', 'USD', 'TRY', 'HKD', 'EUR'].includes(draft.currency);
+
+  const syncTextInputs = () => {
+    const tEl = $('#subTitleInput');
+    const stEl = $('#subSubInput');
+    const nEl = $('#subNoteInput');
+    const dEl = $('#subDaysInput');
+    if (tEl) draft.title = tEl.value.trim();
+    if (stEl) draft.subTitle = stEl.value.trim();
+    if (nEl) draft.note = nEl.value.trim();
+    if (dEl) draft.intervalDays = Math.max(1, Math.min(3650, Math.round(Number(dEl.value) || 30)));
+  };
+
+  const repaintEditor = () => {
+    syncTextInputs();
+    paintSheet(true);
+  };
+
+  const saveSub = () => {
+    syncTextInputs();
+    if (!draft.title) return toast('请填写账单名称');
+    if (!ok(draft.amount)) return toast('请点击上方金额输入有效数值');
+    if (!draft.date || draft.date < '1900-01-01' || draft.date > '2200-12-31') return toast('请选择有效日期');
+    const nextItem = {
+      ...(isEdit ? s : {}),
+      id: draft.id || uid(),
+      type: draft.type,
+      icon: draft.icon,
+      title: draft.title,
+      subTitle: draft.subTitle,
+      amount: draft.amount,
+      currency: draft.currency,
+      period: draft.period,
+      ...(draft.period === 'days' ? { intervalDays: draft.intervalDays } : {}),
+      date: draft.date,
+      anchor: draft.date === s.date ? s.anchor || day(draft.date) : day(draft.date),
+      accountId: draft.accountId,
+      category: draft.category,
+      remindDays: draft.remindDays,
+      note: draft.note,
+      startDate: draft.startDate || now(),
+      paused: draft.paused,
+    };
+    if (draft.period !== 'days') delete nextItem.intervalDays;
+    put(book.subs, nextItem);
+    focusDate = draft.date;
+    if (!save()) return;
+    if (typeof Phone !== 'undefined' && typeof Phone.reminders === 'function') {
+      try {
+        Phone.reminders();
+      } catch (ignored) {}
+    }
+    stack.pop();
+    if (isEdit && stack.length && stack[stack.length - 1].cls?.includes('subDetailScreen')) {
+      stack.pop();
+      paintSheet(true);
+      subDetails(book.subs.find((x) => x.id === nextItem.id) || nextItem);
+    } else if (!isEdit && stack.length && stack[stack.length - 1].cls?.includes('subCatalogScreen')) {
+      stack.pop();
+      paintSheet();
+    } else {
+      paintSheet();
+    }
+    render(true);
+    toast(isEdit ? '周期账单已更新' : '已添加周期账单');
+  };
+
+  const buildBody = () => {
+    const heroHue = tint(draft.icon || draft.category);
+    const plans = draft.icon && SUB_PLANS[draft.icon] ? SUB_PLANS[draft.icon] : [];
+    const primaryCurrs = ['CNY', 'USD', 'TRY', 'HKD', 'EUR'];
+    const shownCurrs = showMoreCurr ? Object.keys(symbols) : primaryCurrs;
+    const dateChoices = [-2, -1, 0, 1].map((delta) => shift(draft.date, delta));
+    const catList = cats(draft.type);
+    const cnyEst = draft.currency !== 'CNY' && draft.amount > 0 ? `≈ ${fmt(round(draft.amount * fx(draft.currency)))} · ` : '';
+
+    return (
+      `<div class="subEditWrap" style="--h:${heroHue}">` +
+      `<div class="subEditHero">
+        <div class="subHeroBar">
+          ${circ('arrow-left', back, '返回')}
+          <b>${isEdit ? '编辑周期账单' : '新建周期账单'}</b>
+          ${btn('保存', saveSub, 'subHeroSaveBtn')}
+        </div>
+        <div class="subEditLogo">${logo(draft.icon || draft.category, 66)}</div>
+        <input id="subTitleInput" class="subTitleField" value="${esc(draft.title)}" placeholder="输入账单名称" maxlength="40">
+        <input id="subSubInput" class="subSubField" value="${esc(draft.subTitle)}" placeholder="账号 / 备注名（可不填）" maxlength="32">
+        ${btn(
+          `<div class="subAmtVal">${draft.amount > 0 ? fmt(draft.amount, draft.currency, true) : `<em>${esc(symbols[draft.currency] || '¥')}</em>0<em>.00</em>`}</div><small>${esc(cnyEst)}点按修改</small>`,
+          () => {
+            syncTextInputs();
+            openSubAmountKeypad(draft.amount, draft.currency, (n) => {
+              draft.amount = n;
+              paintSheet(true);
+            });
+          },
+          'subAmtHeroBtn',
+        )}
+      </div>` +
+      `<div class="subEditSheet">` +
+      `<div class="subFormBlk"><div class="subFormLbl">类型</div><div class="subChipRow">${join(
+        [
+          ['expense', '周期支出'],
+          ['income', '周期收入'],
+        ],
+        ([k, name]) =>
+          btn(
+            name,
+            () => {
+              if (draft.type === k) return;
+              draft.type = k;
+              const nextCats = cats(k);
+              if (!nextCats.includes(draft.category)) draft.category = nextCats[0] || (k === 'income' ? 'salary' : 'digital');
+              repaintEditor();
+            },
+            'subChip' + (draft.type === k ? ' on' : ''),
+          ),
+      )}</div></div>` +
+      (plans.length
+        ? `<div class="subFormBlk"><div class="subFormLbl">常见套餐</div><div class="subChipCol">${join(
+            plans,
+            ([pName, pAmt, pCur, pPer]) => {
+              const matched = draft.title === pName && Math.abs(draft.amount - pAmt) < 0.01 && draft.currency === pCur && draft.period === pPer;
+              const perTail = pPer === 'year' ? '/年' : pPer === 'quarter' ? '/季' : '';
+              return btn(
+                `${esc(pName)} · ${fmt(pAmt, pCur)}${perTail}`,
+                () => {
+                  draft.title = pName;
+                  draft.amount = pAmt;
+                  draft.currency = pCur;
+                  draft.period = pPer;
+                  if (!primaryCurrs.includes(pCur)) showMoreCurr = true;
+                  repaintEditor();
+                },
+                'subChip' + (matched ? ' on' : ''),
+              );
+            },
+          )}</div></div>`
+        : '') +
+      `<div class="subFormBlk"><div class="subFormLbl">币种</div><div class="subChipRow">${join(shownCurrs, (c) =>
+        btn(
+          `${esc(symbols[c])} ${esc(CURRENCY_NAMES[c] || c)}`,
+          () => {
+            draft.currency = c;
+            repaintEditor();
+          },
+          'subChip' + (draft.currency === c ? ' on' : ''),
+        ),
+      )}${
+        !showMoreCurr
+          ? btn(
+              '更多币种',
+              () => {
+                showMoreCurr = true;
+                repaintEditor();
+              },
+              'subChip is-more',
+            )
+          : ''
+      }</div></div>` +
+      `<div class="subFormBlk"><div class="subFormLbl">周期</div><div class="subChipRow">${join(
+        [
+          ['monthly', '每月'],
+          ['quarter', '每季度'],
+          ['year', '每年'],
+          ['week', '每周'],
+          ['halfyear', '每半年'],
+          ['days', '按天重复'],
+        ],
+        ([k, name]) =>
+          btn(
+            k === 'days' ? icon('repeat') + name : name,
+            () => {
+              draft.period = k;
+              repaintEditor();
+            },
+            'subChip' + (draft.period === k ? ' on' : ''),
+          ),
+      )}</div>${
+        draft.period === 'days'
+          ? `<div class="subDaysRow"><span>每隔</span><input id="subDaysInput" type="number" inputmode="numeric" min="1" max="3650" value="${draft.intervalDays}"><span>天重复一次</span></div>`
+          : ''
+      }</div>` +
+      `<div class="subFormBlk"><div class="subFormLbl">${draft.type === 'income' ? '下次入账' : '下次扣款'}</div><div class="subDateStrip">${join(
+        dateChoices,
+        (dIso) =>
+          btn(
+            `<small>${weekday(dIso)}</small><b>${day(dIso)}</b>`,
+            () => {
+              draft.date = dIso;
+              draft.anchor = day(dIso);
+              repaintEditor();
+            },
+            'subDateCard' + (dIso === draft.date ? ' on' : ''),
+          ),
+      )}${btn(
+        `${icon('calendar-days')}<span>其他</span>`,
+        () => {
+          syncTextInputs();
+          if (typeof openDateTimePicker === 'function') {
+            openDateTimePicker(draft.date + 'T09:00', (picked) => {
+              draft.date = picked.slice(0, 10);
+              draft.anchor = day(draft.date);
+              paintSheet(true);
+            });
+          }
+        },
+        'subDateCard is-other',
+      )}</div><small class="subDateHint">当前选择：${fmtCnYmd(draft.date)}（${when(draft.date)}）</small></div>` +
+      `<div class="subFormBlk"><div class="subFormLbl">支付方式</div><div class="subChipRow">${join(book.methods, (a) =>
+        btn(
+          `${logo(a.icon, 22)}<span>${esc(a.name)}</span>`,
+          () => {
+            draft.accountId = a.id;
+            repaintEditor();
+          },
+          'subChip subAcctChip' + (draft.accountId === a.id ? ' on' : ''),
+        ),
+      )}</div></div>` +
+      `<div class="subFormBlk"><div class="subFormLbl">分类</div><div class="subChipRow">${join(catList, (k) =>
+        btn(
+          esc(category(k)[0]),
+          () => {
+            draft.category = k;
+            repaintEditor();
+          },
+          'subChip' + (draft.category === k ? ' on' : ''),
+        ),
+      )}</div></div>` +
+      `<div class="subFormBlk"><div class="subFormLbl">提醒</div><div class="subChipRow">${join(
+        SUB_REMIND_OPTIONS,
+        ([v, name]) =>
+          btn(
+            name,
+            () => {
+              draft.remindDays = v;
+              repaintEditor();
+            },
+            'subChip' + (draft.remindDays === v ? ' on' : ''),
+          ),
+      )}</div>${demo ? '<small class="subDateHint">示例账本里的账单不会真的发通知</small>' : ''}</div>` +
+      `<div class="subFormBlk"><div class="subFormLbl">备注</div><input id="subNoteInput" class="subNoteField" value="${esc(draft.note)}" placeholder="比如：学生优惠到 6 月" maxlength="80"></div>` +
+      submit(saveSub, isEdit ? '保存修改' : '添加周期账单') +
+      `</div></div>`
+    );
+  };
+
+  openSheet('', buildBody, null, 'screen darkHero subEditScreen');
 }
 function subDetails(s) {
+  const fmt = typeof moneyRaw === 'function' ? moneyRaw : money;
+  const pLbl = typeof periodLabel === 'function' ? periodLabel(s) : periods[s.period] || '每月';
+  const mFac = typeof subMonthlyFactor === 'function' ? subMonthlyFactor(s) : 1;
+  const isInc = s.type === 'income';
+  const acct = account(s.accountId);
+  const hist = typeof subHistory === 'function' ? subHistory(s) : [];
+  const histSum = sum(hist, value);
+  const earliestHistDate = hist.length ? hist[hist.length - 1].time.slice(0, 10) : '';
+  const startDisp = fmtCnYmd(s.startDate || earliestHistDate || s.date);
+  const prefs = ensurePrefs();
+  const countdownText = s.paused
+    ? `已暂停 · 原定 ${md(s.date)}`
+    : `${isInc ? '下次入账' : '下次扣款'} ${md(s.date)} · ${when(s.date)}`;
+  const remindDisp = subRemindText(s.remindDays) + (demo && s.remindDays !== -1 ? ' · 示例不发通知' : '');
+
   openSheet(
-    '账单详情',
+    '',
     () =>
-      `<div class="detail" style="--h:${tint(s.icon || s.category)}">${ticket(s)}</div>` +
-      `<div class="operations">${
-        s.paused
-          ? ''
-          : btn(icon('badge-check') + '标记已扣', () => {
-              settle(s);
-              finish('已扣款，下次 ' + md(s.date));
-            })
-      }
-  ${btn(icon(s.paused ? 'play' : 'pause') + (s.paused ? '恢复' : '暂停'), () => {
-    s.paused = !s.paused;
-    finish(s.paused ? '已暂停' : '已恢复');
-  })}${btn(icon('pencil') + '编辑', () => editSub(s))}</div>` +
-      card(
-        kvRow('周期', esc(periods[s.period] || '每月')) +
-          kvRow('下次扣款', esc(s.date)) +
-          kvRow(
-            '月均',
-            (typeof moneyRaw === 'function' ? moneyRaw : money)(
-              value(s) * { monthly: 1, week: 52 / 12, quarter: 1 / 3, year: 1 / 12 }[s.period],
-            ),
-          ) +
-          kvRow('支付账户', esc(account(s.accountId)?.name || '未指定')) +
-          kvRow('分类', esc(category(s.category)[0])),
-      ) +
-      del(() => removeOne('subs', s), '取消账单'),
+      `<div class="subDetailCanvas" style="--h:${tint(s.icon || s.category)}">
+        <div class="subDetailTop">
+          ${circ('arrow-left', back, '返回')}
+          ${circ('pencil', () => editSub(s), '编辑账单')}
+        </div>
+        <div class="subDetailScroll">
+          <div class="subDetailStage">
+            <div class="subDetailTicketWrap">${ticket(s)}</div>
+            <div class="subCountPill${s.paused ? ' is-paused' : ''}">${esc(countdownText)}</div>
+          </div>
+          <div class="subOpsRow">
+            ${
+              s.paused
+                ? ''
+                : btn(`${icon('badge-check')}<span>${isInc ? '标记已收' : '标记已扣'}</span>`, () => {
+                    settle(s);
+                    finish((isInc ? '已入账' : '已扣款') + '，下次 ' + md(s.date));
+                  }, 'subOpBtn')
+            }
+            ${btn(`${icon(s.paused ? 'play' : 'pause')}<span>${s.paused ? '恢复' : '暂停'}</span>`, () => {
+              s.paused = !s.paused;
+              finish(s.paused ? '已暂停' : '已恢复');
+            }, 'subOpBtn')}
+            ${btn(`${icon('x')}<span>取消账单</span>`, () => {
+              confirmAction('确定要取消这笔周期账单吗？历史流水不会被删除。', () => removeOne('subs', s), '取消账单');
+            }, 'subOpBtn is-danger')}
+          </div>
+          <section class="subInfoCard">
+            ${kvRow('类型', isInc ? '周期收入' : '周期支出')}
+            ${kvRow('金额', `${fmt(s.amount, s.currency)}${s.currency !== 'CNY' ? ' &nbsp;≈ ' + fmt(value(s)) : ''}`)}
+            ${kvRow('周期', esc(pLbl))}
+            ${kvRow('月均', fmt(value(s) * mFac))}
+            ${kvRow('支付方式', acct ? `<span class="subAcctPill">${logo(acct.icon, 20)}<span>${esc(acct.name)}</span></span>` : '未指定')}
+            ${kvRow('分类', esc(category(s.category)[0]))}
+            ${kvRow('开始于', esc(startDisp))}
+            ${kvRow(isInc ? '已记录的收入' : '已记录的支出', `${fmt(histSum)} · ${hist.length} 笔`)}
+            ${kvRow('自动记账', prefs.autoSettleSubs ? '到期自动记一笔' : '仅提醒，手动记账')}
+            ${kvRow('提醒', esc(remindDisp))}
+            ${s.note ? kvRow('备注', esc(s.note)) : ''}
+          </section>
+          <div class="subHistSec">
+            ${label(isInc ? '收款记录' : '扣款记录', hist.length ? `${hist.length} 笔` : '')}
+            ${
+              hist.length
+                ? `<div class="subHistStrip">${join(hist, (t) => {
+                    const dStr = t.time.slice(0, 10);
+                    const stampDate = `${+dStr.slice(5, 7)}.${+dStr.slice(8, 10)}`;
+                    return btn(
+                      `<span class="shDate">${md(dStr)}</span><small class="shState">${isInc ? '已收' : '已扣'}</small><b class="shAmt">${fmt(t.amount, t.currency)}</b><span class="shStamp${isInc ? ' is-inc' : ''}"><i>${isInc ? 'IN' : 'PAID'} ${stampDate}</i><em>${isInc ? '已收' : '已扣'}</em></span>`,
+                      () => txnDetails(t),
+                      'subHistStub',
+                    );
+                  })}</div>`
+                : `<div class="subHistEmpty">还没有历史记录，点击上方「${isInc ? '标记已收' : '标记已扣'}」即可记录第一笔</div>`
+            }
+          </div>
+        </div>
+      </div>`,
+    null,
+    'screen darkHero subDetailScreen',
   );
 }
 function adjust(a) {

@@ -1,7 +1,8 @@
 'use strict';
 function ticket(t) {
   const fmt = typeof moneyRaw === 'function' ? moneyRaw : money;
-  return `<div class="ticket">${logo(t.icon || t.category, 64)}<b>${esc(t.title || category(t.category)[0])}</b><small>${md(t.date)} ${weekday(t.date)}</small><div class="tear"></div><strong>${fmt(value(t), 'CNY', true)}</strong><small>${t.currency === 'CNY' ? (t.time ? '已记账' : periods[t.period]) : fmt(t.amount, t.currency)}</small></div>`;
+  const pLbl = typeof periodLabel === 'function' ? periodLabel(t) : periods[t.period];
+  return `<div class="ticket">${logo(t.icon || t.category, 64)}<b>${esc(t.title || category(t.category)[0])}</b><small>${md(t.date)} ${weekday(t.date)}</small><div class="tear"></div><strong>${fmt(value(t), 'CNY', true)}</strong><small>${t.currency === 'CNY' ? (t.time ? '已记账' : pLbl) : fmt(t.amount, t.currency)}</small></div>`;
 }
 function budget(spent, limitOverride = null, labelText = '月预算', onTap = null) {
   let limit = limitOverride != null ? limitOverride : book.budget,

@@ -123,11 +123,29 @@ const pad = (n) => String(n).padStart(2, '0'),
     ['amex', 'AMEX'],
     ['jcb', 'JCB'],
   ],
-  periods = { week: '每周', monthly: '每月', quarter: '每季', year: '每年' },
+  periods = {
+    monthly: '每月',
+    quarter: '每季',
+    halfyear: '每半年',
+    year: '每年',
+    week: '每周',
+    days: '按天重复',
+  },
+  periodLabel = (s) =>
+    s && s.period === 'days'
+      ? `每 ${Math.max(1, Math.round(Number(s.intervalDays) || 30))} 天`
+      : periods[s?.period] || '每月',
+  subMonthlyFactor = (s) => {
+    if (!s) return 1;
+    if (s.period === 'days') return 30.4375 / Math.max(1, Math.round(Number(s.intervalDays) || 30));
+    return { monthly: 1, week: 52 / 12, quarter: 1 / 3, halfyear: 1 / 6, year: 1 / 12 }[s.period] || 1;
+  },
   nextDate = (s) =>
     s.period === 'week'
       ? shift(s.date, 7)
-      : move(s.date, { monthly: 1, quarter: 3, year: 12 }[s.period], s.anchor || day(s.date)),
+      : s.period === 'days'
+        ? shift(s.date, Math.max(1, Math.round(Number(s.intervalDays) || 30)))
+        : move(s.date, { monthly: 1, quarter: 3, halfyear: 6, year: 12 }[s.period] || 1, s.anchor || day(s.date)),
   accounts = [
     ['ali', '支付宝', 'alipay', 2, 1842.6, 'CNY', 'wallet', ''],
     ['wx', '微信', 'wechat', 1, 1266, 'CNY', 'wallet', ''],
@@ -154,6 +172,7 @@ const pad = (n) => String(n).padStart(2, '0'),
     homeTiles: ['week', 'gap'],
     navTheme: 'glass',
     navPaused: false,
+    autoSettleSubs: false,
     calPool: true,
     weekStart: 1,
     privacyStyle: 'highlighter',
@@ -372,6 +391,7 @@ const defaultCatKeys = (type) =>
     ];
     if (!validNavThemes.includes(p.navTheme)) p.navTheme = 'glass';
     if (typeof p.navPaused !== 'boolean') p.navPaused = false;
+    if (typeof p.autoSettleSubs !== 'boolean') p.autoSettleSubs = false;
     if (typeof p.calPool !== 'boolean') p.calPool = true;
     if (p.weekStart !== 0 && p.weekStart !== 1) p.weekStart = 1;
     if (!['highlighter', 'sharpie', 'ink', 'crayon', 'tape'].includes(p.privacyStyle)) {
@@ -584,8 +604,7 @@ function computeInsights(mode = 'month', refDate = now()) {
 
   // 5. Duplicate subscription clusters & annual savings
   const activeSubs = upcoming();
-  const subMonthly = (s) =>
-    value(s) * ({ monthly: 1, week: 52 / 12, quarter: 1 / 3, year: 1 / 12 }[s.period] || 1);
+  const subMonthly = (s) => value(s) * subMonthlyFactor(s);
   const clusters = [
     { name: 'AI 助手', match: ['claude', 'openai', 'googlegemini', 'perplexity', 'githubcopilot'], kw: /\b(claude|gpt|chatgpt|gemini|perplexity|copilot|ai)\b/i },
     { name: '音乐会员', match: ['spotify', 'apple'], kw: /spotify|apple music|网易云|黑胶|qq音乐/i },
@@ -788,7 +807,17 @@ function notifyIfBudgetExceeded(txn) {
   }
   return alerts;
 }
-function settle(s) {
+function subHistory(s) {
+  if (!book || !Array.isArray(book.txns) || !s) return [];
+  return book.txns
+    .filter(
+      (t) =>
+        t.subId === s.id ||
+        (t.subId && s.icon && t.icon === s.icon && t.title === s.title),
+    )
+    .sort(byDate);
+}
+function settle(s, atTime) {
   let due = s.date,
     next = nextDate(s);
   const t = {
@@ -797,16 +826,34 @@ function settle(s) {
     next,
     title: s.title,
     icon: s.icon,
-    time: now() + 'T' + timeNow(),
+    time: atTime || now() + 'T' + timeNow(),
     accountId: s.accountId,
     category: s.category,
     currency: s.currency,
     amount: s.amount,
-    type: 'expense',
+    type: s.type === 'income' ? 'income' : 'expense',
+    ...(s.note ? { note: s.note } : {}),
   };
   insert(t);
   s.date = next;
-  notifyIfBudgetExceeded(t);
+  if (t.type === 'expense') notifyIfBudgetExceeded(t);
+  return t;
+}
+function autoSettleDueSubs(isDemoBook = false) {
+  if (!book || isDemoBook || !ensurePrefs().autoSettleSubs) return 0;
+  const today = now();
+  let count = 0;
+  for (const s of upcoming()) {
+    let guard = 0;
+    while (s.date <= today && guard < 24) {
+      const prev = s.date;
+      settle(s, prev + 'T09:00:00');
+      count++;
+      guard++;
+      if (s.date <= prev) break;
+    }
+  }
+  return count;
 }
 function healBookCats(b) {
   if (!b || typeof b !== 'object') return 0;
@@ -904,7 +951,13 @@ function validBook(b) {
         Object.keys(periods).includes(s.period) &&
         Number.isInteger(s.anchor) &&
         s.anchor >= 1 &&
-        s.anchor <= 31,
+        s.anchor <= 31 &&
+        (!s.type || s.type === 'expense' || s.type === 'income') &&
+        (!s.intervalDays || (Number.isInteger(s.intervalDays) && s.intervalDays >= 1 && s.intervalDays <= 3650)) &&
+        (s.remindDays == null || Number.isInteger(s.remindDays)) &&
+        (!s.startDate || dayOK(s.startDate)) &&
+        (!s.subTitle || str(s.subTitle)) &&
+        (!s.note || str(s.note)),
     ) &&
     b.quick.every((q) => num(q.amount) && q.amount > 0 && str(q.title) && acct(q.accountId)) &&
     b.debts.every((d) => num(d.balance) && num(d.total) && dayOK(d.date)) &&
