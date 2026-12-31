@@ -1,6 +1,7 @@
 'use strict';
 function ticket(t) {
-  return `<div class="ticket">${logo(t.icon || t.category, 64)}<b>${esc(t.title || category(t.category)[0])}</b><small>${md(t.date)} ${weekday(t.date)}</small><div class="tear"></div><strong>${money(value(t), 'CNY', true)}</strong><small>${t.currency === 'CNY' ? (t.time ? '已记账' : periods[t.period]) : money(t.amount, t.currency)}</small></div>`;
+  const fmt = typeof moneyRaw === 'function' ? moneyRaw : money;
+  return `<div class="ticket">${logo(t.icon || t.category, 64)}<b>${esc(t.title || category(t.category)[0])}</b><small>${md(t.date)} ${weekday(t.date)}</small><div class="tear"></div><strong>${fmt(value(t), 'CNY', true)}</strong><small>${t.currency === 'CNY' ? (t.time ? '已记账' : periods[t.period]) : fmt(t.amount, t.currency)}</small></div>`;
 }
 function budget(spent, limitOverride = null, labelText = '月预算', onTap = null) {
   let limit = limitOverride != null ? limitOverride : book.budget,

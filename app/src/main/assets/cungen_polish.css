@@ -25,7 +25,7 @@
 /* ---------- 1. Hybrid 5-Material Brush Redaction × V1 Scheme B Split-Flap Reveal ---------- */
 .mkAmt {
   display: inline-flex !important;
-  align-items: center;
+  align-items: baseline;
   vertical-align: baseline;
   position: relative;
   line-height: 1.15;
@@ -40,12 +40,12 @@
   letter-spacing: 0;
 }
 .mkStage {
-  display: inline-grid !important;
-  align-items: center;
+  display: inline-flex !important;
+  align-items: baseline;
   position: relative;
 }
-.mkStage > * {
-  grid-area: 1 / 1;
+.is-pv-hidden .mkStage {
+  min-width: 3.6em;
 }
 .mkDigits {
   display: inline-flex !important;
@@ -105,20 +105,22 @@
   opacity: 0;
 }
 .mkStrokeWrap {
+  position: absolute;
+  left: 0;
+  top: 50%;
   display: inline-flex !important;
   align-items: center;
-  width: 3.95em;
+  width: 3.6em;
   max-width: 100%;
-  min-width: 2.5em;
   height: 1.12em;
   pointer-events: none;
-  position: relative;
   clip-path: inset(0 100% 0 0);
   opacity: 0;
-  transform: translateY(0) scale(1);
+  transform: translateY(-50%) scale(1);
 }
 .is-pv-hidden .mkStrokeWrap {
   opacity: 1;
+  width: 3.6em;
   clip-path: inset(-12% -6% -12% -4%);
   transition:
     clip-path 400ms cubic-bezier(0.22, 0.88, 0.3, 1),
@@ -129,8 +131,9 @@
 }
 .is-pv-revealing .mkStrokeWrap {
   opacity: 0;
+  width: 3.6em;
   clip-path: inset(-12% -6% -12% -4%);
-  transform: translateY(-0.22em) scale(0.96);
+  transform: translateY(calc(-50% - 0.22em)) scale(0.96);
   transition:
     opacity 170ms ease,
     transform 210ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -140,6 +143,117 @@
   height: 100%;
   overflow: visible;
   display: block;
+}
+
+/* ---------- 1b. Recurring Bill Detail Ticket & Key-Value Row Alignment ---------- */
+.ticket strong {
+  left: 0;
+  right: 0;
+  padding: 0 12px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ticket small:last-child {
+  left: 0;
+  right: 0;
+  padding: 0 12px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.detail {
+  padding: 22px 18px !important;
+  border-radius: 26px !important;
+  background: linear-gradient(
+    158deg,
+    hsl(var(--h), 28%, 32%),
+    hsl(var(--h), 38%, 48%) 58%,
+    hsl(var(--h), 42%, 64%)
+  ) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 10px 24px rgba(18, 16, 30, 0.12);
+}
+.dark .detail {
+  background: linear-gradient(
+    158deg,
+    hsl(var(--h), 26%, 17%),
+    hsl(var(--h), 28%, 24%) 62%,
+    hsl(var(--h), 24%, 30%)
+  ) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 24px rgba(0, 0, 0, 0.34);
+}
+.detail .ticket {
+  width: 196px !important;
+  height: 268px !important;
+  border-radius: 26px !important;
+  filter: drop-shadow(0 10px 18px rgba(14, 10, 20, 0.22)) !important;
+}
+.detail .ticket .logo {
+  margin: 24px auto 12px !important;
+  --s: 56px !important;
+}
+.detail .ticket b {
+  font-size: 16px !important;
+  font-weight: 650 !important;
+  max-width: 100% !important;
+  padding: 0 14px;
+  text-align: center;
+}
+.detail .ticket small {
+  font-size: 12.5px !important;
+  margin-top: 4px !important;
+}
+.detail .ticket .tear {
+  top: 61% !important;
+  left: 12% !important;
+  right: 12% !important;
+}
+.detail .ticket strong {
+  top: 68% !important;
+  font-size: 25px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.5px !important;
+}
+.detail .ticket small:last-child {
+  top: 84.5% !important;
+  font-size: 12.5px !important;
+}
+.kvRow {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+  margin-top: 0 !important;
+}
+.kvRow:first-child {
+  padding-top: 2px;
+}
+.kvRow:last-child {
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+.kvKey {
+  color: var(--muted);
+  font-size: 14px;
+  flex: none;
+}
+.kvVal {
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 /* 5 Physical Material Tokens (Light / Dark / Vivid Bank Cards) */
@@ -1686,187 +1800,356 @@ section .setRow:last-child {
   font-size: 10.5px;
 }
 
-/* ---------- 7. Four Artisanal Bottom Nav Themes (液态玻璃 / 青野 / 霜露 / 金穗) ---------- */
-nav[data-theme='meadow'] > .navTrack,
-nav[data-theme='meadow'] > .quickAdd,
-.navSandbox[data-theme='meadow'] .navSandTrack,
-.navSandbox[data-theme='meadow'] .navSandFab {
-  background:
-    radial-gradient(circle at 14% 24%, rgba(255, 255, 245, 0.92) 0 2.2px, rgba(250, 212, 74, 0.85) 2.2px 3.6px, transparent 4px),
-    radial-gradient(circle at 64% 18%, rgba(255, 255, 245, 0.9) 0 2px, rgba(250, 212, 74, 0.8) 2px 3.2px, transparent 3.8px),
-    radial-gradient(circle at 86% 74%, rgba(255, 255, 245, 0.88) 0 2px, transparent 3px),
-    repeating-linear-gradient(
-      105deg,
-      rgba(130, 198, 48, 0.22) 0 2px,
-      rgba(24, 88, 18, 0.22) 2px 5px
-    ),
-    radial-gradient(ellipse at 30% 10%, #64a51f, #2f6b12 58%, #1a4708 100%) !important;
-  color: #fff;
-  box-shadow:
-    0 8px 24px rgba(28, 72, 12, 0.34),
-    inset 0 1px 2px rgba(208, 255, 140, 0.55),
-    0 0 0 1.5px rgba(92, 152, 34, 0.45) !important;
+/* ---------- 7. Dynamic Canvas Bottom Nav Themes (原版液态玻璃默认 + 12套动境主题) ---------- */
+.navThemeCanvas {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 17px;
+  right: 17px;
+  width: calc(100% - 34px);
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+  filter: saturate(0.63) contrast(0.96) brightness(1.035);
 }
-nav[data-theme='meadow'] button {
-  color: rgba(255, 255, 255, 0.84);
-  text-shadow: 0 1px 3px rgba(10, 34, 4, 0.45);
-}
-nav[data-theme='meadow'] .selected {
-  color: #fff7b8 !important;
-  background: transparent;
-}
-nav[data-theme='meadow'] .navSlider {
-  background: rgba(255, 255, 255, 0.22) !important;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32) !important;
-}
-
-nav[data-theme='frost'] > .navTrack,
-nav[data-theme='frost'] > .quickAdd,
-.navSandbox[data-theme='frost'] .navSandTrack,
-.navSandbox[data-theme='frost'] .navSandFab {
-  background:
-    radial-gradient(circle at 22% 25%, rgba(255, 255, 255, 0.32) 0, transparent 42%),
-    repeating-linear-gradient(
-      125deg,
-      rgba(216, 232, 250, 0.14) 0 2px,
-      rgba(28, 52, 78, 0.16) 2px 5px
-    ),
-    linear-gradient(155deg, #5d7c9b, #36506c 58%, #243952) !important;
-  color: #fff;
-  box-shadow:
-    0 8px 24px rgba(32, 52, 78, 0.32),
-    inset 0 1px 2px rgba(226, 240, 255, 0.55),
-    0 0 0 1.2px rgba(145, 178, 210, 0.45) !important;
-}
-nav[data-theme='frost'] button {
-  color: rgba(240, 248, 255, 0.85);
-}
-nav[data-theme='frost'] .selected {
+nav.hasCanvasTheme > .navTrack,
+nav.hasCanvasTheme > .quickAdd {
+  position: relative;
+  z-index: 1;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   color: #fff !important;
-}
-nav[data-theme='frost'] .navSlider {
-  background: rgba(255, 255, 255, 0.22) !important;
-}
-
-nav[data-theme='wheat'] > .navTrack,
-nav[data-theme='wheat'] > .quickAdd,
-.navSandbox[data-theme='wheat'] .navSandTrack,
-.navSandbox[data-theme='wheat'] .navSandFab {
-  background:
-    radial-gradient(circle at 74% 22%, rgba(255, 224, 152, 0.32) 0, transparent 44%),
-    repeating-linear-gradient(
-      115deg,
-      rgba(235, 176, 86, 0.18) 0 2px,
-      rgba(86, 42, 10, 0.22) 2px 5px
-    ),
-    linear-gradient(155deg, #a76829, #774212 58%, #522909) !important;
-  color: #fff;
   box-shadow:
-    0 8px 24px rgba(84, 44, 12, 0.34),
-    inset 0 1px 2px rgba(255, 222, 166, 0.5),
-    0 0 0 1.2px rgba(196, 134, 62, 0.45) !important;
+    0 9px 16px -6px rgba(15, 16, 30, 0.48),
+    0 4px 13px -4px rgba(var(--nav-rgb, 140, 162, 200), 0.38) !important;
 }
-nav[data-theme='wheat'] button {
-  color: rgba(255, 246, 232, 0.84);
+.dark nav.hasCanvasTheme > .navTrack,
+.dark nav.hasCanvasTheme > .quickAdd {
+  box-shadow:
+    0 9px 16px -6px rgba(3, 4, 17, 0.68),
+    0 3px 13px -3px rgba(var(--nav-rgb, 140, 162, 200), 0.28) !important;
 }
-nav[data-theme='wheat'] .selected {
-  color: #ffe8a3 !important;
+nav.hasCanvasTheme > .navTrack {
+  background: linear-gradient(
+    180deg,
+    rgba(2, 3, 23, 0.02),
+    rgba(7, 9, 28, 0.05) 38%,
+    rgba(2, 3, 21, 0.32) 79%,
+    rgba(7, 7, 23, 0.1)
+  ) !important;
 }
-nav[data-theme='wheat'] .navSlider {
-  background: rgba(255, 240, 204, 0.22) !important;
+nav.hasCanvasTheme > .quickAdd {
+  background: radial-gradient(rgba(6, 3, 20, 0.42), transparent 68%) !important;
+}
+nav.hasCanvasTheme > .navTrack::after,
+nav.hasCanvasTheme > .quickAdd::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow:
+    inset 0 1.4px 1px #ffffffe0,
+    inset 1.6px 0 2px #ffffff76,
+    inset -1.3px -1.7px 1px #ffffff61,
+    inset 0 -4px 6px #0100184f,
+    inset 0 4px 5px #ffffff36;
+  outline: 1px solid #ffffff26;
+  outline-offset: -3px;
+}
+nav.hasCanvasTheme > .navTrack::before {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 9%;
+  right: 12%;
+  height: 18%;
+  background: linear-gradient(180deg, #ffffff2b, transparent);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 2;
+}
+nav.hasCanvasTheme .navTrack button {
+  color: #fff !important;
+  text-shadow:
+    0 1px 2px #000,
+    0 0 5px #090111,
+    0 0 10px #030315;
+  background: radial-gradient(
+    ellipse closest-side,
+    rgba(4, 6, 27, 0.44) 8%,
+    rgba(5, 6, 32, 0.26) 55%,
+    transparent
+  ) !important;
+  border-radius: 999px;
+}
+nav.hasCanvasTheme .navTrack button svg,
+nav.hasCanvasTheme > .quickAdd svg {
+  filter: drop-shadow(0 1px 1.5px #060321e0) drop-shadow(0 0 2px #04041977);
+}
+nav.hasCanvasTheme .navTrack button.selected {
+  color: #fff !important;
+  font-weight: 700;
+}
+nav.hasCanvasTheme .navTrack button.selected svg {
+  stroke-width: 2.55;
+}
+nav.hasCanvasTheme .navSlider {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.34),
+    rgba(241, 245, 255, 0.12) 65%,
+    rgba(255, 255, 255, 0.2)
+  ) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.48),
+    inset 0 1.5px 3px rgba(255, 255, 255, 0.3),
+    0 2px 5px rgba(6, 4, 38, 0.16) !important;
 }
 
-/* Nav Sandbox & Orbs in Layout Settings */
-.navSandboxWrap {
-  padding: 18px 12px;
+/* Live Interactive Dock Preview & 13-Theme Orb Chooser in Layout Settings */
+.navLabPreviewWrap {
+  padding: 16px 10px 12px;
   border-radius: 18px;
   background: var(--bg);
   margin-bottom: 16px;
 }
-.navSandbox {
+.navLabHint {
+  text-align: center;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.navPreviewDock {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 364px;
+  aspect-ratio: 364 / 62;
+  display: flex;
+  justify-content: space-between;
+  margin: 0 auto;
+  user-select: none;
+}
+.navPreviewCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: saturate(0.63) contrast(0.96) brightness(1.035);
+  -webkit-mask:
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) left / 17.033% 100% no-repeat,
+    linear-gradient(#000, #000) 23% 0 / 63.25% 100% no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) 76.16% 0 / 17.033% 100% no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) right / 17.033% 100% no-repeat;
+  mask:
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) left / 17.033% 100% no-repeat,
+    linear-gradient(#000, #000) 23% 0 / 63.25% 100% no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) 76.16% 0 / 17.033% 100% no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) right / 17.033% 100% no-repeat;
+}
+.navPrevPill,
+.navPrevAdd {
+  height: 100%;
+  position: relative;
+  border-radius: 999px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
 }
-.navSandTrack {
-  flex: 1;
-  height: 52px;
-  border-radius: 999px;
-  background: var(--glass);
-  box-shadow: 0 4px 16px rgba(32, 34, 58, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.7);
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  align-items: center;
-  padding: 3px;
+.navPrevPill {
+  width: 80.22%;
+  padding: 0 1.37%;
 }
-.navSandTrack span {
+.navPrevAdd {
+  width: 17.033%;
+  font-size: 21px;
+}
+.navPrevTab {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  width: 25%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  font-size: 10px;
+  justify-content: center;
   gap: 2px;
-  padding: 5px 0;
+  font-size: 10.5px;
+  font-weight: 550;
   border-radius: 999px;
 }
-.navSandTrack span svg {
-  font-size: 17px;
+.navPrevTab svg {
+  font-size: 18px;
+  stroke-width: 2.1;
 }
-.navSandTrack span i {
-  font-style: normal;
+.navPrevLens {
+  position: absolute;
+  left: 1.72%;
+  top: 8%;
+  height: 84%;
+  width: 23.9%;
+  border-radius: 999px;
+  pointer-events: none;
+  transition: transform 0.32s cubic-bezier(0.23, 1.31, 0.5, 1);
+  transform: translateX(calc(var(--sel, 0) * 101%));
 }
-.navSandTrack span.is-on {
-  background: rgba(255, 255, 255, 0.22);
+/* Glass default preview appearance */
+.navPreviewDock.is-glass .navPrevPill,
+.navPreviewDock.is-glass .navPrevAdd {
+  background: var(--glass);
+  color: var(--ink);
+  box-shadow:
+    0 4px 18px rgba(40, 37, 59, 0.14),
+    inset 0 0 0 0.8px rgba(255, 255, 255, 0.72),
+    0 0 0 0.6px rgba(106, 106, 121, 0.16);
+}
+.navPreviewDock.is-glass .navPrevLens {
+  background: var(--line);
+}
+.navPreviewDock.is-glass .navPrevTab.is-on {
+  color: var(--blue);
   font-weight: 700;
 }
-.navSandbox[data-theme='glass'] .navSandTrack span.is-on {
-  background: var(--line);
-  color: var(--blue);
+/* Canvas dynamic preview appearance (faithful to prototype) */
+.navPreviewDock.is-canvas .navPrevPill,
+.navPreviewDock.is-canvas .navPrevAdd {
+  color: #fff;
+  box-shadow:
+    0 9px 15px -6px rgba(15, 16, 30, 0.45),
+    0 3px 13px -3px rgba(var(--nav-rgb, 140, 162, 200), 0.36);
 }
-.navSandFab {
-  width: 52px;
-  height: 52px;
+.navPreviewDock.is-canvas .navPrevPill {
+  background: linear-gradient(180deg, #02031703, #07091c0b 38%, #02031550 79%, #0707171a);
+}
+.navPreviewDock.is-canvas .navPrevAdd {
+  background: radial-gradient(#06031466, transparent 68%);
+}
+.navPreviewDock.is-canvas .navPrevPill::after,
+.navPreviewDock.is-canvas .navPrevAdd::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow:
+    inset 0 1.4px 1px #ffffffe0,
+    inset 1.6px 0 2px #ffffff76,
+    inset -1.3px -1.7px 1px #ffffff61,
+    inset 0 -4px 6px #0100184f,
+    inset 0 4px 5px #ffffff36;
+  outline: 1px solid #ffffff26;
+  outline-offset: -3px;
+}
+.navPreviewDock.is-canvas .navPrevPill::before {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 9%;
+  right: 12%;
+  height: 18%;
+  background: linear-gradient(180deg, #ffffff2b, transparent);
   border-radius: 50%;
-  background: var(--glass);
-  box-shadow: 0 4px 16px rgba(32, 34, 58, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.7);
-  display: grid;
-  place-items: center;
-  font-size: 20px;
-  flex: none;
+  pointer-events: none;
+  z-index: 2;
 }
-.navThemeRow {
+.navPreviewDock.is-canvas .navPrevTab {
+  color: #fff;
+  text-shadow:
+    0 1px 2px #000,
+    0 0 5px #090111,
+    0 0 10px #030315;
+  background: radial-gradient(ellipse closest-side, #04061b70 8%, #05062042 55%, transparent);
+}
+.navPreviewDock.is-canvas .navPrevTab svg,
+.navPreviewDock.is-canvas .navPrevAdd svg {
+  filter: drop-shadow(0 1px 1.5px #060321e0) drop-shadow(0 0 2px #04041977);
+}
+.navPreviewDock.is-canvas .navPrevTab.is-on {
+  font-weight: 700;
+}
+.navPreviewDock.is-canvas .navPrevLens {
+  background: linear-gradient(145deg, #ffffff51, #f1f5ff1c 65%, #ffffff30);
+  box-shadow:
+    inset 0 0 0 1px #ffffff75,
+    inset 0 1.5px 3px #ffffff4a,
+    0 2px 5px #06042622;
+}
+.navPrevTab:active,
+.navPrevAdd:active svg {
+  transform: scale(0.91);
+}
+
+/* 13 Glossy Theme Orbs Grid */
+.navOrbGrid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 6px;
+  padding: 2px 2px 6px;
 }
 .navOrbBtn {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11.5px;
 }
-.navOrb {
-  width: 48px;
-  height: 48px;
+.navOrbBtn small {
+  font-size: 11.5px;
+  color: inherit;
+  white-space: nowrap;
+}
+.navOrbBtn.is-on {
+  color: var(--ink);
+  font-weight: 700;
+}
+.navOrbWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.navOrbCanvas {
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
-  border: 2.5px solid transparent;
-  padding: 3px;
-  box-shadow: 0 4px 12px rgba(24, 28, 48, 0.14);
+  display: block;
+  filter: saturate(0.66) contrast(0.96) brightness(1.03);
+  box-shadow:
+    0 6px 14px rgba(14, 16, 30, 0.18),
+    0 0 0 1px var(--line);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.navOrb.on {
-  border-color: var(--ink);
-  transform: scale(1.06);
+.navOrbBtn.is-on .navOrbCanvas {
+  outline: 2.5px solid #5b62e0;
+  outline-offset: 3px;
+  transform: scale(1.04);
 }
-.orb-glass {
-  background: linear-gradient(135deg, #f3f7fe, #cad9ea);
+.navOrbDef {
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
 }
-.orb-meadow {
-  background: radial-gradient(circle at 35% 30%, #74b928, #2e6b12 68%, #1a4408);
-}
-.orb-frost {
-  background: radial-gradient(circle at 35% 30%, #7c9dbc, #385370 68%, #22354a);
-}
-.orb-wheat {
-  background: radial-gradient(circle at 35% 30%, #cb8336, #7c4412 68%, #4d2608);
+.navPauseDivider {
+  height: 1px;
+  background: var(--line);
+  margin: 12px 0 4px;
 }
 
 /* ---------- 8. Calendar Water Pool Effect & Drain Plug ---------- */

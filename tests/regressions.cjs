@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const scripts = ['ledger', 'forms', 'pages', 'automation', 'find'].map((name) =>
+const scripts = ['ledger', 'nav_themes', 'forms', 'pages', 'automation', 'find'].map((name) =>
   fs.readFileSync(path.join(__dirname, '../app/src/main/assets', name + '.js'), 'utf8'));
 class FixedDate extends Date {
   constructor(...args) { super(...(args.length ? args : ['2026-06-15T12:00:00'])); }
@@ -59,12 +59,34 @@ function fixture() {
   assert.equal(captureStatus({...listener, a11y:true, wxTrusted:false, ali:true, aliVersion:'12', aliTrusted:true}), '微信需确认版本');
   assert.equal(captureStatus({...listener, a11y:true, ali:true, aliVersion:'12', aliTrusted:false}), '支付宝需确认版本');
 
-  // Cungen UI optimization regressions: prefs, weekly report, category budgets, insights, bank covers
+  // Cungen UI optimization regressions: prefs, weekly report, category budgets, insights, bank covers, dynamic nav themes
   book = initial(true);
   const prefs = ensurePrefs();
   assert.equal(prefs.themeMode, 'system');
   assert.equal(prefs.navTheme, 'glass');
+  assert.equal(prefs.navPaused, false);
   assert.equal(prefs.privacyStyle, 'highlighter');
+  // All 13 nav themes (default glass + 12 dynamic presets) & legacy migration
+  const expectedNavThemes = [
+    'glass', 'ink', 'orbit', 'train', 'jelly', 'flower', 'peak',
+    'flame', 'leaf', 'bolt', 'lotus', 'fish', 'sunset',
+  ];
+  assert.deepEqual(NavThemes.VALID_KEYS, expectedNavThemes);
+  for (const tk of expectedNavThemes) {
+    book.prefs.navTheme = tk;
+    assert.equal(ensurePrefs().navTheme, tk);
+  }
+  book.prefs.navTheme = 'meadow';
+  assert.equal(ensurePrefs().navTheme, 'leaf');
+  book.prefs.navTheme = 'frost';
+  assert.equal(ensurePrefs().navTheme, 'peak');
+  book.prefs.navTheme = 'wheat';
+  assert.equal(ensurePrefs().navTheme, 'flame');
+  book.prefs.navTheme = 'unknown_theme';
+  assert.equal(ensurePrefs().navTheme, 'glass');
+  book.prefs.navPaused = true;
+  assert.equal(ensurePrefs().navPaused, true);
+  book.prefs.navPaused = false;
   assert.equal(weekStartOf('2026-06-17', 1), '2026-06-15');
   assert.equal(weekEndOf('2026-06-17', 1), '2026-06-21');
   assert.equal(weekStartOf('2026-06-17', 0), '2026-06-14');

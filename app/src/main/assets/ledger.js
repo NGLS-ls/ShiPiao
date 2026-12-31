@@ -153,6 +153,7 @@ const pad = (n) => String(n).padStart(2, '0'),
     homeFirst: 'ticket',
     homeTiles: ['week', 'gap'],
     navTheme: 'glass',
+    navPaused: false,
     calPool: true,
     weekStart: 1,
     privacyStyle: 'highlighter',
@@ -363,7 +364,14 @@ const defaultCatKeys = (type) =>
       validTiles.includes(p.homeTiles[0]) ? p.homeTiles[0] : 'week',
       validTiles.includes(p.homeTiles[1]) ? p.homeTiles[1] : 'gap',
     ];
-    if (!['glass', 'meadow', 'frost', 'wheat'].includes(p.navTheme)) p.navTheme = 'glass';
+    const legacyNavMap = { meadow: 'leaf', frost: 'peak', wheat: 'flame' };
+    if (legacyNavMap[p.navTheme]) p.navTheme = legacyNavMap[p.navTheme];
+    const validNavThemes = [
+      'glass', 'ink', 'orbit', 'train', 'jelly', 'flower', 'peak',
+      'flame', 'leaf', 'bolt', 'lotus', 'fish', 'sunset',
+    ];
+    if (!validNavThemes.includes(p.navTheme)) p.navTheme = 'glass';
+    if (typeof p.navPaused !== 'boolean') p.navPaused = false;
     if (typeof p.calPool !== 'boolean') p.calPool = true;
     if (p.weekStart !== 0 && p.weekStart !== 1) p.weekStart = 1;
     if (!['highlighter', 'sharpie', 'ink', 'crayon', 'tape'].includes(p.privacyStyle)) {

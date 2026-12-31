@@ -54,12 +54,12 @@ function txnDetails(t) {
     () =>
       receipt(t) +
       card(
-        row('类型', { expense: '支出', income: '收入', transfer: '转账' }[t.type]) +
-          row('分类', category(t.category)[0]) +
-          row('账户', esc(acc?.name) + (t.to ? ' → ' + esc(account(t.to)?.name) : '')) +
-          row('日期', esc(t.time.replace('T', ' ').slice(0, 19))) +
-          row('来源', esc(t.source || (t.subId ? '周期账单' : '手动记账'))) +
-          (t.note ? row('备注', esc(t.note)) : ''),
+        kvRow('类型', { expense: '支出', income: '收入', transfer: '转账' }[t.type]) +
+          kvRow('分类', esc(category(t.category)[0])) +
+          kvRow('账户', esc(acc?.name || '未指定') + (t.to ? ' → ' + esc(account(t.to)?.name) : '')) +
+          kvRow('日期', esc(t.time.replace('T', ' ').slice(0, 19))) +
+          kvRow('来源', esc(t.source || (t.subId ? '周期账单' : '手动记账'))) +
+          (t.note ? kvRow('备注', esc(t.note)) : ''),
       ) +
       (t.subId ? '' : submit(() => entry(t), '编辑流水')) +
       del(() => {
@@ -727,13 +727,16 @@ function subDetails(s) {
     finish(s.paused ? '已暂停' : '已恢复');
   })}${btn(icon('pencil') + '编辑', () => editSub(s))}</div>` +
       card(
-        row('周期', periods[s.period]) +
-          row('下次扣款', esc(s.date)) +
-          row(
+        kvRow('周期', esc(periods[s.period] || '每月')) +
+          kvRow('下次扣款', esc(s.date)) +
+          kvRow(
             '月均',
-            money(value(s) * { monthly: 1, week: 52 / 12, quarter: 1 / 3, year: 1 / 12 }[s.period]),
+            (typeof moneyRaw === 'function' ? moneyRaw : money)(
+              value(s) * { monthly: 1, week: 52 / 12, quarter: 1 / 3, year: 1 / 12 }[s.period],
+            ),
           ) +
-          row('支付账户', esc(account(s.accountId)?.name)),
+          kvRow('支付账户', esc(account(s.accountId)?.name || '未指定')) +
+          kvRow('分类', esc(category(s.category)[0])),
       ) +
       del(() => removeOne('subs', s), '取消账单'),
   );
@@ -1290,10 +1293,10 @@ function renderUpdateSheetBody() {
   const sizeMb = u.fileSize > 0 ? (u.fileSize / 1048576).toFixed(1) + ' MB' : '';
   return (
     card(
-      row('当前版本', '<b>v' + esc(cur) + '</b>') +
-        row('更新通道', 'RelayHub · stable') +
-        row('检查状态', '<span class="updState ' + esc(u.status) + '">' + esc(statusText) + '</span>') +
-        (hasUpdate && u.fileName ? row('安装包', esc(u.fileName) + (sizeMb ? ' · ' + sizeMb : '')) : ''),
+      kvRow('当前版本', 'v' + esc(cur)) +
+        kvRow('更新通道', 'RelayHub · stable') +
+        kvRow('检查状态', '<span class="updState ' + esc(u.status) + '">' + esc(statusText) + '</span>') +
+        (hasUpdate && u.fileName ? kvRow('安装包', esc(u.fileName) + (sizeMb ? ' · ' + sizeMb : '')) : ''),
     ) +
     (u.status === 'downloading' || u.status === 'verifying'
       ? `<div class="updBar"><i style="transform:scaleX(${Math.max(0.03, (u.progress || 0) / 100)})"></i></div>`
@@ -1444,14 +1447,35 @@ function bookkeepingSettings() {
 }
 function layoutSettings() {
   const tileTitle = (k) => HOME_TILE_OPTIONS.find((x) => x[0] === k)?.[1] || k;
-  const navThemes = [
-    ['glass', '液态玻璃'],
-    ['meadow', '青野'],
-    ['frost', '霜露'],
-    ['wheat', '金穗'],
-  ];
+  const navThemes =
+    typeof NavThemes !== 'undefined' && typeof NavThemes.list === 'function' && NavThemes.list().length
+      ? NavThemes.list()
+      : [{ id: 'glass', name: '液态玻璃', isDefault: true }];
+  const hintFor = (themeId, isPaused) =>
+    themeId === 'glass'
+      ? '默认原版液态玻璃样式 · 极简通透零额外耗电'
+      : isPaused
+        ? '省电静态展示中 · 关闭省电开关可体验 60fps 交互动效'
+        : '点击上方底栏与 ＋ 按钮可实时体验专属粒子交互动效';
+  const syncLayoutNavDom = (prefs) => {
+    const curEl = $('#layoutNavCur');
+    const hintEl = $('#layoutNavHint');
+    if (curEl) {
+      const name = typeof NavThemes !== 'undefined' && NavThemes.nameOf ? NavThemes.nameOf(prefs.navTheme) : '液态玻璃';
+      curEl.textContent = prefs.navTheme === 'glass' ? name + ' · 默认' : name;
+    }
+    if (hintEl) hintEl.textContent = hintFor(prefs.navTheme, prefs.navPaused);
+    document.querySelectorAll('.navOrbBtn[data-theme-id]').forEach((el) => {
+      const on = el.dataset.themeId === prefs.navTheme;
+      el.classList.toggle('is-on', on);
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const sw = $('#layoutNavPauseSw');
+    if (sw) sw.classList.toggle('checked', !!prefs.navPaused);
+  };
   const buildBody = () => {
     const prefs = ensurePrefs();
+    const curName = typeof NavThemes !== 'undefined' && NavThemes.nameOf ? NavThemes.nameOf(prefs.navTheme) : '液态玻璃';
     return (
       label('概览') +
       card(
@@ -1483,22 +1507,35 @@ function layoutSettings() {
           settingRow('chart-no-axes-column', '左边小卡', '汇总里并排的两张小卡之一', esc(tileTitle(prefs.homeTiles[0])), () => pickHomeTile(0)) +
           settingRow('wallet', '右边小卡', '在首页长按小卡也能随时换', esc(tileTitle(prefs.homeTiles[1])), () => pickHomeTile(1)),
       ) +
-      label('底栏样子', '点选即实时生效') +
+      label('底栏样子', `<span id="layoutNavCur">${esc(prefs.navTheme === 'glass' ? curName + ' · 默认' : curName)}</span>`) +
       card(
-        `<div class="navSandboxWrap"><div class="navSandbox" data-theme="${esc(prefs.navTheme)}"><div class="navSandTrack"><span class="is-on">${icon('list-todo')}<i>概览</i></span><span>${icon('calendar-days')}<i>日历</i></span><span>${icon('chart-no-axes-column')}<i>报告</i></span><span>${icon('wallet')}<i>钱包</i></span></div><span class="navSandFab">${icon('plus')}</span></div></div>` +
-          `<div class="navThemeRow">${join(navThemes, ([k, name]) => {
-            const on = prefs.navTheme === k;
-            return btn(
-              `<span class="navOrb orb-${k}${on ? ' on' : ''}"></span><small>${name}</small>`,
-              () => {
-                prefs.navTheme = k;
-                save();
-                syncNav(false);
-                paintSheet();
-              },
-              'navOrbBtn',
-            );
-          })}</div>`,
+        `<div class="navLabPreviewWrap"><div id="layoutNavPreview"></div><small id="layoutNavHint" class="navLabHint">${esc(hintFor(prefs.navTheme, prefs.navPaused))}</small></div>` +
+          `<div class="navOrbGrid">${join(navThemes, (t) => {
+            const on = prefs.navTheme === t.id;
+            return `<button type="button" class="navOrbBtn${on ? ' is-on' : ''}" data-theme-id="${esc(t.id)}" aria-pressed="${on ? 'true' : 'false'}" ${act(() => {
+              prefs.navTheme = t.id;
+              save();
+              syncNav(false);
+              if (typeof NavThemes !== 'undefined' && NavThemes.updatePreview) {
+                NavThemes.updatePreview(prefs.navTheme, prefs.navPaused);
+              }
+              syncLayoutNavDom(prefs);
+            })}><span class="navOrbWrap"><canvas class="navOrbCanvas" data-orb="${esc(t.id)}"></canvas>${t.isDefault ? '<em class="navOrbDef">默认</em>' : ''}</span><small>${esc(t.name)}</small></button>`;
+          })}</div>` +
+          `<div class="navPauseDivider"></div>` +
+          btn(
+            `<span class="setRowIcon">${icon('circle-pause')}</span><span class="grow"><b>底栏动效省电模式</b><small>开启后动境主题定格为静态画面；液态玻璃默认零额外开销</small></span><span id="layoutNavPauseSw" class="switch ${prefs.navPaused ? 'checked' : ''}" aria-hidden="true"></span>`,
+            () => {
+              prefs.navPaused = !prefs.navPaused;
+              save();
+              syncNav(false);
+              if (typeof NavThemes !== 'undefined' && NavThemes.updatePreview) {
+                NavThemes.updatePreview(prefs.navTheme, prefs.navPaused);
+              }
+              syncLayoutNavDom(prefs);
+            },
+            'setRow setSwitchRow',
+          ),
       ) +
       label('日历') +
       card(
@@ -1509,10 +1546,19 @@ function layoutSettings() {
           paintSheet();
         }),
       ) +
-      '<p>想要最极简省电的体验，可关闭「日历水波光感」并将底栏切换为「液态玻璃」。</p>'
+      '<p>想要最极简省电的体验，可关闭「日历水波光感」并将底栏保持为默认的「液态玻璃」。</p>'
     );
   };
-  openSheet('界面布置', buildBody);
+  openSheet('界面布置', buildBody, () => {
+    const prefs = ensurePrefs();
+    const host = $('#layoutNavPreview');
+    if (host && typeof NavThemes !== 'undefined') {
+      NavThemes.mountPreview(host, prefs.navTheme, prefs.navPaused, tab);
+      document.querySelectorAll('.navOrbCanvas[data-orb]').forEach((cv) => {
+        NavThemes.renderOrb(cv, cv.dataset.orb);
+      });
+    }
+  });
 }
 function appearanceSettings() {
   let demoHidden = true;

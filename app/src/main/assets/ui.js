@@ -52,16 +52,22 @@ const $ = (s) => document.querySelector(s),
   icon = (k) => (Object.prototype.hasOwnProperty.call(icons, k) ? icons[k] : icons.wallet),
   join = (a, fn) => a.map(fn).join(''),
   row = (a, b = '', cl = '') => `<div class="row ${cl}">${a}${b}</div>`,
+  kvRow = (k, v = '', cl = '') =>
+    `<div class="row kvRow ${cl}"><span class="kvKey">${k}</span><span class="kvVal">${v}</span></div>`,
   label = (a, b = '') => row(`<b>${a}</b>`, `<small>${b}</small>`, 'section'),
   empty = (s) => `<div class="empty">${s}</div>`,
   card = (s) => `<section>${s}</section>`,
-  moneyPlain = (n, c = 'CNY') => {
+  moneyRaw = (n, c = 'CNY', split = false) => {
     const sym = symbols[c] || '';
-    if (isPrivacyHiddenNow()) return sym + '••••';
     let [whole, cent] = Math.abs(round(n)).toFixed(2).split('.');
     let pre = (n < 0 ? '-' : '') + sym;
     whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    return pre + whole + '.' + cent;
+    return split ? `<em>${pre}</em>${whole}<em>.${cent}</em>` : pre + whole + '.' + cent;
+  },
+  moneyPlain = (n, c = 'CNY') => {
+    const sym = symbols[c] || '';
+    if (isPrivacyHiddenNow()) return sym + '••••';
+    return moneyRaw(n, c, false);
   },
   money = (n, c = 'CNY', split = false) => {
     const sym = symbols[c] || '';
@@ -202,6 +208,9 @@ function syncNav(animate = true) {
       const b = e.target.closest('button');
       if (!b) return;
       if (book?.haptic) Phone.haptic();
+      if (typeof NavThemes !== 'undefined' && typeof NavThemes.triggerRealHit === 'function') {
+        NavThemes.triggerRealHit(e, b);
+      }
       if (b.dataset.nav === 'entry') return entry(tab === 3 && active ? { accountId: active } : {});
       if (b.dataset.tab != null) go(+b.dataset.tab);
     });
@@ -219,8 +228,11 @@ function syncNav(animate = true) {
       slider.style.transform = `translate3d(${tab * 100}%,0,0)`;
     }
   }
-  const navTheme = typeof ensurePrefs === 'function' ? ensurePrefs().navTheme : 'glass';
-  nav.dataset.theme = navTheme;
+  const prefs = typeof ensurePrefs === 'function' ? ensurePrefs() : { navTheme: 'glass', navPaused: false };
+  nav.dataset.theme = prefs.navTheme;
+  if (typeof NavThemes !== 'undefined' && typeof NavThemes.mountRealNav === 'function') {
+    NavThemes.mountRealNav(nav, prefs.navTheme, prefs.navPaused);
+  }
 }
 function logo(key, size = 38) {
   let spec = catalog.find((x) => x[0] === key),
@@ -352,6 +364,9 @@ function openSheet(title, body, ready, cls = '') {
 }
 function paintSheet(instant = false) {
   clearTimeout(sheetCloseTimer);
+  if (typeof NavThemes !== 'undefined' && typeof NavThemes.unmountPreview === 'function') {
+    NavThemes.unmountPreview();
+  }
   const view = stack[stack.length - 1];
   if (aside.contains(document.activeElement)) Phone.keyboard(false);
   if (view) Phone.icons(!book.dark && view.cls.includes('screen'));
