@@ -84,7 +84,10 @@ final class AutomationPanel {
         switch(key){
             case "enabled":cfg.setEnabled(enabled);break;
             case "wx":cfg.setWeChatAllowed(enabled);break;
-            case "ali":cfg.setAlipayAllowed(enabled);break;
+            case "ali":
+                cfg.setAlipayAllowed(enabled);
+                if (enabled && cfg.trusted(ParsedRecord.PKG_ALIPAY)) cfg.approveEmbeddedAlipayHosts();
+                break;
             case "nodes":cfg.setNodeCaptureEnabled(enabled);break;
             case "notify":cfg.setNotifyCaptureEnabled(enabled);break;
             case "ocr":cfg.setOcrCaptureEnabled(enabled);break;

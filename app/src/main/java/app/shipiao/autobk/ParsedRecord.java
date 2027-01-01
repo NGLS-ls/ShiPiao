@@ -189,6 +189,14 @@ public final class ParsedRecord {
                 note,tradeNo,channel,rawSummary,at,confidence,status,accountId,possibleDuplicate,ledgerId,capturedAtMs,false);
     }
 
+    /** Returns a copy that can never auto-commit silently (always requires manual confirmation card). */
+    ParsedRecord requireManualConfirm() {
+        if (!verifiedPayment) return this;
+        return new ParsedRecord(id, sourcePkg, sourceName, type, amountFen, currency, merchant, title, category,
+                note, tradeNo, channel, rawSummary, timestampMs, confidence, status, accountId,
+                possibleDuplicate, ledgerId, capturedAtMs, false);
+    }
+
     public ParsedRecord withAccountId(String newAccountId) {
         return new ParsedRecord(
                 id,

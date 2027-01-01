@@ -45,18 +45,48 @@ final class PaySuccessGate {
         final long amountFen;
         final String merchant;
         final long uptimeMs;
+        final long sessionId;
 
         CheckoutDraft(String pkg, long amountFen, String merchant, long uptimeMs) {
+            this(pkg, amountFen, merchant, uptimeMs, 0L);
+        }
+
+        CheckoutDraft(String pkg, long amountFen, String merchant, long uptimeMs, long sessionId) {
             this.pkg = pkg == null ? "" : pkg;
             this.amountFen = amountFen;
             this.merchant = merchant == null ? "" : merchant;
             this.uptimeMs = uptimeMs;
+            this.sessionId = sessionId;
         }
 
         boolean isValid(String targetPkg, long nowUptime) {
             return amountFen > 0 && pkg.equals(targetPkg)
                     && nowUptime >= uptimeMs && (nowUptime - uptimeMs) <= TTL_MS;
         }
+
+        boolean isValidForSession(String targetPkg, long nowUptime, long expectedSessionId) {
+            return isValid(targetPkg, nowUptime) && expectedSessionId > 0L && sessionId == expectedSessionId;
+        }
+    }
+
+    private static final Pattern POST_BIOMETRIC_PROCESSING = Pattern.compile(
+            "正在付款|正在支付|付款中|支付中|处理中|正在处理|验证中|安全校验中|指纹验证中|扣款中");
+
+    private static final Pattern POST_BIOMETRIC_VETO = Pattern.compile(
+            "输入支付密码|验证密码|支付密码|验证失败|指纹不匹配|指纹验证失败|指纹识别失败|未识别|"
+            + "再试一次|请重试|已取消|取消支付|取消付款|支付失败|付款失败|交易失败|余额不足|限额|超限|"
+            + "立即付款|确认付款|立即支付|确认支付|选择付款方式|更换付款方式");
+
+    /** True only when post-biometric MSP UI explicitly indicates a cancel/failure/password-fallback or returned to checkout. */
+    static boolean isPostBiometricVeto(String compact) {
+        return compact != null && !compact.isEmpty() && POST_BIOMETRIC_VETO.matcher(compact).find();
+    }
+
+    /** True only when post-biometric MSP UI explicitly shows an active payment-processing state (never idle checkout/cancel). */
+    static boolean isPostBiometricProcessing(String compact) {
+        return compact != null && !compact.isEmpty()
+                && !isPostBiometricVeto(compact)
+                && POST_BIOMETRIC_PROCESSING.matcher(compact).find();
     }
 
     /**
@@ -314,6 +344,11 @@ final class PaySuccessGate {
      *  Handles FlyBird split TextViews such as ["¥", "9.20"], ["¥", "9", ".20"], "9.20元", or "¥9.20".
      *  Never stores passwords, PINs, account IDs, or masked phone numbers. */
     static CheckoutDraft extractCheckoutDraft(String pkg, List<String> lines, long nowUptime, CheckoutDraft previous) {
+        return extractCheckoutDraft(pkg, lines, nowUptime, previous, 0L);
+    }
+
+    static CheckoutDraft extractCheckoutDraft(String pkg, List<String> lines, long nowUptime,
+                                              CheckoutDraft previous, long sessionId) {
         if (pkg == null || lines == null || lines.isEmpty()) return null;
         String compact = BillTrigger.compact(lines);
         if (isNonPayPage(compact)) return null;
@@ -395,7 +430,7 @@ final class PaySuccessGate {
                 && previous.amountFen == foundFen && !previous.merchant.isEmpty()) {
             merchant = previous.merchant;
         }
-        return new CheckoutDraft(pkg, foundFen, merchant, nowUptime);
+        return new CheckoutDraft(pkg, foundFen, merchant, nowUptime, sessionId);
     }
 
     /** Strict check for a post-biometric Display-cropped completion flash (where a dimmed merchant app

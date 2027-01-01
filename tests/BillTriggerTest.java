@@ -621,6 +621,42 @@ public final class BillTriggerTest {
                 "花呗账单提醒：本月账单应还 1280.00元", NOW, both) == null,
                 "Alipay bill reminder still rejected");
 
+        // P1 hardening regressions: session-bound CheckoutDraft, strict post-biometric processing/veto, manual-confirm downgrade
+        PaySuccessGate.CheckoutDraft s1Draft = PaySuccessGate.extractCheckoutDraft(
+                PKG_ALIPAY, Arrays.asList("¥9.20", "花呗", "付款"), 10_000L, null, 7L);
+        check(s1Draft != null && s1Draft.amountFen == 920 && s1Draft.sessionId == 7L,
+                "CheckoutDraft records payment sessionId");
+        check(s1Draft != null && s1Draft.isValidForSession(PKG_ALIPAY, 15_000L, 7L),
+                "CheckoutDraft valid for matching sessionId");
+        check(s1Draft != null && !s1Draft.isValidForSession(PKG_ALIPAY, 15_000L, 8L),
+                "CheckoutDraft rejects mismatched sessionId (prevents cross-transaction mismatch)");
+        check(s1Draft != null && !s1Draft.isValidForSession(PKG_ALIPAY, 15_000L, 0L),
+                "CheckoutDraft rejects unbound sessionId 0");
+
+        check(PaySuccessGate.isPostBiometricProcessing("正在付款¥9.20"),
+                "Post-biometric processing matches 正在付款");
+        check(PaySuccessGate.isPostBiometricProcessing("安全校验中请稍候"),
+                "Post-biometric processing matches 安全校验中");
+        check(!PaySuccessGate.isPostBiometricProcessing("¥9.20花呗付款"),
+                "Idle checkout sheet is NOT post-biometric processing");
+        check(!PaySuccessGate.isPostBiometricProcessing("支付中指纹不匹配"),
+                "Processing text combined with veto text is rejected");
+        check(PaySuccessGate.isPostBiometricVeto("指纹不匹配请重试"),
+                "Fingerprint mismatch triggers post-biometric veto");
+        check(PaySuccessGate.isPostBiometricVeto("已取消支付"),
+                "Canceled payment triggers post-biometric veto");
+        check(PaySuccessGate.isPostBiometricVeto("确认付款¥9.20"),
+                "Return to 确认付款 checkout triggers post-biometric veto");
+        check(PaySuccessGate.isPostBiometricVeto("限额提示"),
+                "Limit exceeded triggers post-biometric veto");
+
+        ParsedRecord verifiedPay = new ParsedRecord("id1", PKG_ALIPAY, "支付宝", TYPE_EXPENSE, 920, "CNY",
+                "贡茶", "贡茶", "餐饮", "", "202701011234567890", CH_ACCESSIBILITY, "", NOW, 95,
+                STATUS_PENDING, "alipay", false, "personal", NOW, true);
+        check(CapturePolicy.mayAutoCommit(verifiedPay), "Verified standalone Alipay record may auto-commit");
+        check(!CapturePolicy.mayAutoCommit(verifiedPay.requireManualConfirm()),
+                "Embedded host record downgraded via requireManualConfirm never auto-commits");
+
         System.out.println("Bill detail triggers passed: "+count);
     }
 }

@@ -50,10 +50,26 @@ public final class AutobkConfig {
     // Local opt-in binds the installed signer set and build, not an assertion of vendor identity.
     private String identity(String pkg) {
         if (!ParsedRecord.PKG_WECHAT.equals(pkg) && !ParsedRecord.PKG_ALIPAY.equals(pkg)) return "";
+        return packageSigningIdentity(pkg, false);
+    }
+
+    /** Computes version + SHA-256 APK signer digest for an installed, enabled package.
+     *  When embeddedMsp is true, also rejects debuggable/test-only APKs and verifies an MSP Activity is declared. */
+    private String packageSigningIdentity(String pkg, boolean embeddedMsp) {
+        if (pkg == null || pkg.isEmpty()) return "";
         try {
-            android.content.pm.PackageInfo info = app.getPackageManager().getPackageInfo(pkg,
+            android.content.pm.PackageManager pm = app.getPackageManager();
+            android.content.pm.PackageInfo info = pm.getPackageInfo(pkg,
                     android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
             if (info.signingInfo == null || info.applicationInfo == null || !info.applicationInfo.enabled) return "";
+            if (embeddedMsp) {
+                int flags = info.applicationInfo.flags;
+                if ((flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                        || (flags & android.content.pm.ApplicationInfo.FLAG_TEST_ONLY) != 0) {
+                    return "";
+                }
+                if (!declaresEmbeddedMspActivity(pm, pkg)) return "";
+            }
             java.util.TreeSet<String> certs = new java.util.TreeSet<>();
             for (android.content.pm.Signature signer : info.signingInfo.getApkContentsSigners()) {
                 byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(signer.toByteArray());
@@ -63,15 +79,58 @@ public final class AutobkConfig {
         } catch (Exception unavailable) { return ""; }
     }
 
+    static boolean declaresEmbeddedMspActivity(android.content.pm.PackageManager pm, String hostPkg) {
+        if (pm == null || hostPkg == null || hostPkg.isEmpty()) return false;
+        try {
+            pm.getActivityInfo(new android.content.ComponentName(
+                    hostPkg, "com.alipay.android.msp.ui.views.MspContainerActivity"), 0);
+            return true;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        try {
+            pm.getActivityInfo(new android.content.ComponentName(
+                    hostPkg, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"), 0);
+            return true;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        return false;
+    }
+
     public boolean trusted(String pkg) {
         String expected = prefs.getString("approved_" + pkg, "");
         return !expected.isEmpty() && expected.equals(identity(pkg));
+    }
+
+    /** True only when Alipay itself is trusted AND hostPkg's installed APK signer + versionCode + MSP manifest
+     *  exactly match the locally approved pin recorded during explicit Alipay opt-in. */
+    public boolean trustedEmbeddedHost(String hostPkg) {
+        if (!CapturePolicy.isEmbeddedAlipayHost(hostPkg) || !trusted(ParsedRecord.PKG_ALIPAY)) return false;
+        String expected = prefs.getString("approved_embedded_" + hostPkg, "");
+        return !expected.isEmpty() && expected.equals(packageSigningIdentity(hostPkg, true));
+    }
+
+    /** Pins currently installed, non-debuggable embedded MSP hosts and clears any uninstalled host pins. */
+    public int approveEmbeddedAlipayHosts() {
+        SharedPreferences.Editor ed = prefs.edit();
+        int count = 0;
+        for (String host : CapturePolicy.EMBEDDED_ALIPAY_HOSTS) {
+            String id = packageSigningIdentity(host, true);
+            if (!id.isEmpty()) {
+                ed.putString("approved_embedded_" + host, id);
+                count++;
+            } else {
+                ed.remove("approved_embedded_" + host);
+            }
+        }
+        ed.apply();
+        return count;
     }
 
     public boolean approveInstalled(String pkg) {
         String installed = identity(pkg);
         if (installed.isEmpty()) return false;
         prefs.edit().putString("approved_" + pkg, installed).apply();
+        if (ParsedRecord.PKG_ALIPAY.equals(pkg)) {
+            approveEmbeddedAlipayHosts();
+        }
         return true;
     }
 
