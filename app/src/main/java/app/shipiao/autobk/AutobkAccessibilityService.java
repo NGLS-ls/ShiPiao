@@ -58,9 +58,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private final PaySuccessGate payGate = new PaySuccessGate();
     private final PaySuccessGate.BiometricChain bioChain = new PaySuccessGate.BiometricChain();
     private final Set<String> cachedTrustedEmbeddedHosts = new java.util.HashSet<>();
+    private static final int MAX_DELIVERED_PAY_SESSIONS = 32;
+    private final java.util.LinkedHashSet<Long> deliveredPaySessions = new java.util.LinkedHashSet<>();
     private volatile long generation;
     private long paySessionId;
-    private long deliveredPaySessionId = -1L;
     private int windowId = -1;
     private String foreground = "", windowPkg = "", scene = "";
     private String lastTrackedPkg = "", lastTrackedCls = "";
@@ -528,11 +529,30 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         bioChain.reset();
     }
 
+    private boolean isPaySessionDelivered(long sessionId) {
+        return sessionId > 0L && deliveredPaySessions.contains(sessionId);
+    }
+
+    private void markPaySessionDelivered(long sessionId) {
+        if (sessionId <= 0L) return;
+        deliveredPaySessions.remove(sessionId);
+        deliveredPaySessions.add(sessionId);
+        while (deliveredPaySessions.size() > MAX_DELIVERED_PAY_SESSIONS) {
+            java.util.Iterator<Long> it = deliveredPaySessions.iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            } else {
+                break;
+            }
+        }
+    }
+
     /** If a 5-step embedded Alipay biometric chain finished cleanly without OCR veto,
      *  schedule a manual confirmation card (yielding to notifications if they arrive within 1.2s). */
     private void maybeArmBiometricChainOnExit(long nowUp, AutobkConfig cfg) {
         if (pendingDraftConfirm != null || checkoutDraft == null) return;
-        if (paySessionId <= 0L || paySessionId == deliveredPaySessionId) return;
+        if (paySessionId <= 0L || isPaySessionDelivered(paySessionId)) return;
         if (!checkoutDraft.isValidForSession(checkoutDraft.pkg, nowUp, paySessionId)) return;
         if (!bioChain.isCompleteOnExit(checkoutDraft, checkoutDraft.pkg, nowUp)) return;
         PaySuccessGate.CheckoutDraft draft = checkoutDraft;
@@ -570,7 +590,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                  boolean fromOcr, String hostPkg) {
         long now = SystemClock.uptimeMillis();
         if (draft == null || !draft.isValid(draft.pkg, now)) return;
-        if (draft.sessionId > 0L && draft.sessionId == deliveredPaySessionId) return;
+        if (isPaySessionDelivered(draft.sessionId)) return;
         if (pendingDraftConfirm != null && pendingDraftConfirm.amountFen == draft.amountFen
                 && pendingDraftConfirm.pkg.equals(draft.pkg)
                 && pendingDraftConfirm.sessionId == draft.sessionId) return;
@@ -605,7 +625,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             postBiometricDialogBound = false;
         }
         if (!serviceActive || locked() || ConfirmOverlayManager.isShowing()) return;
-        if (draft.sessionId > 0L && draft.sessionId == deliveredPaySessionId) return;
+        if (isPaySessionDelivered(draft.sessionId)) return;
         if (fromBioChain && ConfirmOverlayManager.wasDispatchedRecently(draft.pkg, 5_000L)) return;
         AutobkConfig cfg = new AutobkConfig(this);
         boolean channelEnabled = fromOcr ? cfg.isOcrCaptureEnabled() : cfg.isNodeCaptureEnabled();
@@ -615,7 +635,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         ParsedRecord r = new RuleEngine(cfg.getMerchantMemory(draft.pkg))
                 .fromCheckoutDraft(draft, System.currentTimeMillis(), fromBioChain);
         if (r == null) return;
-        if (draft.sessionId > 0L) deliveredPaySessionId = draft.sessionId;
+        markPaySessionDelivered(draft.sessionId);
         if (cfg.isDebugLogEnabled()) trace(fromBioChain ? "PAY_BIO_CHAIN_CONFIRMED" : "PAY_DRAFT_CONFIRMED");
         ConfirmOverlayManager.OverlayBlockedCallback onBlocked = candidate -> {
             deferredPayRecord = candidate;
@@ -755,7 +775,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         windowPkg = resumeWinPkg;
         scene = resumeScene;
         windowId = resumeWinId;
-        if (resumeSessionId > 0L) paySessionId = resumeSessionId;
+        if (resumeSessionId > paySessionId) paySessionId = resumeSessionId;
         else if (paySessionId <= 0L) paySessionId++;
         clearSuspendedPay();
         if (fastOcr) {
@@ -1094,7 +1114,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     && (CapturePolicy.packetDetail(cls) || CapturePolicy.billDetail(pkg, cls) || isPayScene);
             if (retryDetail || windowId != event.getWindowId() || !windowPkg.equals(eventPkg) || !scene.equals(cls)) {
                 boolean keepPaySession = isPayScene && windowId >= 0 && windowPkg.equals(eventPkg)
-                        && paySessionId > 0L && paySessionId != deliveredPaySessionId;
+                        && paySessionId > 0L && !isPaySessionDelivered(paySessionId);
                 resetWindow();
                 if (isPayScene && !keepPaySession) {
                     paySessionId++;
@@ -1404,15 +1424,15 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean bill = CapturePolicy.billDetail(foreground, scene)
                 && (!payContainer() || r.timestampMs != r.capturedAtMs || !r.tradeNo.isEmpty());
         boolean pay = payContainer() && !bill;
-        if (pay && paySessionId > 0L && paySessionId == deliveredPaySessionId) return;
+        if (pay && isPaySessionDelivered(paySessionId)) return;
         if (CapturePolicy.isEmbeddedAlipayHost(windowPkg)) {
             r = r.requireManualConfirm();
         }
         String key = bill ? BillTrigger.visitKey(r) : r.dedupKey();
         if (lastHit.equals(key)) return;
         if (bill && ConfirmOverlayManager.isShowing()) return;
-        if ((pay || payContainer()) && paySessionId > 0L) {
-            deliveredPaySessionId = paySessionId;
+        if (pay && paySessionId > 0L) {
+            markPaySessionDelivered(paySessionId);
         }
         clearSuspendedPay();
         clearCheckoutState();
@@ -1562,7 +1582,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                                      long captured, List<String> lines, String error, boolean allowDialogBound) {
         if (!serviceActive || locked() || ConfirmOverlayManager.isShowing()
                 || error != null || lines == null || lines.isEmpty()) return false;
-        if (sessionId <= 0L || sessionId == deliveredPaySessionId) return false;
+        if (sessionId <= 0L || isPaySessionDelivered(sessionId)) return false;
         if (ConfirmOverlayManager.wasDispatchedRecently(pkg, 3_000L)) return false;
         AutobkConfig cfgLate = new AutobkConfig(this);
         Set<String> wl = cfgLate.getWhitelistPackages();
@@ -1576,7 +1596,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), wl);
         if (lateRec != null && PaySuccessGate.matchesPaySuccess(lateRec, lines)) {
             if (CapturePolicy.isEmbeddedAlipayHost(hostPkg)) lateRec = lateRec.requireManualConfirm();
-            deliveredPaySessionId = sessionId;
+            markPaySessionDelivered(sessionId);
             if (cfgLate.isDebugLogEnabled()) trace("PAY_SUCCESS_OCR");
             if (pendingDraftConfirm != null && pendingDraftConfirm.sessionId == sessionId) {
                 clearDraftConfirm();
@@ -1617,7 +1637,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean packet = CapturePolicy.packetDetail(cls);
         boolean sameVisit = ticket == generation;
         if (sameVisit) scheduled = false;
-        if (payOcr && sessionId > 0L && sessionId == deliveredPaySessionId) return;
+        if (payOcr && isPaySessionDelivered(sessionId)) return;
         if (!sameVisit) {
             if (payOcr) handleLatePayOcr(sessionId, pkg, hostPkg, cls, captured, lines, error, false);
             return;

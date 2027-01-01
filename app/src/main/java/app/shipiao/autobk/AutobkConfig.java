@@ -82,14 +82,14 @@ public final class AutobkConfig {
     static boolean declaresEmbeddedMspActivity(android.content.pm.PackageManager pm, String hostPkg) {
         if (pm == null || hostPkg == null || hostPkg.isEmpty()) return false;
         try {
-            pm.getActivityInfo(new android.content.ComponentName(
+            android.content.pm.ActivityInfo info = pm.getActivityInfo(new android.content.ComponentName(
                     hostPkg, "com.alipay.android.msp.ui.views.MspContainerActivity"), 0);
-            return true;
+            if (info != null && info.isEnabled()) return true;
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         try {
-            pm.getActivityInfo(new android.content.ComponentName(
+            android.content.pm.ActivityInfo info = pm.getActivityInfo(new android.content.ComponentName(
                     hostPkg, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"), 0);
-            return true;
+            if (info != null && info.isEnabled()) return true;
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         return false;
     }
