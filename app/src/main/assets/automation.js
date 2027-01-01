@@ -349,6 +349,7 @@ function explainCaptureLog(entry) {
     PAY_SUCCESS_OCR: '支付完成页端侧识别已命中',
     PAY_DRAFT_STASHED: '已暂存收银台金额，等待支付完成确认',
     PAY_DRAFT_CONFIRMED: '已结合收银台金额与支付成功提示生成核对卡',
+    PAY_BIO_CHAIN_CONFIRMED: '检测到已完成指纹付款闭环，已弹出待确认核对卡',
     PAY_OCR_READY: '支付完成页尚未就绪，跳过本次识别',
     PAY_OCR_MISS: '支付完成页未匹配完整金额',
     PAY_DEFERRED: '支付保护页屏蔽悬浮窗，离开后将自动弹出核对卡',

@@ -548,6 +548,24 @@ public final class BillTriggerTest {
                 && !PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "支付成功输入支付密码")
                 && !PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "支付失败"),
                 "post-biometric display flash tolerates background product text while blocking password/failure");
+
+        // Option B: 5-step deterministic biometric chain (stashed draft -> fingerprint -> processing >=300ms -> dialog >=400ms -> exit)
+        PaySuccessGate.BiometricChain chain = new PaySuccessGate.BiometricChain();
+        chain.onBiometricPause(10_000L);
+        chain.onPostBiometricProcessing(11_000L);
+        chain.onPostBiometricProcessing(11_600L);
+        chain.onCompletionDialogOpen(11_700L);
+        check(!chain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 11_900L), "too-short dialog (<400ms) does not fire");
+        check(chain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 12_300L), "valid 5-step biometric chain fires confirmation card");
+        chain.veto();
+        check(!chain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 12_400L), "vetoed chain (failure/password) never fires");
+        PaySuccessGate.BiometricChain cancelledChain = new PaySuccessGate.BiometricChain();
+        cancelledChain.onBiometricPause(10_000L);
+        check(!cancelledChain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 12_000L), "cancelled fingerprint without processing/dialog never fires");
+        ParsedRecord bioRec = new RuleEngine().fromCheckoutDraft(halfDraft, NOW, true);
+        check(bioRec != null && bioRec.amountFen == 920 && !CapturePolicy.mayAutoCommit(bioRec)
+                && bioRec.note.contains("指纹付款待确认"),
+                "Option B biometric chain record always requires manual confirmation");
         ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
                 CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
         check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),

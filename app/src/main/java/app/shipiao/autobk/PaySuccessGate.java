@@ -59,6 +59,66 @@ final class PaySuccessGate {
         }
     }
 
+    /**
+     * Pure-JVM 5-step deterministic state machine for Alibaba-ecosystem embedded Alipay MSP
+     * fingerprint payments where the post-payment overlay is an animated icon/short flash with no amount:
+     *   1) CheckoutDraft stashed (amountFen > 0)
+     *   2) Biometric dialog opened (FingerprintCheckActivity)
+     *   3) Resumed into MSP processing phase (non-empty processing state >= 300ms)
+     *   4) Empty-node completion android.app.Dialog displayed (>= 400ms) with zero failure/password veto
+     *   5) Clean exit back to host app -> pop manual confirmation card (NEVER silent auto-commit).
+     */
+    static final class BiometricChain {
+        static final long MIN_PROCESSING_MS = 300L;
+        static final long MIN_COMPLETION_DIALOG_MS = 400L;
+        static final long MAX_CHAIN_AGE_MS = 25_000L;
+
+        private boolean biometricPaused;
+        private long processingStartMs;
+        private long processingLastMs;
+        private long dialogStartMs;
+        private boolean vetoed;
+
+        void reset() {
+            biometricPaused = false;
+            processingStartMs = 0L;
+            processingLastMs = 0L;
+            dialogStartMs = 0L;
+            vetoed = false;
+        }
+
+        void onBiometricPause(long nowMs) {
+            reset();
+            biometricPaused = true;
+        }
+
+        void onPostBiometricProcessing(long nowMs) {
+            if (!biometricPaused || vetoed) return;
+            if (processingStartMs == 0L) processingStartMs = nowMs;
+            processingLastMs = nowMs;
+        }
+
+        void onCompletionDialogOpen(long nowMs) {
+            if (!biometricPaused || vetoed) return;
+            if (dialogStartMs == 0L) dialogStartMs = nowMs;
+        }
+
+        void veto() {
+            vetoed = true;
+        }
+
+        boolean isCompleteOnExit(CheckoutDraft draft, String logicalPkg, long nowMs) {
+            if (!biometricPaused || vetoed || draft == null || !draft.isValid(logicalPkg, nowMs)) return false;
+            if (processingStartMs <= 0L || dialogStartMs <= 0L) return false;
+            long procDur = Math.max(processingLastMs, dialogStartMs) - processingStartMs;
+            long dlgDur = nowMs - dialogStartMs;
+            long totalAge = nowMs - processingStartMs;
+            return procDur >= MIN_PROCESSING_MS
+                    && dlgDur >= MIN_COMPLETION_DIALOG_MS
+                    && totalAge <= MAX_CHAIN_AGE_MS;
+        }
+    }
+
     private static final Pattern NON_PAY_WALLET_PAGE = Pattern.compile(
             "我的零钱|零钱余额|零钱通|支付分|银行卡管理|添加银行卡|亲属卡|客服中心|支付设置|"
             + "身份信息|筛选交易|查找交易|收支统计|账单列表|蚂蚁森林|花呗额度|借呗额度|"

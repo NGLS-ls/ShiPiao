@@ -744,8 +744,13 @@ public final class RuleEngine {
         return lines;
     }
 
-    /** Build a confirmed expense ParsedRecord from a checkout draft after explicit completion cue. */
+    /** Build a confirmed expense ParsedRecord from a checkout draft after explicit completion cue
+     *  or verified 5-step biometric chain (always popup-confirm, verifiedPayment=false). */
     ParsedRecord fromCheckoutDraft(PaySuccessGate.CheckoutDraft draft, long capturedMs) {
+        return fromCheckoutDraft(draft, capturedMs, false);
+    }
+
+    ParsedRecord fromCheckoutDraft(PaySuccessGate.CheckoutDraft draft, long capturedMs, boolean biometricChain) {
         if (draft == null || draft.amountFen <= 0) return null;
         String merchant = cleanMerchant(draft.merchant);
         String source = ParsedRecord.PKG_WECHAT.equals(draft.pkg) ? "微信"
@@ -757,7 +762,9 @@ public final class RuleEngine {
                 ? memRule.titleAlias
                 : buildTitle(merchant, ParsedRecord.TYPE_EXPENSE, category, merchant, false, false, false);
         String accountId = rememberedAccount(draft.pkg, memRule);
-        String note = buildDefaultNote(ParsedRecord.CH_ACCESSIBILITY, false, false, false, "");
+        String note = biometricChain
+                ? "自动记账(指纹付款待确认)"
+                : buildDefaultNote(ParsedRecord.CH_ACCESSIBILITY, false, false, false, "");
         return new ParsedRecord(
                 "ab-" + UUID.randomUUID().toString().substring(0, 12),
                 draft.pkg,
@@ -773,7 +780,7 @@ public final class RuleEngine {
                 ParsedRecord.CH_ACCESSIBILITY,
                 "",
                 capturedMs,
-                80,
+                biometricChain ? 72 : 80,
                 ParsedRecord.STATUS_PENDING,
                 accountId,
                 false, "", capturedMs, false);

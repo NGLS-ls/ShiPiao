@@ -42,6 +42,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             2500, 2800, 3200, 3600, 4200, 5000, 6500, 8500, 11000, 14000};
     private static final long DEFERRED_PAY_TTL_MS = 30_000L;
     private static final long DRAFT_CONFIRM_GRACE_MS = 450L;
+    private static final long BIO_CHAIN_NOTIFY_GRACE_MS = 1200L;
+    private static final long BIO_CHAIN_NO_NOTIFY_GRACE_MS = 280L;
     private static final long SUSPENDED_WATCHDOG_MS = 140L;
     private static final String DBG_TAG = "ShiPiaoPayDbg";
     private static final Pattern SENSITIVE_PATTERN = Pattern.compile(
@@ -54,6 +56,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private final Handler draftHandler = new Handler(Looper.getMainLooper());
     private final Handler suspendHandler = new Handler(Looper.getMainLooper());
     private final PaySuccessGate payGate = new PaySuccessGate();
+    private final PaySuccessGate.BiometricChain bioChain = new PaySuccessGate.BiometricChain();
     private volatile long generation;
     private int windowId = -1;
     private String foreground = "", windowPkg = "", scene = "";
@@ -68,6 +71,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private final android.graphics.Rect boundDialogBounds = new android.graphics.Rect();
     private PaySuccessGate.CheckoutDraft checkoutDraft;
     private PaySuccessGate.CheckoutDraft pendingDraftConfirm;
+    private boolean pendingDraftFromBioChain;
     private boolean loggedDraftStashed;
     private ParsedRecord deferredPayRecord;
     private long deferredPayUntilUptime;
@@ -455,9 +459,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 cw = Math.min(w - left, boundDialogBounds.width());
                 ch = Math.min(h - top, boundDialogBounds.height());
             } else {
-                // Exclude status bar and bottom 16% merchant-app action bar (e.g. Taobao "立即支付").
-                top = Math.round(h * 0.12f);
-                ch = Math.max(120, Math.round(h * 0.72f));
+                // Crop to bottom-half Alipay MSP sheet region (y=42%..95%) to eliminate upper
+                // merchant product text (speeds up PP-OCRv5 >2x) while excluding bottom gesture bar.
+                top = Math.round(h * 0.42f);
+                ch = Math.max(120, Math.round(h * 0.53f));
             }
         }
         Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888);
@@ -658,6 +663,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private void clearDraftConfirm() {
         draftHandler.removeCallbacksAndMessages(null);
         pendingDraftConfirm = null;
+        pendingDraftFromBioChain = false;
     }
 
     private void clearCheckoutState() {
@@ -665,6 +671,23 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         checkoutDraft = null;
         loggedDraftStashed = false;
         postBiometricUntilUptime = 0L;
+        bioChain.reset();
+    }
+
+    /** If a 5-step embedded Alipay biometric chain finished cleanly without OCR veto,
+     *  schedule a manual confirmation card (yielding to notifications if they arrive within 1.2s). */
+    private void maybeArmBiometricChainOnExit(long nowUp, AutobkConfig cfg) {
+        if (pendingDraftConfirm != null || checkoutDraft == null) return;
+        if (!bioChain.isCompleteOnExit(checkoutDraft, checkoutDraft.pkg, nowUp)) return;
+        PaySuccessGate.CheckoutDraft draft = checkoutDraft;
+        bioChain.reset();
+        pendingDraftConfirm = draft;
+        pendingDraftFromBioChain = true;
+        long grace = (cfg.isNotifyCaptureEnabled() && AutobkNotificationListener.isConnected())
+                ? BIO_CHAIN_NOTIFY_GRACE_MS : BIO_CHAIN_NO_NOTIFY_GRACE_MS;
+        dbg("BIO_CHAIN_ARMED grace=" + grace);
+        draftHandler.removeCallbacksAndMessages(null);
+        draftHandler.postDelayed(this::flushPendingDraftConfirm, grace);
     }
 
     /** Sanitized structural summary for Debug-only pay_trace.log (zero raw digits/text). */
@@ -713,22 +736,24 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void flushPendingDraftConfirmSoon() {
-        if (pendingDraftConfirm == null) return;
+        if (pendingDraftConfirm == null || pendingDraftFromBioChain) return;
         draftHandler.removeCallbacksAndMessages(null);
         draftHandler.postDelayed(this::flushPendingDraftConfirm, 120L);
     }
 
     private void flushPendingDraftConfirm() {
         PaySuccessGate.CheckoutDraft draft = pendingDraftConfirm;
+        boolean fromBioChain = pendingDraftFromBioChain;
         clearCheckoutState();
-        if (!serviceActive || draft == null || locked()) return;
+        if (!serviceActive || draft == null || locked() || ConfirmOverlayManager.isShowing()) return;
+        if (fromBioChain && ConfirmOverlayManager.wasDispatchedRecently(draft.pkg, 5_000L)) return;
         AutobkConfig cfg = new AutobkConfig(this);
         if (!cfg.isNodeCaptureEnabled() || !cfg.getWhitelistPackages().contains(draft.pkg)
                 || !cfg.trusted(draft.pkg)) return;
         ParsedRecord r = new RuleEngine(cfg.getMerchantMemory(draft.pkg))
-                .fromCheckoutDraft(draft, System.currentTimeMillis());
+                .fromCheckoutDraft(draft, System.currentTimeMillis(), fromBioChain);
         if (r == null) return;
-        if (cfg.isDebugLogEnabled()) trace("PAY_DRAFT_CONFIRMED");
+        if (cfg.isDebugLogEnabled()) trace(fromBioChain ? "PAY_BIO_CHAIN_CONFIRMED" : "PAY_DRAFT_CONFIRMED");
         ConfirmOverlayManager.dispatchCandidate(this, r, cfg, new AutobkStore(this), 0L, false, null);
     }
 
@@ -918,6 +943,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         // System window metadata is only useful for invalidating an existing visit
         // or re-binding an underlying pay container after a password/loading dialog closes.
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (postBiometricDialogBound && windowId >= 0 && !isWindowStillActive(windowId, windowPkg)) {
+                maybeArmBiometricChainOnExit(SystemClock.uptimeMillis(), new AutobkConfig(this));
+            }
             if (pendingDraftConfirm != null) {
                 String activeWinPkg = windowPkg.isEmpty() ? pendingDraftConfirm.pkg : windowPkg;
                 String suspWinPkg = suspendedPayWindowPkg.isEmpty() ? pendingDraftConfirm.pkg : suspendedPayWindowPkg;
@@ -1009,9 +1037,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         }
                     }
                     if (pendingDraftConfirm != null) flushPendingDraftConfirmSoon();
+                    else if (inActiveMsp) maybeArmBiometricChainOnExit(SystemClock.uptimeMillis(), cfg);
                     if (inActiveMsp) {
                         clearSuspendedPay();
-                        if (pendingDraftConfirm == null) checkoutDraft = null;
+                        if (pendingDraftConfirm == null) {
+                            checkoutDraft = null;
+                            bioChain.reset();
+                        }
                         resetWindow();
                     }
                     return;
@@ -1073,6 +1105,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         scene = keepScene;
                         windowId = event.getWindowId();
                         postBiometricDialogBound = true;
+                        bioChain.onCompletionDialogOpen(now);
                         captureWindowBounds(windowId, boundDialogBounds);
                         dbg("POST_BIO_DIALOG_BOUNDS=" + boundDialogBounds.toShortString());
                         payGate.clearSensitiveImmediate();
@@ -1096,6 +1129,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         && windowPkg.equals(eventPkg) && !PaySuccessGate.isPayExitActivity(cls)
                         && (PaySuccessGate.isTransientPayOverlay(cls) || event.getWindowId() >= 0)
                         && payGate.isArmed(now)) {
+                    if (postBiometricDialogBound && cls != null && cls.contains("CashDeskActivity")) {
+                        maybeArmBiometricChainOnExit(now, cfg);
+                    }
                     suspendedPayWindowId = windowId;
                     suspendedOverlayWindowId = event.getWindowId();
                     suspendedPayPkg = foreground;
@@ -1107,6 +1143,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             || clsLower.contains("biometric")
                             || clsLower.contains("verifyidentity")
                             || clsLower.contains("loading");
+                    if (clsLower.contains("fingerprint") || clsLower.contains("biometric") || clsLower.contains("verifyidentity")) {
+                        if (checkoutDraft != null) bioChain.onBiometricPause(now);
+                    } else if (clsLower.contains("pwd") || clsLower.contains("password")) {
+                        bioChain.veto();
+                    }
                     dbg("PAY_DIALOG_PAUSE cls=" + cls + " suspWin=" + suspendedPayWindowId
                             + " ovWin=" + suspendedOverlayWindowId + " draftSet=" + (checkoutDraft != null));
                     payGate.markSensitive(now);
@@ -1260,6 +1301,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 long nowUp = SystemClock.uptimeMillis();
                 if (cfg.isNodeCaptureEnabled() && !lines.isEmpty()) {
                     stashCheckoutDraft(pkg, lines, nowUp, cfg);
+                }
+                if (postBiometricUntilUptime > nowUp) {
+                    if (inputPresent || text.contains("输入支付密码") || text.contains("验证密码")
+                            || text.contains("支付失败") || text.contains("付款失败") || text.contains("余额不足")) {
+                        bioChain.veto();
+                    } else if (!lines.isEmpty()) {
+                        bioChain.onPostBiometricProcessing(nowUp);
+                    }
                 }
                 dbg("inspect paySensitive lines=" + lines.size() + " input=" + inputPresent
                         + " draftSet=" + (checkoutDraft != null));
@@ -1670,11 +1719,15 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         if (payOcr ? PaySuccessGate.isCheckoutOrSensitive(compact) : sensitive(lines)) {
+            if (payOcr && (compact.contains("输入支付密码") || compact.contains("验证密码") || compact.contains("请验证指纹"))) {
+                bioChain.veto();
+            }
             if (payOcr) pausePaySensitive(SystemClock.uptimeMillis());
             else pauseSensitiveWindow(true);
             return;
         }
         if (payOcr && PaySuccessGate.isNonPayPage(compact)) {
+            bioChain.veto();
             attempts = PaySuccessGate.MAX_PAY_ATTEMPTS;
             return;
         }
@@ -1708,8 +1761,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         else if (packet) retryPacket(ticket, android.text.TextUtils.join("", lines)
                 .replaceAll("\\s+", "").contains("红包"));
         else if (payOcr) {
-            long nextDelay = (postBiometricDialogBound && attempts == 1 && (lines == null || lines.isEmpty()))
-                    ? 120L
+            long nextDelay = (postBiometricDialogBound && attempts < 3)
+                    ? 180L
                     : PaySuccessGate.payRetryDelayMs(attempts, false);
             if (nextDelay >= 0 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
                 schedule(ticket, nextDelay);
