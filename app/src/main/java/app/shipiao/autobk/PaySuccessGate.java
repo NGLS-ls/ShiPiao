@@ -28,8 +28,11 @@ final class PaySuccessGate {
     private static final Pattern DRAFT_AMOUNT = Pattern.compile(
             "(?:[¥￥]|CNY|RMB|人民币)\\s*(\\d{1,3}(?:,\\d{3}){0,2}(?:\\.\\d{1,2})?|\\d{1,8}(?:\\.\\d{1,2})?)(?!\\d)");
 
+    private static final Pattern DRAFT_YUAN_AMOUNT = Pattern.compile(
+            "(?<![\\d.,])(\\d{1,3}(?:,\\d{3}){0,2}(?:\\.\\d{1,2})?|\\d{1,8}(?:\\.\\d{1,2})?)\\s*元(?!/)");
+
     private static final Pattern DRAFT_NOISE_LINE = Pattern.compile(
-            "(?:余额(?!宝)|可用额度|剩余可用|信用额度|应还|立减|优惠|原价|满\\d|减\\d|手续费|总计|合计|已省|抵扣|信贷|提供服务)");
+            "(?:余额(?!宝)|可用额度|剩余可用|信用额度|应还|立减|优惠|原价|满\\d|减\\d|手续费|总计|合计|已省|抵扣|信贷|提供服务|分期|每期|免息|利率|%|折|券)");
 
     private static final Pattern DRAFT_NON_MERCHANT = Pattern.compile(
             "^(?:[×xX✕✓✔]|使用密码|请验证指纹|验证指纹|指纹支付|付款|立即付款|确认付款|立即支付|账号|账户|花呗|余额宝|账户余额|零钱|零钱通|支付宝|微信支付|完成|返回|取消|信用卡|储蓄卡|信贷.*)$");
@@ -248,29 +251,32 @@ final class PaySuccessGate {
             "^(\\d{1,3}(?:,\\d{3}){0,2}\\.\\d{1,2}|\\d{1,8}\\.\\d{1,2})$");
 
     /** Extract ONLY non-sensitive (amountFen, optional merchant) from an armed checkout/fingerprint sheet.
-     *  Handles FlyBird split TextViews such as ["¥", "9.20"] or ["¥", "9", ".20"] as well as "¥9.20".
+     *  Handles FlyBird split TextViews such as ["¥", "9.20"], ["¥", "9", ".20"], "9.20元", or "¥9.20".
      *  Never stores passwords, PINs, account IDs, or masked phone numbers. */
     static CheckoutDraft extractCheckoutDraft(String pkg, List<String> lines, long nowUptime, CheckoutDraft previous) {
         if (pkg == null || lines == null || lines.isEmpty()) return null;
         String compact = BillTrigger.compact(lines);
         if (isNonPayPage(compact)) return null;
         if (compact.contains("输入支付密码") || compact.contains("验证密码")) return null;
-        long foundFen = -1L;
+        long symFen = -1L;
+        boolean symConflict = false;
+        long fallbackFen = -1L;
+        boolean fallbackConflict = false;
         for (int i = 0; i < lines.size(); i++) {
             String raw = lines.get(i);
             if (raw == null) continue;
-            String line = raw.trim();
+            String line = raw.replace('\u00A0', ' ').trim();
             if (line.isEmpty() || DRAFT_NOISE_LINE.matcher(line).find()) continue;
-            boolean matchedOnLine = false;
+            boolean matchedSym = false;
             java.util.regex.Matcher m = DRAFT_AMOUNT.matcher(line);
             while (m.find()) {
                 long fen = RuleEngine.parseYuanToFen(m.group(1));
                 if (fen <= 0 || fen > 99_999_999_99L) continue;
-                if (foundFen > 0 && foundFen != fen) return null;
-                foundFen = fen;
-                matchedOnLine = true;
+                if (symFen > 0 && symFen != fen) symConflict = true;
+                else symFen = fen;
+                matchedSym = true;
             }
-            if (matchedOnLine) continue;
+            if (matchedSym) continue;
             // Handle split currency symbol node: ["¥", "9.20"] or ["¥", "9", ".20"]
             if ("¥".equals(line) || "￥".equals(line)) {
                 String next = (i + 1 < lines.size() && lines.get(i + 1) != null) ? lines.get(i + 1).trim() : "";
@@ -281,18 +287,37 @@ final class PaySuccessGate {
                 }
                 long fen = RuleEngine.parseYuanToFen(combined);
                 if (fen > 0 && fen <= 99_999_999_99L) {
-                    if (foundFen > 0 && foundFen != fen) return null;
-                    foundFen = fen;
+                    if (symFen > 0 && symFen != fen) symConflict = true;
+                    else symFen = fen;
                 }
-            } else if (DRAFT_DECIMAL_ONLY.matcher(line).matches()) {
-                // Standalone decimal amount on a checkout sheet (e.g., "9.20" when ¥ is drawn as an icon)
+                continue;
+            }
+            // Spoken / unit-suffixed amount ("9.20元" or "支付9.20元")
+            java.util.regex.Matcher ym = DRAFT_YUAN_AMOUNT.matcher(line);
+            while (ym.find()) {
+                long fen = RuleEngine.parseYuanToFen(ym.group(1));
+                if (fen <= 0 || fen > 99_999_999_99L) continue;
+                if (fallbackFen > 0 && fallbackFen != fen) fallbackConflict = true;
+                else fallbackFen = fen;
+            }
+            // Standalone decimal amount ("9.20" when ¥ is drawn as an icon)
+            if (DRAFT_DECIMAL_ONLY.matcher(line).matches()) {
                 long fen = RuleEngine.parseYuanToFen(line);
                 if (fen > 0 && fen <= 99_999_999_99L) {
-                    if (foundFen > 0 && foundFen != fen) return null;
-                    foundFen = fen;
+                    if (fallbackFen > 0 && fallbackFen != fen) fallbackConflict = true;
+                    else fallbackFen = fen;
+                }
+            } else if (line.matches("^\\d{1,8}$") && i + 1 < lines.size() && lines.get(i + 1) != null
+                    && lines.get(i + 1).trim().matches("^\\.\\d{1,2}$")) {
+                long fen = RuleEngine.parseYuanToFen(line + lines.get(i + 1).trim());
+                if (fen > 0 && fen <= 99_999_999_99L) {
+                    if (fallbackFen > 0 && fallbackFen != fen) fallbackConflict = true;
+                    else fallbackFen = fen;
                 }
             }
         }
+        long foundFen = (!symConflict && symFen > 0) ? symFen
+                : (!fallbackConflict && fallbackFen > 0) ? fallbackFen : -1L;
         if (foundFen <= 0) return null;
         String merchant = "";
         for (String raw : lines) {

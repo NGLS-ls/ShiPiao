@@ -63,6 +63,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private String suspendedPayPkg = "", suspendedPayWindowPkg = "", suspendedPayScene = "";
     private long suspendedPayUntilUptime;
     private boolean suspendedFromBiometricOrLoading;
+    private long postBiometricUntilUptime;
     private PaySuccessGate.CheckoutDraft checkoutDraft;
     private PaySuccessGate.CheckoutDraft pendingDraftConfirm;
     private boolean loggedDraftStashed;
@@ -595,6 +596,25 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         clearDraftConfirm();
         checkoutDraft = null;
         loggedDraftStashed = false;
+        postBiometricUntilUptime = 0L;
+    }
+
+    /** Sanitized structural summary for Debug-only pay_trace.log (zero raw digits/text). */
+    private static String lineShapes(List<String> lines) {
+        if (lines == null || lines.isEmpty()) return "[]";
+        StringBuilder sb = new StringBuilder("[");
+        int n = Math.min(lines.size(), 14);
+        for (int i = 0; i < n; i++) {
+            if (i > 0) sb.append(',');
+            String s = lines.get(i) == null ? "" : lines.get(i).trim();
+            boolean sym = s.contains("¥") || s.contains("￥") || s.contains("元");
+            boolean dot = s.contains(".");
+            boolean dig = s.matches(".*\\d.*");
+            boolean pwd = s.contains("密码") || s.contains("指纹");
+            sb.append(s.length()).append(sym ? "Y" : "").append(dot ? "D" : "").append(dig ? "#" : "").append(pwd ? "P" : "");
+        }
+        sb.append(']');
+        return sb.toString();
     }
 
     private void stashCheckoutDraft(String logicalPkg, List<String> lines, long nowUp, AutobkConfig cfg) {
@@ -606,6 +626,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 loggedDraftStashed = true;
                 trace("PAY_DRAFT_STASHED");
             }
+        } else if (checkoutDraft == null && lines != null && !lines.isEmpty()) {
+            dbg("draftMiss shapes=" + lineShapes(lines));
         }
     }
 
@@ -770,8 +792,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         scene = resumeScene;
         windowId = resumeWinId;
         clearSuspendedPay();
-        if (fastOcr) payGate.clearSensitiveImmediate();
-        else payGate.clearSensitive();
+        if (fastOcr) {
+            payGate.clearSensitiveImmediate();
+            postBiometricUntilUptime = now + 8_000L;
+        } else {
+            payGate.clearSensitive();
+        }
         if (cfg.isDebugLogEnabled()) trace("PAY_RESUMED");
         startDetail(eventTime > 0 ? eventTime : now, cfg);
         // Inspect Accessibility Nodes immediately (0ms, 0 screenshots) so 300-400ms
@@ -956,6 +982,33 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 long now = SystemClock.uptimeMillis();
                 if (handleTransientOverlayCompletion(event, pkg, eventPkg, cls, cfg)) {
                     return;
+                }
+                // Post-biometric completion popup: e.g. Alipay/Taobao pops an empty-node android.app.Dialog
+                // showing an animated checkmark + "付款成功" for ~0.5-1.0s right after FingerprintCheckActivity closes!
+                // Instead of pausing it as a password dialog, bind it for immediate guarded OCR (FLAG_SECURE &
+                // sensitive-node guards still block any password keypad with 0 bitmaps).
+                if (payContainer() && windowId >= 0 && lastHit.isEmpty()
+                        && windowPkg.equals(eventPkg) && event.getWindowId() >= 0
+                        && "android.app.Dialog".equals(cls)
+                        && postBiometricUntilUptime > now && payGate.isArmed(now)) {
+                    List<String> dlgLines = collectEventAndOverlayTexts(event, eventPkg);
+                    String dlgCompact = BillTrigger.compact(dlgLines);
+                    if (dlgLines.isEmpty() && !PaySuccessGate.isCheckoutOrSensitive(dlgCompact)) {
+                        String keepFg = foreground;
+                        String keepWinPkg = windowPkg;
+                        String keepScene = scene;
+                        dbg("POST_BIO_DIALOG_BIND winId=" + event.getWindowId() + " prevWin=" + windowId
+                                + " draftSet=" + (checkoutDraft != null));
+                        resetWindow();
+                        foreground = keepFg;
+                        windowPkg = keepWinPkg;
+                        scene = keepScene;
+                        windowId = event.getWindowId();
+                        payGate.clearSensitiveImmediate();
+                        startDetail(event.getEventTime(), cfg);
+                        inspectWindow(cfg, true, java.util.Collections.emptyList());
+                        return;
+                    }
                 }
                 // Transparent pay containers (WxaLiteAppTransparentLiteUI) sit above OrderHandlerUI & LauncherUI;
                 // ignore delayed/background events from underlying inactive windows while our bound pay window is still active!
@@ -1548,6 +1601,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         if (payOcr) {
+            dbg("handleOcr payOcr lines=" + (lines == null ? -1 : lines.size())
+                    + " rec=" + (record != null) + " doneCue=" + PaySuccessGate.isCompletionCueOnly(pkg, compact)
+                    + " draftSet=" + (checkoutDraft != null));
             if (config.isDebugLogEnabled()) {
                 trace(record != null ? "PAY_SUCCESS_OCR" : "PAY_OCR_MISS");
             }
@@ -1643,6 +1699,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     getMainExecutor().execute(() -> {
                         if (ticket == generation) {
                             scheduled = false;
+                            if (payOcr) dbg("shotFail code=" + code + " winId=" + windowId);
                             if (manualBill) {
                                 finishManual("当前画面无法截图，请分享账单截图补记");
                                 return;

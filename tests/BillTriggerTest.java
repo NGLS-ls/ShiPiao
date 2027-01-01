@@ -494,6 +494,16 @@ public final class BillTriggerTest {
                 5000L, null);
         check(splitDraft2 != null && splitDraft2.amountFen == 920,
                 "extract checkout draft when FlyBird splits ¥ / 9.20 across TextViews");
+        PaySuccessGate.CheckoutDraft yuanDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("使用密码", "9.20元", "花呗", "3期免息 每期3.06元", "付款"),
+                5000L, null);
+        check(yuanDraft != null && yuanDraft.amountFen == 920,
+                "extract checkout draft from 9.20元 ignoring installment line");
+        PaySuccessGate.CheckoutDraft splitNoSymDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("使用密码", "9", ".20", "花呗", "付款"),
+                5000L, null);
+        check(splitNoSymDraft != null && splitNoSymDraft.amountFen == 920,
+                "extract checkout draft when ¥ is icon-only and 9 / .20 are split");
         PaySuccessGate.CheckoutDraft fingerDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
                 Arrays.asList("中广电移动网络有限公司", "¥10.00", "×", "使用密码", "请验证指纹"),
                 5000L, null);
