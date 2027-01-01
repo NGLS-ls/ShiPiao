@@ -484,6 +484,16 @@ public final class BillTriggerTest {
                 5000L, null);
         check(halfDraft != null && halfDraft.amountFen == 920 && halfDraft.merchant.isEmpty() && halfDraft.isValid(PKG_ALIPAY, 8000L),
                 "extract non-sensitive checkout draft from Alipay half-screen sheet");
+        PaySuccessGate.CheckoutDraft splitDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("×", "使用密码", "¥", "9", ".20", "账号", "176******82", "花呗", "付款"),
+                5000L, null);
+        check(splitDraft != null && splitDraft.amountFen == 920,
+                "extract checkout draft when FlyBird splits ¥ / 9 / .20 across TextViews");
+        PaySuccessGate.CheckoutDraft splitDraft2 = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("使用密码", "¥", "9.20", "花呗", "付款"),
+                5000L, null);
+        check(splitDraft2 != null && splitDraft2.amountFen == 920,
+                "extract checkout draft when FlyBird splits ¥ / 9.20 across TextViews");
         PaySuccessGate.CheckoutDraft fingerDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
                 Arrays.asList("中广电移动网络有限公司", "¥10.00", "×", "使用密码", "请验证指纹"),
                 5000L, null);

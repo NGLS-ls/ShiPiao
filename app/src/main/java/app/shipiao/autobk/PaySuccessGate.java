@@ -244,7 +244,11 @@ final class PaySuccessGate {
         return false;
     }
 
+    private static final Pattern DRAFT_DECIMAL_ONLY = Pattern.compile(
+            "^(\\d{1,3}(?:,\\d{3}){0,2}\\.\\d{1,2}|\\d{1,8}\\.\\d{1,2})$");
+
     /** Extract ONLY non-sensitive (amountFen, optional merchant) from an armed checkout/fingerprint sheet.
+     *  Handles FlyBird split TextViews such as ["¥", "9.20"] or ["¥", "9", ".20"] as well as "¥9.20".
      *  Never stores passwords, PINs, account IDs, or masked phone numbers. */
     static CheckoutDraft extractCheckoutDraft(String pkg, List<String> lines, long nowUptime, CheckoutDraft previous) {
         if (pkg == null || lines == null || lines.isEmpty()) return null;
@@ -252,16 +256,41 @@ final class PaySuccessGate {
         if (isNonPayPage(compact)) return null;
         if (compact.contains("输入支付密码") || compact.contains("验证密码")) return null;
         long foundFen = -1L;
-        for (String raw : lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            String raw = lines.get(i);
             if (raw == null) continue;
             String line = raw.trim();
             if (line.isEmpty() || DRAFT_NOISE_LINE.matcher(line).find()) continue;
+            boolean matchedOnLine = false;
             java.util.regex.Matcher m = DRAFT_AMOUNT.matcher(line);
             while (m.find()) {
                 long fen = RuleEngine.parseYuanToFen(m.group(1));
                 if (fen <= 0 || fen > 99_999_999_99L) continue;
                 if (foundFen > 0 && foundFen != fen) return null;
                 foundFen = fen;
+                matchedOnLine = true;
+            }
+            if (matchedOnLine) continue;
+            // Handle split currency symbol node: ["¥", "9.20"] or ["¥", "9", ".20"]
+            if ("¥".equals(line) || "￥".equals(line)) {
+                String next = (i + 1 < lines.size() && lines.get(i + 1) != null) ? lines.get(i + 1).trim() : "";
+                String next2 = (i + 2 < lines.size() && lines.get(i + 2) != null) ? lines.get(i + 2).trim() : "";
+                String combined = next;
+                if (next.matches("^\\d{1,8}$") && next2.matches("^\\.\\d{1,2}$")) {
+                    combined = next + next2;
+                }
+                long fen = RuleEngine.parseYuanToFen(combined);
+                if (fen > 0 && fen <= 99_999_999_99L) {
+                    if (foundFen > 0 && foundFen != fen) return null;
+                    foundFen = fen;
+                }
+            } else if (DRAFT_DECIMAL_ONLY.matcher(line).matches()) {
+                // Standalone decimal amount on a checkout sheet (e.g., "9.20" when ¥ is drawn as an icon)
+                long fen = RuleEngine.parseYuanToFen(line);
+                if (fen > 0 && fen <= 99_999_999_99L) {
+                    if (foundFen > 0 && foundFen != fen) return null;
+                    foundFen = fen;
+                }
             }
         }
         if (foundFen <= 0) return null;

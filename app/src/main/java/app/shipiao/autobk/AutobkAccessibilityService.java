@@ -42,7 +42,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             2500, 2800, 3200, 3600, 4200, 5000, 6500, 8500, 11000, 14000};
     private static final long DEFERRED_PAY_TTL_MS = 30_000L;
     private static final long DRAFT_CONFIRM_GRACE_MS = 450L;
-    private static final long SUSPENDED_WATCHDOG_MS = 220L;
+    private static final long SUSPENDED_WATCHDOG_MS = 140L;
+    private static final String DBG_TAG = "ShiPiaoPayDbg";
     private static final Pattern SENSITIVE_PATTERN = Pattern.compile(
             "密码|指纹|面容|验证码|立即支付|立即付款|确认付款|塞钱进红包");
     private static volatile AutobkAccessibilityService instance;
@@ -58,6 +59,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private String foreground = "", windowPkg = "", scene = "";
     private String lastTrackedPkg = "", lastTrackedCls = "";
     private int suspendedPayWindowId = -1;
+    private int suspendedOverlayWindowId = -1;
     private String suspendedPayPkg = "", suspendedPayWindowPkg = "", suspendedPayScene = "";
     private long suspendedPayUntilUptime;
     private boolean suspendedFromBiometricOrLoading;
@@ -416,9 +418,75 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private void clearSuspendedPay() {
         suspendHandler.removeCallbacksAndMessages(null);
         suspendedPayWindowId = -1;
+        suspendedOverlayWindowId = -1;
         suspendedPayPkg = suspendedPayWindowPkg = suspendedPayScene = "";
         suspendedPayUntilUptime = 0L;
         suspendedFromBiometricOrLoading = false;
+    }
+
+    private void dbg(String msg) {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            android.util.Log.d(DBG_TAG, msg);
+        }
+    }
+
+    /** Returns the active/focused application windowId belonging to targetPkg (or -1),
+     *  excluding excludedWinId (e.g., the FingerprintCheckActivity dialog window). */
+    private int findActiveAppWindowForPkg(String targetPkg, int excludedWinId) {
+        if (targetPkg == null || targetPkg.isEmpty()) return -1;
+        List<AccessibilityWindowInfo> windows = getWindows();
+        if (windows == null) return -1;
+        int bestActive = -1;
+        int bestAny = -1;
+        for (AccessibilityWindowInfo w : windows) {
+            if (w == null) continue;
+            try {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                int id = w.getId();
+                if (id < 0 || id == excludedWinId) continue;
+                AccessibilityNodeInfo root = null;
+                boolean pkgMatch = false;
+                try {
+                    root = w.getRoot();
+                    pkgMatch = root != null && root.getPackageName() != null
+                            && targetPkg.contentEquals(root.getPackageName());
+                } catch (RuntimeException ignored) {
+                } finally {
+                    if (root != null) root.recycle();
+                }
+                if (!pkgMatch) continue;
+                if (w.isActive() || w.isFocused()) bestActive = id;
+                else if (bestAny < 0) bestAny = id;
+            } finally {
+                try { w.recycle(); } catch (Throwable ignored) {}
+            }
+        }
+        return bestActive >= 0 ? bestActive : bestAny;
+    }
+
+    /** Fast 1ms UsageStats check for whether an Alipay MSP cashier activity is currently resumed in targetPkg. */
+    private boolean isMspResumedInUsage(String targetPkg, AutobkConfig cfg) {
+        if (targetPkg == null || targetPkg.isEmpty() || !cfg.usageAllowed()) return false;
+        try {
+            android.app.usage.UsageStatsManager mgr = getSystemService(android.app.usage.UsageStatsManager.class);
+            if (mgr == null) return false;
+            long end = System.currentTimeMillis();
+            android.app.usage.UsageEvents events = mgr.queryEvents(end - 12_000L, end + 1000L);
+            if (events == null) return false;
+            android.app.usage.UsageEvents.Event ev = new android.app.usage.UsageEvents.Event();
+            String latestCls = "";
+            String latestPkg = "";
+            while (events.hasNextEvent()) {
+                events.getNextEvent(ev);
+                if (ev.getEventType() == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED) {
+                    latestPkg = ev.getPackageName() == null ? "" : ev.getPackageName();
+                    latestCls = ev.getClassName() == null ? "" : ev.getClassName();
+                }
+            }
+            return targetPkg.equals(latestPkg) && CapturePolicy.isEmbeddedAlipayMspActivity(latestCls);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private void startSuspendedPayWatchdog() {
@@ -435,6 +503,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         long now = SystemClock.uptimeMillis();
         if (now > suspendedPayUntilUptime || !payGate.isArmed(now)) {
+            dbg("watchdog expire suspWin=" + suspendedPayWindowId);
             clearSuspendedPay();
             return;
         }
@@ -446,29 +515,43 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         suspendHandler.postDelayed(this::pollSuspendedPayResume, SUSPENDED_WATCHDOG_MS);
     }
 
-    /** Try exact suspendedPayWindowId first; if MspContainerActivity switched windowId after
-     *  FingerprintCheckActivity closed, inspect getRootInActiveWindow() of suspendedPayWindowPkg (0 screenshots). */
+    /** Try exact suspendedPayWindowId first; if MspContainerActivity switched windowId or has empty
+     *  Canvas/Lottie nodes after FingerprintCheckActivity closed, verify via active window / UsageStats. */
     private boolean tryResumeSuspendedPay(long eventTime, AutobkConfig cfg) {
         if (suspendedPayWindowId < 0 || suspendedPayPkg.isEmpty()) return false;
         String targetWinPkg = suspendedPayWindowPkg.isEmpty() ? suspendedPayPkg : suspendedPayWindowPkg;
         if (isSuspendedPayWindowActive()) {
+            dbg("tryResume exact winId=" + suspendedPayWindowId);
             return resumeSuspendedPay(eventTime, cfg);
         }
         AccessibilityNodeInfo root = null;
         try {
             root = getRootInActiveWindow();
-            if (root == null || root.getWindowId() < 0 || root.getPackageName() == null
-                    || !targetWinPkg.contentEquals(root.getPackageName())) {
-                return false;
-            }
-            int activeId = root.getWindowId();
-            List<String> lines = new ArrayList<>();
-            collectText(root, lines, 0, new int[]{0}, false, false);
-            String compact = BillTrigger.compact(lines);
-            if (PaySuccessGate.isCompletionCueOnly(suspendedPayPkg, compact)
-                    || PaySuccessGate.looksLikeActivePaySheet(suspendedPayPkg, compact)) {
-                suspendedPayWindowId = activeId;
-                return resumeSuspendedPay(eventTime, cfg);
+            if (root != null && root.getWindowId() >= 0 && root.getPackageName() != null
+                    && targetWinPkg.contentEquals(root.getPackageName())) {
+                int activeId = root.getWindowId();
+                List<String> lines = new ArrayList<>();
+                collectText(root, lines, 0, new int[]{0}, false, false);
+                String compact = BillTrigger.compact(lines);
+                boolean textMatch = PaySuccessGate.isCompletionCueOnly(suspendedPayPkg, compact)
+                        || PaySuccessGate.looksLikeActivePaySheet(suspendedPayPkg, compact);
+                boolean overlayGoneAndMsp = activeId != suspendedOverlayWindowId
+                        && !compact.contains("请验证指纹") && !compact.contains("验证指纹")
+                        && isMspResumedInUsage(targetWinPkg, cfg);
+                dbg("tryResume rootWin=" + activeId + " suspWin=" + suspendedPayWindowId
+                        + " ovWin=" + suspendedOverlayWindowId + " lines=" + lines.size()
+                        + " textMatch=" + textMatch + " mspUsage=" + overlayGoneAndMsp);
+                if (textMatch || overlayGoneAndMsp) {
+                    suspendedPayWindowId = activeId;
+                    return resumeSuspendedPay(eventTime, cfg);
+                }
+            } else if (isMspResumedInUsage(targetWinPkg, cfg)) {
+                int altWin = findActiveAppWindowForPkg(targetWinPkg, suspendedOverlayWindowId);
+                dbg("tryResume rootNull/other altWin=" + altWin + " ovWin=" + suspendedOverlayWindowId);
+                if (altWin >= 0) {
+                    suspendedPayWindowId = altWin;
+                    return resumeSuspendedPay(eventTime, cfg);
+                }
             }
         } catch (RuntimeException ignored) {
         } finally {
@@ -864,6 +947,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         && (PaySuccessGate.isTransientPayOverlay(cls) || event.getWindowId() >= 0)
                         && payGate.isArmed(now)) {
                     suspendedPayWindowId = windowId;
+                    suspendedOverlayWindowId = event.getWindowId();
                     suspendedPayPkg = foreground;
                     suspendedPayWindowPkg = windowPkg;
                     suspendedPayScene = scene;
@@ -873,6 +957,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             || clsLower.contains("biometric")
                             || clsLower.contains("verifyidentity")
                             || clsLower.contains("loading");
+                    dbg("PAY_DIALOG_PAUSE cls=" + cls + " suspWin=" + suspendedPayWindowId
+                            + " ovWin=" + suspendedOverlayWindowId + " draft=" + (checkoutDraft != null ? checkoutDraft.amountFen : -1));
                     payGate.markSensitive(now);
                     if (cfg.isDebugLogEnabled()) trace("PAY_DIALOG_PAUSE");
                     resetWindow();
@@ -1021,6 +1107,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 if (!inputPresent && cfg.isNodeCaptureEnabled()) {
                     stashCheckoutDraft(pkg, lines, nowUp, cfg);
                 }
+                dbg("inspect paySensitive lines=" + lines.size() + " input=" + inputPresent
+                        + " draft=" + (checkoutDraft != null ? checkoutDraft.amountFen : -1));
                 pausePaySensitive(nowUp);
             } else {
                 pauseSensitiveWindow(false);
@@ -1028,6 +1116,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         if (pay) {
+            dbg("inspect payOpen lines=" + lines.size() + " hints=" + hints.size()
+                    + " doneCue=" + PaySuccessGate.isCompletionCueOnly(pkg, text)
+                    + " draft=" + (checkoutDraft != null ? checkoutDraft.amountFen : -1));
             payGate.clearSensitive();
             if (!shared && PaySuccessGate.isNonPayPage(text)) return;
         }
@@ -1348,6 +1439,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         if (cfgLate.isDebugLogEnabled()) trace("PAY_SUCCESS_OCR");
                         clearCheckoutState();
                         ConfirmOverlayManager.dispatchCandidate(this, lateRec, cfgLate, new AutobkStore(this), 0L, false, null);
+                    } else if (PaySuccessGate.isCompletionCueOnly(pkg, compactLate)
+                            && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
+                        armDraftConfirm(checkoutDraft, cfgLate);
+                        flushPendingDraftConfirmSoon();
                     }
                 }
             }
@@ -1365,6 +1460,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     if (lateRec != null && PaySuccessGate.matchesPaySuccess(lateRec, lines)) {
                         if (cfgLate.isDebugLogEnabled()) trace("PAY_SUCCESS_OCR");
                         deliver(lateRec, cfgLate);
+                        return;
+                    }
+                    if (PaySuccessGate.isCompletionCueOnly(pkg, compactLate)
+                            && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
+                        armDraftConfirm(checkoutDraft, cfgLate);
+                        flushPendingDraftConfirmSoon();
                         return;
                     }
                 }
@@ -1406,6 +1507,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), config.getWhitelistPackages());
         if (payOcr && record != null && !PaySuccessGate.matchesPaySuccess(record, lines)) {
             record = null;
+        }
+        if (payOcr && record == null && PaySuccessGate.isCompletionCueOnly(pkg, compact)
+                && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
+            armDraftConfirm(checkoutDraft, config);
+            return;
         }
         if (payOcr) {
             if (config.isDebugLogEnabled()) {
