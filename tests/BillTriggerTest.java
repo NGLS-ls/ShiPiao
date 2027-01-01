@@ -514,8 +514,15 @@ public final class BillTriggerTest {
                 && !CapturePolicy.isEmbeddedAlipayMspActivity("com.taobao.tao.alipay.cashdesk.CashDeskActivity"),
                 "embedded MSP activity fence blocks all Taobao shopping pages");
         check(CapturePolicy.isEmbeddedAlipayMspOverlay("com.alipay.mobile.verifyidentity.module.fingerprint.FingerprintCheckActivity")
+                && CapturePolicy.isEmbeddedAlipayMspOverlay("com.alipay.android.app.pay.MiniLaucherActivity")
+                && CapturePolicy.isEmbeddedAlipayMspOverlay("com.taobao.tao.alipay.cashdesk.CashDeskActivity")
                 && !CapturePolicy.isEmbeddedAlipayMspOverlay("com.taobao.android.detail.alittdetail.TTDetailActivity"),
-                "embedded MSP overlay fence allows FingerprintCheckActivity only");
+                "embedded MSP overlay fence allows Alipay SDK & CashDesk overlays only");
+        check(PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "付款中")
+                && PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "支付成功")
+                && !PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "请验证指纹")
+                && !PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "招牌奶茶五选一"),
+                "looksLikeActivePaySheet detects resumed MSP sheet vs fingerprint or product page");
         ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
                 CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
         check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),

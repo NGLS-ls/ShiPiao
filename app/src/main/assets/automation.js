@@ -347,6 +347,7 @@ function explainCaptureLog(entry) {
     PAY_SECURE_WAIT: '支付安全页受系统保护，等待支付完成后继续检测',
     PAY_SUCCESS_NODE: '支付完成页文字已匹配',
     PAY_SUCCESS_OCR: '支付完成页端侧识别已命中',
+    PAY_DRAFT_STASHED: '已暂存收银台金额，等待支付完成确认',
     PAY_DRAFT_CONFIRMED: '已结合收银台金额与支付成功提示生成核对卡',
     PAY_OCR_READY: '支付完成页尚未就绪，跳过本次识别',
     PAY_OCR_MISS: '支付完成页未匹配完整金额',

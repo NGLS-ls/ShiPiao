@@ -102,6 +102,13 @@ final class PaySuccessGate {
         sensitiveNow = false;
     }
 
+    /** Immediately clear cooldown when resuming from non-keypad loading/fingerprint completion
+     *  so 300-400ms flash overlays can be captured without waiting 350ms. */
+    void clearSensitiveImmediate() {
+        sensitiveNow = false;
+        lastSensitiveUptime = 0L;
+    }
+
     boolean isArmed(long nowUptime) {
         return armedUntilUptime > 0 && nowUptime <= armedUntilUptime;
     }
@@ -275,6 +282,19 @@ final class PaySuccessGate {
             merchant = previous.merchant;
         }
         return new CheckoutDraft(pkg, foundFen, merchant, nowUptime);
+    }
+
+    /** True when an active window's text clearly belongs to an Alipay/WeChat MSP payment sheet
+     *  (used to re-bind when a cashier activity changes windowId after FingerprintCheckActivity closes). */
+    static boolean looksLikeActivePaySheet(String pkg, String compact) {
+        if (compact == null || compact.isEmpty()) return false;
+        if (isCompletionCueOnly(pkg, compact)) return true;
+        if (compact.contains("请验证指纹") || compact.contains("验证指纹")) return false;
+        return compact.contains("付款中") || compact.contains("支付中") || compact.contains("正在付款")
+                || compact.contains("正在支付") || compact.contains("处理中")
+                || compact.contains("付款方式") || compact.contains("花呗")
+                || compact.contains("使用密码") || compact.contains("确认付款")
+                || (HAS_AMOUNT.matcher(compact).find() && (compact.contains("付款") || compact.contains("完成")));
     }
 
     /** Strict completion evidence for front-loaded pay-success screens (does NOT require 账单详情 / 支付时间). */

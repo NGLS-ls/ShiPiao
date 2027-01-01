@@ -45,15 +45,12 @@ public final class CapturePolicy {
     public static boolean isEmbeddedAlipayMspOverlay(String cls) {
         if (cls == null || cls.isEmpty()) return false;
         String lower = cls.toLowerCase(Locale.ROOT);
-        return lower.startsWith("com.alipay.mobile.verifyidentity.")
-                || lower.startsWith("com.alipay.android.msp.")
-                || lower.startsWith("com.alipay.android.app.flybird.")
-                || lower.startsWith("com.alipay.security.mobile.")
-                || lower.startsWith("com.alipay.zoloz.")
-                || lower.startsWith("com.alipay.mobile.antui.")
+        return lower.startsWith("com.alipay.")
+                || lower.startsWith("com.taobao.tao.alipay.")
                 || lower.startsWith("android.app.")
                 || lower.startsWith("android.widget.")
-                || lower.startsWith("android.view.");
+                || lower.startsWith("android.view.")
+                || lower.startsWith("androidx.");
     }
 
     private static String scene(String cls) {
