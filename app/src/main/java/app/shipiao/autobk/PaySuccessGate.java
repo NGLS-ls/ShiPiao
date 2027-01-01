@@ -71,7 +71,7 @@ final class PaySuccessGate {
             "支付成功|付款成功|收款成功|已收钱|转账成功|已支付|已付款");
 
     private static final Pattern ALIPAY_SUCCESS = Pattern.compile(
-            "支付成功|付款成功|交易成功|消费成功|收款成功|扣款成功|已付款|已支付");
+            "支付成功|付款成功|交易成功|消费成功|收款成功|扣款成功|已付款|已支付|支付完成|付款完成");
 
     private static final Pattern HAS_AMOUNT = Pattern.compile(
             "(?:[¥￥]|CNY|RMB|人民币)\\s*[+−－-]?\\s*\\d{1,8}(?:,\\d{3})*(?:\\.\\d{1,2})?"
@@ -336,6 +336,21 @@ final class PaySuccessGate {
             merchant = previous.merchant;
         }
         return new CheckoutDraft(pkg, foundFen, merchant, nowUptime);
+    }
+
+    /** Strict check for a post-biometric Display-cropped completion flash (where a dimmed merchant app
+     *  like Taobao sits behind the translucent Alipay checkmark dialog). Rejects any password/biometric/failure
+     *  text while tolerating unrelated background product text from the host app. */
+    static boolean isPostBiometricFlashSuccess(String pkg, String compact) {
+        if (compact == null || compact.isEmpty()) return false;
+        if (FAILED_OR_PENDING.matcher(compact).find()) return false;
+        if (compact.contains("输入支付密码") || compact.contains("验证密码") || compact.contains("支付密码")
+                || compact.contains("请验证指纹") || compact.contains("验证指纹") || compact.contains("使用密码")) {
+            return false;
+        }
+        if (ParsedRecord.PKG_WECHAT.equals(pkg)) return WECHAT_SUCCESS.matcher(compact).find();
+        if (ParsedRecord.PKG_ALIPAY.equals(pkg)) return ALIPAY_SUCCESS.matcher(compact).find();
+        return false;
     }
 
     /** True when an active window's text clearly belongs to an Alipay/WeChat MSP payment sheet

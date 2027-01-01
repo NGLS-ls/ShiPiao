@@ -543,6 +543,11 @@ public final class BillTriggerTest {
                 && !PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "请验证指纹")
                 && !PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "招牌奶茶五选一"),
                 "looksLikeActivePaySheet detects resumed MSP sheet vs fingerprint or product page");
+        check(PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "招牌奶茶五选一支付成功小计¥9.2")
+                && PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "付款完成")
+                && !PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "支付成功输入支付密码")
+                && !PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "支付失败"),
+                "post-biometric display flash tolerates background product text while blocking password/failure");
         ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
                 CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
         check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),
