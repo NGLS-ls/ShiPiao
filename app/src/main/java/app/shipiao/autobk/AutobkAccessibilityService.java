@@ -425,9 +425,35 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void dbg(String msg) {
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            android.util.Log.d(DBG_TAG, msg);
-        }
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        android.util.Log.d(DBG_TAG, msg);
+        if (ocrExecutor.isShutdown()) return;
+        final String line = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+                .format(new java.util.Date()) + " " + msg;
+        ocrExecutor.execute(() -> {
+            try {
+                java.io.File dir = new java.io.File(getFilesDir(), "autobk");
+                if (!dir.exists()) dir.mkdirs();
+                java.io.File f = new java.io.File(dir, "pay_trace.log");
+                java.util.List<String> lines = new java.util.ArrayList<>();
+                if (f.exists()) {
+                    try (java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
+                        String s;
+                        while ((s = br.readLine()) != null) lines.add(s);
+                    }
+                }
+                lines.add(line);
+                while (lines.size() > 80) lines.remove(0);
+                try (java.io.BufferedWriter bw = new java.io.BufferedWriter(
+                        new java.io.OutputStreamWriter(new java.io.FileOutputStream(f, false), java.nio.charset.StandardCharsets.UTF_8))) {
+                    for (String l : lines) {
+                        bw.write(l);
+                        bw.newLine();
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
     }
 
     /** Returns the active/focused application windowId belonging to targetPkg (or -1),
@@ -958,14 +984,18 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             || clsLower.contains("verifyidentity")
                             || clsLower.contains("loading");
                     dbg("PAY_DIALOG_PAUSE cls=" + cls + " suspWin=" + suspendedPayWindowId
-                            + " ovWin=" + suspendedOverlayWindowId + " draft=" + (checkoutDraft != null ? checkoutDraft.amountFen : -1));
+                            + " ovWin=" + suspendedOverlayWindowId + " draftSet=" + (checkoutDraft != null));
                     payGate.markSensitive(now);
                     if (cfg.isDebugLogEnabled()) trace("PAY_DIALOG_PAUSE");
                     resetWindow();
                     startSuspendedPayWatchdog();
                     return;
                 }
-                if (PaySuccessGate.isPayExitActivity(cls) || !windowPkg.equals(eventPkg)) {
+                if (PaySuccessGate.isPayExitActivity(cls)
+                        || (!windowPkg.isEmpty() && !windowPkg.equals(eventPkg))
+                        || (!suspendedPayWindowPkg.isEmpty() && !suspendedPayWindowPkg.equals(eventPkg))) {
+                    dbg("clearSusp exit=" + PaySuccessGate.isPayExitActivity(cls)
+                            + " cls=" + cls + " winPkg=" + windowPkg + " suspPkg=" + suspendedPayWindowPkg + " evPkg=" + eventPkg);
                     clearSuspendedPay();
                     if (pendingDraftConfirm != null) flushPendingDraftConfirmSoon();
                     else if (PaySuccessGate.isPayExitActivity(cls)) checkoutDraft = null;
@@ -1104,11 +1134,11 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (paySensitive) {
             if (pay) {
                 long nowUp = SystemClock.uptimeMillis();
-                if (!inputPresent && cfg.isNodeCaptureEnabled()) {
+                if (cfg.isNodeCaptureEnabled() && !lines.isEmpty()) {
                     stashCheckoutDraft(pkg, lines, nowUp, cfg);
                 }
                 dbg("inspect paySensitive lines=" + lines.size() + " input=" + inputPresent
-                        + " draft=" + (checkoutDraft != null ? checkoutDraft.amountFen : -1));
+                        + " draftSet=" + (checkoutDraft != null));
                 pausePaySensitive(nowUp);
             } else {
                 pauseSensitiveWindow(false);
@@ -1116,9 +1146,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         if (pay) {
+            if (cfg.isNodeCaptureEnabled() && !lines.isEmpty()
+                    && !PaySuccessGate.isCompletionCueOnly(pkg, text)) {
+                stashCheckoutDraft(pkg, lines, SystemClock.uptimeMillis(), cfg);
+            }
             dbg("inspect payOpen lines=" + lines.size() + " hints=" + hints.size()
                     + " doneCue=" + PaySuccessGate.isCompletionCueOnly(pkg, text)
-                    + " draft=" + (checkoutDraft != null ? checkoutDraft.amountFen : -1));
+                    + " draftSet=" + (checkoutDraft != null));
             payGate.clearSensitive();
             if (!shared && PaySuccessGate.isNonPayPage(text)) return;
         }
