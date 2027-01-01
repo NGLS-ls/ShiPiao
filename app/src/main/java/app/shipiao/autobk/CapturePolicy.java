@@ -51,7 +51,9 @@ public final class CapturePolicy {
                 || "com.alipay.android.msp.ui.views.MspUniRenderActivity".equals(cls)
                 || "com.alipay.android.msp.ui.views.MspWebActivity".equals(cls)
                 || "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity".equals(cls)
-                || "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity".equals(cls));
+                || "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity".equals(cls)
+                || "com.alipay.mobile.nebulacore.ui.H5Activity".equals(cls)
+                || "com.alipay.mobile.nebulax.integration.mpaas.activity.NebulaActivity".equals(cls));
     }
 
     public static boolean billDetail(String pkg, String cls) {

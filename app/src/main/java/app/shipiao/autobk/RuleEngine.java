@@ -140,8 +140,16 @@ public final class RuleEngine {
             + "收款成功|收钱到账|已收款|收钱码收款|到账\\d|已到账|转账到账|转出成功|转入成功|"
             + "退款成功|退款到账|已退款|还款成功)");
 
+    private static final Pattern PAY_SUCCESS_PROMO_CUTOFF = Pattern.compile(
+            "(?:支金豆|体验金|一键领|免费领|去看看|蚂蚁保|满\\d+(?:\\.\\d+)?元可用|购.{1,16}券|优惠券|限时福利|签到领|摇一摇|立即领取)");
+
+    private static final Pattern PAY_SUCCESS_DISCOUNT_LINE = Pattern.compile(
+            "(?:立减|优惠|抵扣|已省|红包|满减|随机立减)");
+
     private static final Set<String> CHROME_WORDS = new HashSet<String>(Arrays.asList(
-            "完成", "返回商家", "返回", "确定", "知道了", "查看账单", "查看详情", "商家服务",
+            "完成", "回首页", "返回商家", "返回", "确定", "知道了", "查看账单", "查看详情", "商家服务",
+            "一键领", "免费领", "去看看", "支金豆", "体验金", "蚂蚁保", "支付宝随机立减", "随机立减",
+            "使用密码", "请验证指纹", "付款", "账号", "账户", "信贷",
             "支付方式", "付款方式", "优惠", "已优惠", "微信支付", "支付宝", "支付宝支付", "财付通",
             "支付成功", "付款成功", "交易成功", "消费成功", "收款成功", "转账成功", "充值成功",
             "提现成功", "退款成功", "退款到账", "已退款", "已支付", "已付款", "已收款", "已收钱",
@@ -325,7 +333,7 @@ public final class RuleEngine {
         if (ParsedRecord.PKG_WECHAT.equals(event.packageName)) {
             result = parseWeChat(event, lines, joined, isOcr);
         } else if (ParsedRecord.PKG_ALIPAY.equals(event.packageName)) {
-            result = parseAlipay(event, lines, joined, isOcr);
+            result = parseAlipay(event, lines, joined, isOcr, paySuccessMode);
         } else return null;
         if (paySuccessMode) {
             return PaySuccessGate.matchesPaySuccess(result, lines) ? result : null;
@@ -721,7 +729,42 @@ public final class RuleEngine {
         return lines;
     }
 
-    private ParsedRecord parseAlipay(CaptureEvent event, List<String> lines, String joined, boolean isOcr) {
+    /** Build a confirmed expense ParsedRecord from a checkout draft after explicit completion cue. */
+    ParsedRecord fromCheckoutDraft(PaySuccessGate.CheckoutDraft draft, long capturedMs) {
+        if (draft == null || draft.amountFen <= 0) return null;
+        String merchant = cleanMerchant(draft.merchant);
+        String source = ParsedRecord.PKG_WECHAT.equals(draft.pkg) ? "微信"
+                : ParsedRecord.PKG_ALIPAY.equals(draft.pkg) ? "支付宝" : "";
+        if (source.isEmpty()) return null;
+        MerchantRule memRule = lookupMerchantRule(merchant, ParsedRecord.TYPE_EXPENSE);
+        String category = resolveCategory(merchant, merchant, ParsedRecord.TYPE_EXPENSE, null, memRule);
+        String title = (memRule != null && !memRule.titleAlias.isEmpty())
+                ? memRule.titleAlias
+                : buildTitle(merchant, ParsedRecord.TYPE_EXPENSE, category, merchant, false, false, false);
+        String accountId = rememberedAccount(draft.pkg, memRule);
+        String note = buildDefaultNote(ParsedRecord.CH_ACCESSIBILITY, false, false, false, "");
+        return new ParsedRecord(
+                "ab-" + UUID.randomUUID().toString().substring(0, 12),
+                draft.pkg,
+                source,
+                ParsedRecord.TYPE_EXPENSE,
+                draft.amountFen,
+                "CNY",
+                merchant,
+                title,
+                category,
+                note,
+                "",
+                ParsedRecord.CH_ACCESSIBILITY,
+                "",
+                capturedMs,
+                80,
+                ParsedRecord.STATUS_PENDING,
+                accountId,
+                false, "", capturedMs, false);
+    }
+
+    private ParsedRecord parseAlipay(CaptureEvent event, List<String> lines, String joined, boolean isOcr, boolean paySuccessMode) {
         boolean isNotif = ParsedRecord.CH_NOTIFICATION.equals(event.channel);
         if (isNotif && ALIPAY_NOTIF_NOISE.matcher(joined).find() && !ALIPAY_NOTIF_COMPLETION.matcher(joined).find()) {
             return null;
@@ -759,8 +802,14 @@ public final class RuleEngine {
             type = ParsedRecord.TYPE_INCOME;
         }
 
-        int anchorLine = findAnchorLine(lines, isBillDetail);
-        AmountHit amountHit = extractAmount(transactionAmounts(lines, isRefund), isOcr, isBillDetail, isNotif, anchorLine);
+        List<String> parseLines = lines;
+        int anchorLine = findAnchorLine(parseLines, isBillDetail);
+        if (paySuccessMode && !isBillDetail && anchorLine >= 0) {
+            parseLines = trimPaySuccessPromoFooter(lines, anchorLine);
+        }
+        AmountHit amountHit = (paySuccessMode && !isBillDetail && !isRefund)
+                ? extractPaySuccessAmount(parseLines, isOcr, anchorLine)
+                : extractAmount(transactionAmounts(parseLines, isRefund), isOcr, isBillDetail, isNotif, anchorLine);
         if (amountHit == null || amountHit.amountFen <= 0) {
             return null;
         }
@@ -774,14 +823,15 @@ public final class RuleEngine {
             if ("refund".equals(forcedCategory)) forcedCategory = null;
         }
 
-        String merchant = extractMerchant(lines, anchorLine, joined);
+        String parseJoined = (parseLines == lines) ? joined : joinLines(parseLines);
+        String merchant = extractMerchant(parseLines, anchorLine, parseJoined);
         String tradeNo = isRefund ? refundNo(joined) : extractTradeNo(joined);
-        long recordTimeMs = extractTransactionTimeMs(lines, event.timestampMs);
+        long recordTimeMs = extractTransactionTimeMs(parseLines, event.timestampMs);
         MerchantRule memRule = lookupMerchantRule(merchant, isRefund ? "refund" : type);
-        String category = resolveCategory(merchant, joined, type, forcedCategory, memRule);
+        String category = resolveCategory(merchant, parseJoined, type, forcedCategory, memRule);
         String title = (memRule != null && !memRule.titleAlias.isEmpty())
                 ? memRule.titleAlias
-                : buildTitle(merchant, type, category, joined, isRefund, isRepay, isNeutralTransfer);
+                : buildTitle(merchant, type, category, parseJoined, isRefund, isRepay, isNeutralTransfer);
         String accountId = rememberedAccount(event.packageName, memRule);
 
         int confidence = computeConfidence(isOcr, isBillDetail, amountHit.highConfidence, !merchant.isEmpty(), !tradeNo.isEmpty());
@@ -806,6 +856,88 @@ public final class RuleEngine {
                 ParsedRecord.STATUS_PENDING,
                 accountId,
                 false, "", event.timestampMs, verifiedPayment(event, lines, tradeNo, recordTimeMs));
+    }
+
+    /** Truncate bottom coupon/ad recommendation cards on live Alipay pay-success screens. */
+    private static List<String> trimPaySuccessPromoFooter(List<String> lines, int anchorLine) {
+        int cut = lines.size();
+        for (int i = anchorLine + 1; i < lines.size(); i++) {
+            if (PAY_SUCCESS_PROMO_CUTOFF.matcher(lines.get(i)).find()) {
+                cut = i;
+                break;
+            }
+        }
+        return cut == lines.size() ? lines : lines.subList(0, cut);
+    }
+
+    /**
+     * Extract the real paid hero amount on Alipay pay-success pages that also display an itemized
+     * breakdown (e.g., hero "¥9.99" followed by merchant "¥10.00" and discount "-¥0.01").
+     */
+    private static AmountHit extractPaySuccessAmount(List<String> lines, boolean isOcr, int anchorLine) {
+        if (anchorLine >= 0) {
+            int heroEnd = Math.min(lines.size() - 1, anchorLine + 2);
+            AmountHit hero = null;
+            int heroIdx = -1;
+            for (int i = anchorLine; i <= heroEnd; i++) {
+                String line = lines.get(i);
+                if (line.contains("付款方式") || line.contains("支付方式")) break;
+                if (PAY_SUCCESS_DISCOUNT_LINE.matcher(line).find()) continue;
+                Matcher m = CURRENCY_AMOUNT.matcher(line);
+                if (m.find()) {
+                    if (m.find()) return null;
+                    m.reset();
+                    m.find();
+                    char sign = leadingSign(m.group(1) + m.group(2));
+                    long fen = parseYuanToFen(m.group(2));
+                    if (sign == '-' || fen <= 0 || fen > 99_999_999_99L) continue;
+                    // Must be a clean hero line (standalone ¥9.99 or inline with 支付成功/付款成功),
+                    // NOT a merchant original-price breakdown row.
+                    String stripped = line.replace(m.group(0), "").replaceAll("[\\s·•支付成功付款交易]+", "");
+                    if (stripped.isEmpty()) {
+                        if (hero != null && hero.amountFen != fen) return null;
+                        hero = new AmountHit(fen, sign, true);
+                        heroIdx = i;
+                        break;
+                    }
+                } else if (i > anchorLine && (lines.get(i - 1).equals("¥") || lines.get(i - 1).equals("￥"))) {
+                    Matcher sm = STANDALONE_AMOUNT.matcher(line);
+                    if (sm.matches() && line.contains(".")) {
+                        long fen = parseYuanToFen(sm.group(1));
+                        if (fen > 0 && fen <= 99_999_999_99L) {
+                            hero = new AmountHit(fen, (char) 0, true);
+                            heroIdx = i;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (hero != null) {
+                boolean hasDiscount = false;
+                boolean hasUnexpectedConflict = false;
+                for (int i = heroIdx + 1; i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    if (PAY_SUCCESS_DISCOUNT_LINE.matcher(line).find()) {
+                        hasDiscount = true;
+                        continue;
+                    }
+                    Matcher m = CURRENCY_AMOUNT.matcher(line);
+                    while (m.find()) {
+                        char sign = leadingSign(m.group(1) + m.group(2));
+                        long fen = parseYuanToFen(m.group(2));
+                        if (sign == '-') {
+                            hasDiscount = true;
+                        } else if (fen > 0 && fen != hero.amountFen) {
+                            if (fen < hero.amountFen) hasUnexpectedConflict = true;
+                        }
+                    }
+                }
+                if (!hasUnexpectedConflict && (hasDiscount || heroIdx <= anchorLine + 2)) {
+                    return hero;
+                }
+            }
+        }
+        return extractAmount(transactionAmounts(lines, false), isOcr, false, false, anchorLine);
     }
 
     private static String normalizeOne(String raw) {
