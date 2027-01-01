@@ -150,9 +150,12 @@ function entry(original = {}) {
       const undoFn = original.id ? null : () => undoTxn(t.id);
       const nextAcct = draft.accountId;
       const topEl = $('article.entry .entryTop');
+      const entrySheet = stack.length ? stack[stack.length - 1] : null;
       const complete = (fromTimer) => {
         savingTicket = false;
-        if (!fromTimer || (topEl && topEl.isConnected)) {
+        const stillSameEntry =
+          !fromTimer || (topEl && topEl.isConnected && stack.length > 0 && stack[stack.length - 1] === entrySheet);
+        if (stillSameEntry) {
           closeAll();
           render(true);
           if (msg) toast(msg, undoFn);

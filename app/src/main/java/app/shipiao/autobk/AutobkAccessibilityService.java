@@ -132,8 +132,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 // WeChat/Alipay/Taobao dynamically toggle internal components (widgets/mini-programs) at runtime.
                 // Only clear trust cache & re-apply whitelist when the package itself or an MSP Activity changed.
                 String[] comps = intent.getStringArrayExtra(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST);
-                boolean relevant = false;
-                if (comps != null) {
+                boolean relevant = (comps == null || comps.length == 0);
+                if (!relevant) {
                     for (String c : comps) {
                         if (changedPkg.equals(c) || CapturePolicy.isEmbeddedAlipayMspActivity(c)) {
                             relevant = true;

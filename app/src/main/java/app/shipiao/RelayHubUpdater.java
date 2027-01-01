@@ -344,8 +344,11 @@ public final class RelayHubUpdater {
                             || !RelayHubUpdateCore.isCanonicalChild(updatesDir, finalFile)) {
                         throw new IOException("安装包缓存路径未通过安全校验");
                     }
-                    if (partFile.exists()) partFile.delete();
-                    cleanupOldUpdateFiles(updatesDir, partFile, null);
+                    synchronized (stateLock) {
+                        if (closed || requestSeq.get() != mySeq) return;
+                        if (partFile.exists()) partFile.delete();
+                        cleanupOldUpdateFiles(updatesDir, partFile, null);
+                    }
 
                     HttpsURLConnection openedDl = (HttpsURLConnection) new URL(dlUrl).openConnection();
                     synchronized (stateLock) {

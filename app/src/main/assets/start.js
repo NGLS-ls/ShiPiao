@@ -138,14 +138,15 @@ function getBookRevision(id) {
   return null;
 }
 function save() {
+  const beforeRev = getBookRevision(bookId);
   let error = Phone.saveBook
     ? Phone.saveBook(bookId, JSON.stringify(book))
     : Phone.save(demo, JSON.stringify(book));
   if (error) {
     try {
-      const beforeRev = getBookRevision(bookId);
+      const readBeforeRev = getBookRevision(bookId);
       book = readBook(bookId);
-      lastRevision = beforeRev;
+      lastRevision = readBeforeRev;
     } catch (e) {
       toast('刷新账本失败：' + e.message);
       return false;
@@ -155,7 +156,8 @@ function save() {
     toast(error);
     return false;
   }
-  lastRevision = getBookRevision(bookId);
+  const afterRev = getBookRevision(bookId);
+  lastRevision = beforeRev !== null && afterRev === beforeRev + 1 ? afterRev : null;
   return true;
 }
 function switchBook(idOrDemo) {

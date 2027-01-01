@@ -162,10 +162,21 @@ public final class AutobkConfig {
         return ok;
     }
 
-    /** Forces an uncached live verification of an embedded MSP host (e.g. on fresh MSP cashier entry)
-     *  and refreshes the cache entry. */
+    private boolean trustedUncached(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String expected = prefs.getString("approved_" + pkg, "");
+        if (expected.isEmpty()) return false;
+        String cacheKey = "main|" + pkg + "|" + expected;
+        boolean ok = expected.equals(identity(pkg));
+        if (TRUST_CACHE.size() > 64) TRUST_CACHE.clear();
+        TRUST_CACHE.put(cacheKey, new TrustCacheEntry(ok, monotonicMs() + TRUST_CACHE_TTL_MS));
+        return ok;
+    }
+
+    /** Forces an uncached live verification of both Alipay and an embedded MSP host (e.g. on fresh MSP entry)
+     *  and refreshes both cache entries. */
     boolean verifyTrustedEmbeddedHostNow(String hostPkg) {
-        if (!CapturePolicy.isEmbeddedAlipayHost(hostPkg) || !trusted(ParsedRecord.PKG_ALIPAY)) return false;
+        if (!CapturePolicy.isEmbeddedAlipayHost(hostPkg) || !trustedUncached(ParsedRecord.PKG_ALIPAY)) return false;
         String expected = prefs.getString("approved_embedded_" + hostPkg, "");
         if (expected.isEmpty()) return false;
         String cacheKey = "emb|" + hostPkg + "|" + expected;
