@@ -64,6 +64,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private long suspendedPayUntilUptime;
     private boolean suspendedFromBiometricOrLoading;
     private long postBiometricUntilUptime;
+    private boolean postBiometricDialogBound;
+    private final android.graphics.Rect boundDialogBounds = new android.graphics.Rect();
     private PaySuccessGate.CheckoutDraft checkoutDraft;
     private PaySuccessGate.CheckoutDraft pendingDraftConfirm;
     private boolean loggedDraftStashed;
@@ -265,6 +267,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         resetVisit();
         foreground = windowPkg = scene = "";
         windowId = -1;
+        postBiometricDialogBound = false;
+        boundDialogBounds.setEmpty();
     }
 
     private void resetVisit() {
@@ -416,6 +420,70 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }, 220L);
     }
 
+    private void captureWindowBounds(int targetWinId, android.graphics.Rect out) {
+        out.setEmpty();
+        if (targetWinId < 0) return;
+        List<AccessibilityWindowInfo> windows = getWindows();
+        if (windows == null) return;
+        for (AccessibilityWindowInfo w : windows) {
+            if (w == null) continue;
+            try {
+                if (w.getId() == targetWinId) {
+                    w.getBoundsInScreen(out);
+                    return;
+                }
+            } finally {
+                try { w.recycle(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /** Composites a potentially translucent dialog bitmap onto an opaque background so DBNet
+     *  never sees alpha=0 premultiplied black pixels, and optionally crops a full-display fallback
+     *  shot to the dialog's bounds (excluding any background bottom checkout bar). */
+    private Bitmap preparePayBitmap(Bitmap raw, boolean fromDisplayFallback) {
+        if (raw == null || raw.isRecycled()) return null;
+        int w = raw.getWidth();
+        int h = raw.getHeight();
+        int left = 0, top = 0, cw = w, ch = h;
+        if (fromDisplayFallback && w >= 400 && h >= 800) {
+            if (!boundDialogBounds.isEmpty()
+                    && boundDialogBounds.width() >= 80 && boundDialogBounds.height() >= 60
+                    && boundDialogBounds.height() < Math.round(h * 0.85f)) {
+                left = Math.max(0, boundDialogBounds.left);
+                top = Math.max(0, boundDialogBounds.top);
+                cw = Math.min(w - left, boundDialogBounds.width());
+                ch = Math.min(h - top, boundDialogBounds.height());
+            } else {
+                // Exclude status bar and bottom 14% merchant-app action bar (e.g. Taobao "立即支付").
+                top = Math.round(h * 0.08f);
+                ch = Math.max(120, Math.round(h * 0.78f));
+            }
+        }
+        Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(out);
+        canvas.drawColor(android.graphics.Color.WHITE);
+        canvas.drawBitmap(raw, new android.graphics.Rect(left, top, left + cw, top + ch),
+                new android.graphics.Rect(0, 0, cw, ch), null);
+        raw.recycle();
+        return out;
+    }
+
+    private static int sampleNonUniformPct(Bitmap bmp) {
+        if (bmp == null || bmp.isRecycled() || bmp.getWidth() < 4 || bmp.getHeight() < 4) return 0;
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        int base = bmp.getPixel(0, 0);
+        int diff = 0, total = 0;
+        int stepX = Math.max(1, w / 24);
+        int stepY = Math.max(1, h / 24);
+        for (int y = 0; y < h; y += stepY) {
+            for (int x = 0; x < w; x += stepX) {
+                total++;
+                if (bmp.getPixel(x, y) != base) diff++;
+            }
+        }
+        return total == 0 ? 0 : (diff * 100) / total;
+    }
     private void clearSuspendedPay() {
         suspendHandler.removeCallbacksAndMessages(null);
         suspendedPayWindowId = -1;
@@ -1004,6 +1072,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         windowPkg = keepWinPkg;
                         scene = keepScene;
                         windowId = event.getWindowId();
+                        postBiometricDialogBound = true;
+                        captureWindowBounds(windowId, boundDialogBounds);
+                        dbg("POST_BIO_DIALOG_BOUNDS=" + boundDialogBounds.toShortString());
                         payGate.clearSensitiveImmediate();
                         startDetail(event.getEventTime(), cfg);
                         inspectWindow(cfg, true, java.util.Collections.emptyList());
@@ -1619,7 +1690,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         else if (packet) retryPacket(ticket, android.text.TextUtils.join("", lines)
                 .replaceAll("\\s+", "").contains("红包"));
         else if (payOcr) {
-            long nextDelay = PaySuccessGate.payRetryDelayMs(attempts, false);
+            long nextDelay = (postBiometricDialogBound && attempts == 1 && (lines == null || lines.isEmpty()))
+                    ? 120L
+                    : PaySuccessGate.payRetryDelayMs(attempts, false);
             if (nextDelay >= 0 && payGate.readyForGuardedOcr(SystemClock.uptimeMillis())) {
                 schedule(ticket, nextDelay);
             }
@@ -1668,6 +1741,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             final boolean packet = CapturePolicy.packetDetail(cls);
             final boolean payOcr = CapturePolicy.payResultContainer(pkg, cls)
                     && (!CapturePolicy.sharedBillContainer(pkg, cls) || (!nativeTitle && !manualBill));
+            final boolean useDisplayFallback = payOcr && postBiometricDialogBound && attempts >= 2;
             final long captured = System.currentTimeMillis();
             TakeScreenshotCallback callback = new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult result) {
@@ -1675,8 +1749,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         try (HardwareBuffer ignored = result.getHardwareBuffer()) {}
                         return;
                     }
-                    final Bitmap image = copyFrame(result);
+                    final Bitmap rawImage = copyFrame(result);
+                    if (rawImage == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
+                    final Bitmap image = (payOcr && postBiometricDialogBound)
+                            ? preparePayBitmap(rawImage, useDisplayFallback)
+                            : rawImage;
                     if (image == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
+                    if (payOcr) {
+                        dbg("shotOk disp=" + useDisplayFallback + " bmp=" + image.getWidth() + "x" + image.getHeight()
+                                + " varPct=" + sampleNonUniformPct(image));
+                    }
                     getMainExecutor().execute(() -> {
                         if (!valid(ticket)) {
                             blocked(ticket);
@@ -1743,7 +1825,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 }
             };
             try {
-                if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, ocrExecutor, callback);
+                if (Build.VERSION.SDK_INT >= 34 && !useDisplayFallback) takeScreenshotOfWindow(windowId, ocrExecutor, callback);
                 else takeScreenshot(Display.DEFAULT_DISPLAY, ocrExecutor, callback);
             } catch (RuntimeException error) { callback.onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); }
         }, delay);
