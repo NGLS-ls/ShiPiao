@@ -39,6 +39,13 @@ final class AutomationPanel {
         m.put("aliVersion",installed(ParsedRecord.PKG_ALIPAY));
         m.put("wxTrusted",cfg.trusted(ParsedRecord.PKG_WECHAT));
         m.put("aliTrusted",cfg.trusted(ParsedRecord.PKG_ALIPAY));
+        List<Map<String,Object>> embeddedHosts=cfg.listInstalledEmbeddedHosts();
+        int embeddedUntrusted=0;
+        for(Map<String,Object> eh:embeddedHosts){
+            if(!Boolean.TRUE.equals(eh.get("trusted"))) embeddedUntrusted++;
+        }
+        m.put("embeddedHosts",embeddedHosts);
+        m.put("embeddedUntrustedCount",embeddedUntrusted);
         m.put("connected",AutobkNotificationListener.isConnected());
         m.put("nodes",cfg.isNodeCaptureEnabled());
         m.put("notify",cfg.isNotifyCaptureEnabled());
@@ -57,7 +64,7 @@ final class AutomationPanel {
         m.put("listener",nm.isNotificationListenerAccessGranted(new ComponentName(host,AutobkNotificationListener.class)));
         m.put("post",nm.areNotificationsEnabled());
         m.put("power",host.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(host.getPackageName()));
-        m.put("rules",cfg.loadAllMerchantRules().size());
+        m.put("rules",cfg.getMerchantRulesCount());
         m.put("pending",store.loadPending().size());
         String defaultId=LedgerBridge.resolveWritableLedgerId(host,cfg.getDefaultLedgerId());
         LedgerBridge.LedgerMeta defMeta=LedgerBridge.findLedger(host,defaultId);
@@ -79,6 +86,12 @@ final class AutomationPanel {
         if(!cfg.approveInstalled(pkg))return false;
         set(key,true);
         return true;
+    }
+    @JavascriptInterface public int approveEmbeddedHosts(){
+        if(!cfg.trusted(ParsedRecord.PKG_ALIPAY)) return 0;
+        int count=cfg.approveEmbeddedAlipayHosts();
+        host.runOnUiThread(AutobkAccessibilityService::refreshServiceConfig);
+        return count;
     }
     @JavascriptInterface public void set(String key,boolean enabled){
         switch(key){
@@ -203,7 +216,7 @@ final class AutomationPanel {
         parse(alipay?ParsedRecord.PKG_ALIPAY:ParsedRecord.PKG_WECHAT,
             Arrays.asList(text.split("\\r?\\n")),ParsedRecord.CH_ACCESSIBILITY,"文本识别");
     }
-    static final int PICK_BILLS = 12;
+    static final int PICK_BILLS = MainActivity.REQ_PICK_BILLS;
     @JavascriptInterface public void pickBillImages(){
         host.runOnUiThread(()->{
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)

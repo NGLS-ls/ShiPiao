@@ -316,7 +316,7 @@ function receipt(t, pending = false) {
       ? md(time) + ' · 待扣' + (t.period && periods[t.period] ? ' · ' + periods[t.period] : '')
       : (time === now() ? '今天' : md(time)) + ' ' + t.time.slice(11, 16),
     amt = (t.type === 'income' ? '+' : t.type === 'expense' && !isSub ? '-' : '') + money(value(t)),
-    tail = t.currency !== 'CNY' ? money(t.amount, t.currency) : category(t.category)[0];
+    tail = t.currency !== 'CNY' ? money(t.amount, t.currency) : esc(category(t.category)[0]);
   return btn(
     `<span class="stub" style="--h:${Number(tint(key)) || 0}">${logo(key, 42)}<span class="grow"><b>${esc(title)}</b><small class="stubMeta"><span>${esc(info)}</span>${a ? `<span class="stubAcct">${logo(a.icon, 16)}<em>${esc(a.name)}</em></span>` : ''}${t.source ? '<em class="stubAuto">自动</em>' : ''}</small></span>${isSub ? '<i class="stamp">已扣</i>' : ''}<span class="price ${t.type === 'income' ? 'profit' : ''}">${amt}<small>${tail}</small></span></span>`,
     () => (pending ? subDetails(book.subs.find((s) => s.id === t.id)) : txnDetails(t)),

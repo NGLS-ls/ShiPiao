@@ -3,13 +3,18 @@ package app.shipiao.autobk;
 import android.content.Context;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Local-only persistence for pending queue, auto-bookkeeping history, and masked diagnostic logs.
@@ -18,6 +23,12 @@ public final class AutobkStore {
     private static final Object LOCK = LedgerBridge.LOCK;
     // Do not serialize diagnostics with ledger writes or compile 120 regexes per trace.
     private static final Object LOG_LOCK = new Object();
+    private static final AtomicLong LOG_EPOCH = new AtomicLong(0L);
+    private static final ExecutorService LOG_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "shipiao-diag-log");
+        t.setDaemon(true);
+        return t;
+    });
     private static final java.util.regex.Pattern DIAG_LINE = java.util.regex.Pattern.compile(
             "\\d\\d:\\d\\d:\\d\\d \\[(?:[A-Z_]+|(?:PACKET|BILL)_FRAME_MS \\d{1,5}"
             + "|BILL_TIMING_MS \\d{1,5} \\d{1,5}|BILL_SAMPLE_MS(?: \\d{1,5}){3})\\]");
@@ -38,14 +49,18 @@ public final class AutobkStore {
         this.recordsFile = new File(this.dir, "records.json");
         this.diagFile = new File(this.dir, "diag.log");
         if (config.hasSanitizedLogs()) return;
-        synchronized (LOG_LOCK) {
-            if (!config.hasSanitizedLogs()) {
-                try {
-                    if (diagFile.exists()) LedgerCodec.writeUtf8Atomic(diagFile, android.text.TextUtils.join("\n", readDiagLinesLocked()));
-                    config.markLogsSanitized();
-                } catch (IOException ignored) { /* Only sanitized lines are ever exposed. */ }
+        LOG_EXECUTOR.execute(() -> {
+            synchronized (LOG_LOCK) {
+                if (!config.hasSanitizedLogs()) {
+                    try {
+                        if (diagFile.exists()) {
+                            writeDiagNoSync(diagFile, android.text.TextUtils.join("\n", readDiagLinesLocked()));
+                        }
+                        config.markLogsSanitized();
+                    } catch (IOException ignored) { /* Only sanitized lines are ever exposed. */ }
+                }
             }
-        }
+        });
     }
 
     public List<ParsedRecord> loadAll() {
@@ -189,24 +204,29 @@ public final class AutobkStore {
     }
 
     private void appendLog(String... tags) {
-        synchronized (LOG_LOCK) {
-            try {
-                SimpleDateFormat sdf = new SimpleDateFormat("HH:mm:ss", Locale.US);
-                String stamp = sdf.format(new Date());
-                List<String> lines = readDiagLinesLocked();
-                for (String tag : tags) lines.add(0, stamp + " [" + tag + "]");
-                while (lines.size() > MAX_LOG_LINES) {
-                    lines.remove(lines.size() - 1);
+        if (tags == null || tags.length == 0) return;
+        final String[] copy = tags.clone();
+        final String stamp = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        final long epoch = LOG_EPOCH.get();
+        LOG_EXECUTOR.execute(() -> {
+            synchronized (LOG_LOCK) {
+                if (epoch != LOG_EPOCH.get()) return;
+                try {
+                    List<String> lines = readDiagLinesLocked();
+                    for (String tag : copy) lines.add(0, stamp + " [" + tag + "]");
+                    while (lines.size() > MAX_LOG_LINES) {
+                        lines.remove(lines.size() - 1);
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < lines.size(); i++) {
+                        if (i > 0) sb.append('\n');
+                        sb.append(lines.get(i));
+                    }
+                    writeDiagNoSync(diagFile, sb.toString());
+                } catch (Exception ignored) {
                 }
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < lines.size(); i++) {
-                    if (i > 0) sb.append('\n');
-                    sb.append(lines.get(i));
-                }
-                LedgerCodec.writeUtf8Atomic(diagFile, sb.toString());
-            } catch (Exception ignored) {
             }
-        }
+        });
     }
 
     public List<String> readLogs() {
@@ -216,12 +236,52 @@ public final class AutobkStore {
     }
 
     public void clearLogs() {
+        LOG_EPOCH.incrementAndGet();
         synchronized (LOG_LOCK) {
             try {
-                LedgerCodec.writeUtf8Atomic(diagFile, "");
+                writeDiagNoSync(diagFile, "");
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** Atomic rename write for non-critical diagnostic logs WITHOUT fsync(). */
+    private static void writeDiagNoSync(File target, String content) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        File tmp = new File(parent, target.getName() + ".tmp." + System.nanoTime());
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        boolean written = false;
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(bytes);
+                fos.flush();
+            }
+            written = true;
+        } finally {
+            if (!written && tmp.exists()) {
+                tmp.delete();
+            }
+        }
+        if (tmp.renameTo(target)) return;
+        if (target.exists()) {
+            File old = new File(parent, target.getName() + ".old." + System.nanoTime());
+            if (!target.renameTo(old)) {
+                tmp.delete();
+                throw new IOException("无法替换日志文件");
+            }
+            if (!tmp.renameTo(target)) {
+                old.renameTo(target);
+                tmp.delete();
+                throw new IOException("日志原子替换失败");
+            }
+            old.delete();
+            return;
+        }
+        tmp.delete();
+        throw new IOException("无法创建日志文件");
     }
 
     private List<String> readDiagLinesLocked() {

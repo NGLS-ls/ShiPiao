@@ -8,13 +8,20 @@ function captureStatus(x) {
   if (!x.enabled) return '已暂停';
   if (x.wx && x.wxVersion && !x.wxTrusted) return '微信需确认版本';
   if (x.ali && x.aliVersion && !x.aliTrusted) return '支付宝需确认版本';
+  if (x.ali && x.aliVersion && x.aliTrusted && (Number(x.embeddedUntrustedCount) || 0) > 0)
+    return '内嵌宿主需复核';
   if (!ready(x)) return '请检查权限和来源';
   if (!x.a11y || !(x.nodes || x.ocr)) return '仅通知可用';
   return x.ocr ? '页面 OCR 可用' : '页面文字可用';
 }
 const autoStatus = () => {
   let x = autoState();
-  if (x.enabled && ((x.wx && x.wxVersion && !x.wxTrusted) || (x.ali && x.aliVersion && !x.aliTrusted)))
+  if (
+    x.enabled &&
+    ((x.wx && x.wxVersion && !x.wxTrusted) ||
+      (x.ali && x.aliVersion && !x.aliTrusted) ||
+      (x.ali && x.aliVersion && x.aliTrusted && (Number(x.embeddedUntrustedCount) || 0) > 0))
+  )
     return captureStatus(x);
   return x.pending ? x.pending + ' 笔待核对' : !x.enabled ? '未启用' : ready(x) ? '已启用' : '待配置';
 };
@@ -132,6 +139,50 @@ function autoPage() {
           '<p>自动识别到的交易将默认写入所选账本；如开启下方「确认弹窗选择账本」，入账前仍可临时切换。</p>',
       );
     }
+    const embeddedHosts = Array.isArray(cfg.embeddedHosts) ? cfg.embeddedHosts : [];
+    const untrustedHosts = embeddedHosts.filter((h) => h && !h.trusted);
+    const embeddedUntrustedCount = Math.max(Number(cfg.embeddedUntrustedCount) || 0, untrustedHosts.length);
+    const approveEmbedded = () => {
+      if (!cfg.aliTrusted) {
+        return toast('请先确认支付宝版本');
+      }
+      if (typeof Automation === 'undefined' || typeof Automation.approveEmbeddedHosts !== 'function') {
+        return toast('当前客户端版本暂不支持宿主确认');
+      }
+      const count = Number(Automation.approveEmbeddedHosts());
+      if (!Number.isFinite(count) || count <= 0) {
+        toast('未确认到可信内嵌宿主版本，请先确认支付宝或检查宿主应用');
+      } else {
+        toast('已确认 ' + count + ' 个内嵌收银台宿主版本');
+      }
+      repaintAuto();
+    };
+    const embeddedHostRow = () => {
+      if (!embeddedHosts.length) return '';
+      const srcList = untrustedHosts.length ? untrustedHosts : embeddedHosts;
+      const sampleNames = srcList
+        .slice(0, 2)
+        .map((h) => h.label || h.pkg)
+        .filter(Boolean)
+        .join('、');
+      const more = srcList.length > 2 ? '等' : '';
+      const hostHint = sampleNames ? sampleNames + more : '';
+      if (embeddedUntrustedCount > 0) {
+        const sub = (hostHint ? hostHint + ' · ' : '') + embeddedUntrustedCount + ' 个需复核版本';
+        return btn(
+          `<span>内嵌收银台宿主<small class="autoWarnSub">${esc(sub)}</small></span><em class="autoApprovePill">确认宿主版本</em>`,
+          approveEmbedded,
+          'control autoEmbeddedRow is-warn',
+          '确认内嵌收银台宿主版本',
+        );
+      }
+      const sub = (hostHint ? hostHint + ' · ' : '') + '共 ' + embeddedHosts.length + ' 个已确认';
+      return line(
+        `内嵌收银台宿主<small>${esc(sub)}</small>`,
+        '已确认',
+        () => toast('已信任：' + embeddedHosts.map((h) => h.label || h.pkg).filter(Boolean).join('、')),
+      );
+    };
     return (
       card(
         toggle(
@@ -155,9 +206,18 @@ function autoPage() {
         ? card(line('页面识别已暂停', '连接无障碍服务', () => Automation.permission('a11y')))
         : '') +
       (cfg.enabled && cfg.wx && cfg.wxVersion && !cfg.wxTrusted
-        ? '<p>微信识别已暂停。请点下方「微信」，核对当前版本后恢复识别。</p>' : '') +
+        ? '<p class="autoWarn">微信识别已暂停。请点下方「微信」，核对当前版本后恢复识别。</p>' : '') +
+      (cfg.enabled && cfg.ali && cfg.aliVersion && !cfg.aliTrusted
+        ? '<p class="autoWarn">支付宝识别已暂停。请点下方「支付宝」，核对当前版本后恢复识别。</p>' : '') +
+      (cfg.ali && cfg.aliVersion && cfg.aliTrusted && embeddedUntrustedCount > 0
+        ? `<section class="autoAlertCard">${line(
+            `<span class="autoAlertTitle">内嵌收银台宿主需复核（${embeddedUntrustedCount} 个）</span>`,
+            '确认宿主版本',
+            approveEmbedded,
+          )}</section>`
+        : '') +
       label('支付来源', captureStatus(cfg)) +
-      card(toggleSource('wx', '微信', 'wechat') + toggleSource('ali', '支付宝', 'alipay')) +
+      card(toggleSource('wx', '微信', 'wechat') + toggleSource('ali', '支付宝', 'alipay') + embeddedHostRow()) +
       '<p>请确认本人安装的应用及版本。首次使用、签名或版本变化后需重新确认。微信红包请打开详情页，核对本人实收或发出金额。</p>' +
       label('识别与入账') +
       card(

@@ -657,6 +657,60 @@ public final class BillTriggerTest {
         check(!CapturePolicy.mayAutoCommit(verifiedPay.requireManualConfirm()),
                 "Embedded host record downgraded via requireManualConfirm never auto-commits");
 
+        // S1 regressions: read-only security scan runs even when nodes=false & ocr=true; payContainer blocks editable input
+        check(CapturePolicy.shouldBlockEditableInput(true, false, false, false, false),
+                "S1: password node always blocks capture");
+        check(CapturePolicy.shouldBlockEditableInput(false, true, false, false, true),
+                "S1: focused visible editable input inside payContainer blocks capture");
+        check(!CapturePolicy.shouldBlockEditableInput(false, true, true, false, false, false, true),
+                "S1: unfocused remark/promo EditText on payContainer does NOT break auto-bookkeeping");
+        check(!CapturePolicy.shouldBlockEditableInput(false, true, false, true, false, false, true),
+                "S1: invisible EditText on payContainer does NOT break auto-bookkeeping");
+        check(CapturePolicy.shouldBlockEditableInput(true, true, false, false, false, false, true),
+                "S1: password node still blocks even if unfocused/invisible");
+        check(CapturePolicy.matchesEmbeddedHostIdentity("100|[CERT_A]", "100|[CERT_A]"),
+                "Embedded host pin matches exact version + cert");
+        check(CapturePolicy.matchesEmbeddedHostIdentity("100|[CERT_A]", "105|[CERT_A]"),
+                "Embedded host pin allows same-signer forward app-store update");
+        check(!CapturePolicy.matchesEmbeddedHostIdentity("100|[CERT_A]", "99|[CERT_A]"),
+                "Embedded host pin rejects version downgrade");
+        check(!CapturePolicy.matchesEmbeddedHostIdentity("100|[CERT_A]", "105|[CERT_EVIL]"),
+                "Embedded host pin rejects different/spoofed signing cert");
+        check(CapturePolicy.shouldBlockEditableInput(false, true, true, false, false),
+                "S1: editable input inside sharedBill blocks capture");
+        check(CapturePolicy.shouldBlockEditableInput(false, true, false, true, false),
+                "S1: editable input during manualBill blocks capture");
+        check(!CapturePolicy.shouldBlockEditableInput(false, true, false, false, false),
+                "S1: non-password editable outside pay/shared/manual does not trip inputPresent");
+        check(CapturePolicy.shouldBlockScreenshotOnScan(true, true, false, false),
+                "S1: inputPresent blocks screenshot on payContainer");
+        check(CapturePolicy.shouldBlockScreenshotOnScan(true, false, false,
+                PaySuccessGate.isCheckoutOrSensitive("请输入支付密码¥10.00")),
+                "S1: password cue on payContainer blocks screenshot even when nodes=false");
+        check(CapturePolicy.shouldBlockScreenshotOnScan(false, false, true, false),
+                "S1: sensitive keyword blocks screenshot on non-pay window");
+        check(!CapturePolicy.shouldParseNodes(false, true),
+                "S1: nodes=false never enters parseNodes even though read-only scan populated lines");
+        check(CapturePolicy.shouldParseNodes(true, true),
+                "S1: nodes=true enters parseNodes when lines are present");
+
+        // S5 / P1 / P2 regressions: all 4 MSP activities aligned + lightweight notification pre-screen
+        check(CapturePolicy.EMBEDDED_ALIPAY_MSP_ACTIVITIES.length == 4,
+                "S5: single source of truth has all 4 embedded MSP activities");
+        for (String mspAct : CapturePolicy.EMBEDDED_ALIPAY_MSP_ACTIVITIES) {
+            check(CapturePolicy.isEmbeddedAlipayMspActivity(mspAct), "S5: MSP activity recognized: " + mspAct);
+        }
+        check(!RuleEngine.mightBePaymentNotification(PKG_WECHAT, "张三", "昨晚吃饭花了50元"),
+                "P2: WeChat private chat notification skipped by pre-screen before merchant rules");
+        check(RuleEngine.mightBePaymentNotification(PKG_WECHAT, "微信支付", "微信支付凭证：¥18.50"),
+                "P2: WeChat payment notification passes pre-screen");
+        check(RuleEngine.mightBePaymentNotification(PKG_WECHAT, "服务通知", "微信支付凭证 付款成功 ¥9.90"),
+                "P2: WeChat service payment notification passes pre-screen");
+        check(!RuleEngine.mightBePaymentNotification(PKG_ALIPAY, "花呗", "花呗本月账单2500.00元，请按时还款"),
+                "P2: Alipay bill reminder skipped by pre-screen");
+        check(RuleEngine.mightBePaymentNotification(PKG_ALIPAY, "交易提醒", "你有一笔6.01元的支出"),
+                "P2: Alipay transaction notification passes pre-screen");
+
         System.out.println("Bill detail triggers passed: "+count);
     }
 }

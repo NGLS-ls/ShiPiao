@@ -4,12 +4,37 @@ import android.content.Context;
 import java.io.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class LedgerBridge {
     public static final Object LOCK = new Object();
     public static final String ID_PERSONAL = "personal";
     public static final String ID_DEMO = "demo";
     public static volatile Runnable listener;
+
+    private static final ConcurrentHashMap<String, AtomicLong> REVISIONS = new ConcurrentHashMap<>();
+
+    private static String normId(String ledgerId) {
+        return isValidLedgerId(ledgerId) ? ledgerId : ID_PERSONAL;
+    }
+
+    /** O(1) lock-free monotonic revision for a ledger, bumped on every save/commit/repair/delete. */
+    public static long revision(String ledgerId) {
+        AtomicLong atom = REVISIONS.get(normId(ledgerId));
+        return atom == null ? 0L : atom.get();
+    }
+
+    public static long bumpRevision(String ledgerId) {
+        String id = normId(ledgerId);
+        AtomicLong atom = REVISIONS.get(id);
+        if (atom == null) {
+            AtomicLong created = new AtomicLong(0L);
+            AtomicLong prev = REVISIONS.putIfAbsent(id, created);
+            atom = prev != null ? prev : created;
+        }
+        return atom.incrementAndGet();
+    }
 
     public static final class LedgerMeta {
         public final String id;
@@ -363,7 +388,9 @@ public final class LedgerBridge {
 
     public static LedgerCodec.RepairResult repairLedgerIfNeeded(Context c) {
         synchronized (LOCK) {
-            return LedgerCodec.repairMissingAccountIds(file(c, ID_PERSONAL));
+            LedgerCodec.RepairResult res = LedgerCodec.repairMissingAccountIds(file(c, ID_PERSONAL));
+            if (res != null && res.repairedCount > 0) bumpRevision(ID_PERSONAL);
+            return res;
         }
     }
 
@@ -410,6 +437,7 @@ public final class LedgerBridge {
                 store.log("ERROR");
                 return result;
             }
+            if (!result.duplicate) bumpRevision(targetId);
             if (!store.upsert(record.withLedgerId(targetId).withAccountId(result.accountId).withStatus(ParsedRecord.STATUS_SAVED)))
                 store.log("HISTORY_ERR");
             if (!result.duplicate) store.log("LEDGER");

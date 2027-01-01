@@ -3,8 +3,12 @@ package app.shipiao;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.Settings;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import androidx.core.content.FileProvider;
 import app.shipiao.autobk.MiniJson;
@@ -49,6 +53,7 @@ public final class RelayHubUpdater {
     private boolean silentLast = true;
     private boolean checkInFlight = false;
     private File downloadedApk;
+    private String verifiedSha256 = "";
 
     public RelayHubUpdater(Activity host, Consumer<String> callback) {
         this.host = host;
@@ -160,6 +165,7 @@ public final class RelayHubUpdater {
                         message = asStr(parsed.get("message"));
                         silentLast = silent;
                         downloadedApk = null;
+                        verifiedSha256 = "";
                     }
                     emitState();
                 } catch (Exception e) {
@@ -193,6 +199,52 @@ public final class RelayHubUpdater {
     }
 
     @JavascriptInterface
+    public void cancelDownload() {
+        if (closed) return;
+        final HttpsURLConnection connToAbort;
+        synchronized (stateLock) {
+            if (!"downloading".equals(status) && !"verifying".equals(status)) return;
+            requestSeq.incrementAndGet();
+            checkInFlight = false;
+            status = "update_available";
+            progress = 0;
+            message = "已取消下载";
+            connToAbort = activeConn;
+            activeConn = null;
+        }
+        emitState();
+        if (connToAbort != null) {
+            new Thread(() -> {
+                try { connToAbort.disconnect(); } catch (Throwable ignored) {}
+            }, "shipiao-updater-cancel").start();
+        }
+    }
+
+    /** Called by MainActivity.onResume(): automatically resumes installation once the user returns
+     *  from the system "Install unknown apps" permission screen with permission granted. */
+    public void onHostResume() {
+        if (closed) return;
+        final File readyApk;
+        final String expectSha;
+        final long mySeq;
+        synchronized (stateLock) {
+            if (!"permission_required".equals(status) || downloadedApk == null || !downloadedApk.exists()) {
+                return;
+            }
+            if (!host.getPackageManager().canRequestPackageInstalls()) {
+                return;
+            }
+            readyApk = downloadedApk;
+            expectSha = verifiedSha256;
+            mySeq = requestSeq.get();
+            status = "ready";
+            message = "已获得安装权限，正在校验并调起系统安装器…";
+        }
+        emitState();
+        verifyExistingAndLaunch(mySeq, readyApk, expectSha);
+    }
+
+    @JavascriptInterface
     public void downloadAndInstall() {
         if (closed) return;
         final String dlUrl;
@@ -200,12 +252,14 @@ public final class RelayHubUpdater {
         final String fname;
         final String metaSha;
         final File existingReady;
+        final String existingSha;
         final long mySeq;
         synchronized (stateLock) {
             if ("downloading".equals(status) || "verifying".equals(status)) return;
             if (("ready".equals(status) || "permission_required".equals(status))
                     && downloadedApk != null && downloadedApk.exists()) {
                 existingReady = downloadedApk;
+                existingSha = verifiedSha256;
                 dlUrl = downloadUrl;
                 sumsUrl = sha256sumsUrl;
                 fname = fileName;
@@ -213,6 +267,7 @@ public final class RelayHubUpdater {
                 mySeq = requestSeq.get();
             } else {
                 existingReady = null;
+                existingSha = "";
                 dlUrl = downloadUrl;
                 sumsUrl = sha256sumsUrl;
                 fname = fileName;
@@ -231,7 +286,7 @@ public final class RelayHubUpdater {
             }
         }
         if (existingReady != null) {
-            launchInstaller(existingReady);
+            verifyExistingAndLaunch(mySeq, existingReady, existingSha);
             return;
         }
         if (mySeq < 0L) {
@@ -259,6 +314,8 @@ public final class RelayHubUpdater {
                     conn = null;
                     activeConn = null;
 
+                    if (closed || requestSeq.get() != mySeq) return;
+
                     String expectedSha = RelayHubUpdateCore.parseSha256Sums(sumsText, fname);
                     if (expectedSha == null) {
                         throw new IOException("SHA256SUMS.txt 未包含目标文件校验值，已中止下载");
@@ -271,9 +328,15 @@ public final class RelayHubUpdater {
                     if (!updatesDir.exists() && !updatesDir.mkdirs()) {
                         throw new IOException("无法创建更新缓存目录");
                     }
-                    partFile = new File(updatesDir, fname + ".part");
+                    // Keep .apk suffix on temporary file so getPackageArchiveInfo works BEFORE renameTo!
+                    partFile = new File(updatesDir, ".tmp-" + mySeq + "-" + fname);
                     File finalFile = new File(updatesDir, fname);
+                    if (!RelayHubUpdateCore.isCanonicalChild(updatesDir, partFile)
+                            || !RelayHubUpdateCore.isCanonicalChild(updatesDir, finalFile)) {
+                        throw new IOException("安装包缓存路径未通过安全校验");
+                    }
                     if (partFile.exists()) partFile.delete();
+                    cleanupOldUpdateFiles(updatesDir, partFile, null);
 
                     conn = (HttpsURLConnection) new URL(dlUrl).openConnection();
                     activeConn = conn;
@@ -323,6 +386,7 @@ public final class RelayHubUpdater {
                                 if (pct != lastPct && (pct - lastPct >= 2 || pct == 99)) {
                                     lastPct = pct;
                                     synchronized (stateLock) {
+                                        if (requestSeq.get() != mySeq) throw new IOException("下载已取消");
                                         progress = pct;
                                         message = "正在下载更新包 " + pct + "%";
                                     }
@@ -333,14 +397,20 @@ public final class RelayHubUpdater {
                         out.flush();
                     }
 
+                    if (closed || requestSeq.get() != mySeq) {
+                        if (partFile.exists()) partFile.delete();
+                        return;
+                    }
+
                     if (downloaded < MIN_APK_BYTES || !RelayHubUpdateCore.isZipApkMagic(magic, magicRead)) {
                         throw new IOException("更新包不完整或格式无效");
                     }
 
                     synchronized (stateLock) {
+                        if (requestSeq.get() != mySeq) return;
                         status = "verifying";
                         progress = 100;
-                        message = "正在校验 SHA-256 完整性…";
+                        message = "正在校验 SHA-256 与安装包签名…";
                     }
                     emitState();
 
@@ -349,14 +419,20 @@ public final class RelayHubUpdater {
                         throw new IOException("SHA-256 校验失败，安装包可能已损坏或被篡改");
                     }
 
+                    // S4: Verify packageName, signing certificates, anti-downgrade versionCode, and canonical path BEFORE renameTo
+                    verifyApkArchive(partFile, updatesDir, null);
+
                     if (finalFile.exists()) finalFile.delete();
                     if (!partFile.renameTo(finalFile)) {
                         throw new IOException("写入最终安装包失败");
                     }
                     partFile = null;
+                    cleanupOldUpdateFiles(updatesDir, finalFile, null);
 
                     synchronized (stateLock) {
+                        if (requestSeq.get() != mySeq) return;
                         downloadedApk = finalFile;
+                        verifiedSha256 = expectedSha;
                         status = "ready";
                         progress = 100;
                         message = "校验通过，正在调起系统安装器…";
@@ -380,6 +456,127 @@ public final class RelayHubUpdater {
             synchronized (stateLock) {
                 if (requestSeq.get() == mySeq) checkInFlight = false;
             }
+        }
+    }
+
+    /** Re-verifies an already-downloaded APK (canonical path, SHA-256, packageName, signing certs, anti-downgrade)
+     *  off the UI thread before launching the system package installer. */
+    private void verifyExistingAndLaunch(final long mySeq, final File apkFile, final String expectedSha) {
+        try {
+            worker.execute(() -> {
+                if (closed || requestSeq.get() != mySeq) return;
+                try {
+                    File updatesDir = new File(host.getCacheDir(), "updates");
+                    verifyApkArchive(apkFile, updatesDir, expectedSha);
+                    launchInstaller(apkFile);
+                } catch (Exception e) {
+                    if (apkFile != null && apkFile.exists()) apkFile.delete();
+                    synchronized (stateLock) {
+                        if (requestSeq.get() == mySeq) {
+                            downloadedApk = null;
+                            verifiedSha256 = "";
+                        }
+                    }
+                    applyError(mySeq, false, "error",
+                            e.getMessage() != null ? e.getMessage() : "已缓存安装包未通过安全复检，请重新下载");
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private PackageInfo getSelfPackageInfo(PackageManager pm) throws PackageManager.NameNotFoundException {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return pm.getPackageInfo(host.getPackageName(),
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES));
+        }
+        return pm.getPackageInfo(host.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+    }
+
+    @SuppressWarnings("deprecation")
+    private PackageInfo getArchivePackageInfo(PackageManager pm, String canonicalApkPath) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return pm.getPackageArchiveInfo(canonicalApkPath,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES));
+        }
+        return pm.getPackageArchiveInfo(canonicalApkPath, PackageManager.GET_SIGNING_CERTIFICATES);
+    }
+
+    private static Set<String> extractSigningCertDigests(PackageInfo info) throws Exception {
+        Set<String> certs = new TreeSet<String>();
+        if (info == null || info.signingInfo == null) return certs;
+        Signature[] signers = info.signingInfo.getApkContentsSigners();
+        if (signers == null) return certs;
+        for (Signature signer : signers) {
+            if (signer == null) continue;
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(signer.toByteArray());
+            certs.add(Base64.encodeToString(digest, Base64.NO_WRAP));
+        }
+        return certs;
+    }
+
+    /** S4 Fail-Closed APK archive security verification:
+     *  1) Canonical path inside updatesDir
+     *  2) File existence & size bounds
+     *  3) Optional SHA-256 re-check (for cached APK reuse)
+     *  4) packageName == current app packageName
+     *  5) versionCode > current installed versionCode (anti-downgrade)
+     *  6) APK signing certificate set exactly equals current running process signing certificates */
+    private void verifyApkArchive(File apkFile, File updatesDir, String expectedSha) throws Exception {
+        if (apkFile == null || !apkFile.isFile()) {
+            throw new IOException("更新安装包不存在，请重新下载");
+        }
+        if (!RelayHubUpdateCore.isCanonicalChild(updatesDir, apkFile)) {
+            throw new IOException("安装包路径超出安全缓存目录，已拒绝安装");
+        }
+        long len = apkFile.length();
+        if (len < MIN_APK_BYTES || len > MAX_APK_BYTES) {
+            throw new IOException("安装包体积异常，已拒绝安装");
+        }
+        if (expectedSha != null && !expectedSha.isEmpty()) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = new FileInputStream(apkFile)) {
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) != -1; ) {
+                    if (n > 0) md.update(buf, 0, n);
+                }
+            }
+            String actualSha = toHex(md.digest());
+            if (!RelayHubUpdateCore.verifyDigestConstantTime(actualSha, expectedSha)) {
+                throw new IOException("缓存安装包 SHA-256 复检失败，已清理，请重新下载");
+            }
+        }
+        PackageManager pm = host.getPackageManager();
+        PackageInfo selfInfo = getSelfPackageInfo(pm);
+        PackageInfo archiveInfo = getArchivePackageInfo(pm, apkFile.getCanonicalPath());
+        if (archiveInfo == null || archiveInfo.packageName == null) {
+            throw new IOException("无法解析 APK 安装包元数据，已拒绝安装");
+        }
+        if (!host.getPackageName().equals(archiveInfo.packageName)) {
+            throw new IOException("安装包包名不匹配，已拒绝安装");
+        }
+        if (!RelayHubUpdateCore.isUpgradeVersionCode(archiveInfo.getLongVersionCode(), selfInfo.getLongVersionCode())) {
+            throw new IOException("安装包版本不高于当前版本，已阻止降级安装");
+        }
+        Set<String> selfCerts = extractSigningCertDigests(selfInfo);
+        Set<String> archiveCerts = extractSigningCertDigests(archiveInfo);
+        if (selfCerts.isEmpty() || !selfCerts.equals(archiveCerts)) {
+            throw new IOException("安装包签名证书与当前应用不一致，已拒绝安装");
+        }
+    }
+
+    private static void cleanupOldUpdateFiles(File updatesDir, File keepA, File keepB) {
+        if (updatesDir == null || !updatesDir.isDirectory()) return;
+        File[] files = updatesDir.listFiles();
+        if (files == null) return;
+        String keepAPath = keepA != null ? keepA.getAbsolutePath() : "";
+        String keepBPath = keepB != null ? keepB.getAbsolutePath() : "";
+        for (File f : files) {
+            if (f == null || !f.isFile()) continue;
+            String p = f.getAbsolutePath();
+            if (p.equals(keepAPath) || p.equals(keepBPath)) continue;
+            f.delete();
         }
     }
 

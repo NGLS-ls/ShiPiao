@@ -107,13 +107,15 @@ function entry(original = {}) {
       ...original,
     },
     expr = draft.amount ? String(draft.amount) : '',
-    pickedMerchant = '';
+    pickedMerchant = '',
+    savingTicket = false;
   draft.time = normTime(draft.time);
   const remember = () => {
     if ($('#note')) draft.note = val('note');
   };
   const result = () => round((expr.match(/[+-]?\d*\.?\d+/g) || []).reduce((t, x) => t + Number(x), 0));
   function tap(k) {
+    if (savingTicket) return;
     if (k === '删除') expr = expr.slice(0, -1);
     else if (k === '完成' || k === '再记') {
       remember();
@@ -139,13 +141,33 @@ function entry(original = {}) {
       };
       if (original.id) remove(original);
       insert(t);
+      if (!save()) return;
       const alerts = typeof notifyIfBudgetExceeded === 'function' ? notifyIfBudgetExceeded(t) : [];
       const fmtP = typeof moneyPlain === 'function' ? moneyPlain : money;
       const msg = alerts.length
         ? '已记 ' + t.title + ' · ' + String(alerts[0]?.text || '').split('（')[0]
         : '已记 ' + t.title + ' ' + fmtP(n, t.currency);
-      finish(msg, original.id ? null : () => undoTxn(t.id));
-      if (k === '再记') entry({ accountId: draft.accountId });
+      const undoFn = original.id ? null : () => undoTxn(t.id);
+      const nextAcct = draft.accountId;
+      const complete = () => {
+        savingTicket = false;
+        closeAll();
+        render(true);
+        if (msg) toast(msg, undoFn);
+        if (k === '再记') entry({ accountId: nextAcct });
+      };
+      const topEl = $('article.entry .entryTop');
+      const allowMotion = !(typeof reduced === 'function' && reduced());
+      if (book?.haptic) Phone.haptic();
+      if (allowMotion && topEl) {
+        savingTicket = true;
+        topEl.classList.remove('is-issuing');
+        void topEl.offsetWidth;
+        topEl.classList.add('is-issuing');
+        setTimeout(complete, 180);
+      } else {
+        complete();
+      }
       return;
     } else if (k === '+' || k === '-') expr = String(result()) + k;
     else {
@@ -1801,6 +1823,45 @@ function updateBadgeLabel() {
   };
   return map[u.status] || 'v' + cur;
 }
+function renderUpdateNotes(raw) {
+  const safe = esc(String(raw || '').replace(/\r\n?/g, '\n')).trim();
+  if (!safe) return '';
+  const fmtInline = (s) => s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  const lines = safe.split('\n');
+  const out = [];
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      out.push('</ul>');
+      inList = false;
+    }
+  };
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    if (/^###\s+/.test(line)) {
+      closeList();
+      out.push('<h4>' + fmtInline(line.replace(/^###\s+/, '')) + '</h4>');
+    } else if (/^#{1,2}\s+/.test(line)) {
+      closeList();
+      out.push('<h3>' + fmtInline(line.replace(/^#{1,2}\s+/, '')) + '</h3>');
+    } else if (/^[-*]\s+/.test(line)) {
+      if (!inList) {
+        out.push('<ul>');
+        inList = true;
+      }
+      out.push('<li>' + fmtInline(line.replace(/^[-*]\s+/, '')) + '</li>');
+    } else {
+      closeList();
+      out.push('<p>' + fmtInline(line) + '</p>');
+    }
+  }
+  closeList();
+  return '<div class="updNotes">' + out.join('') + '</div>';
+}
 function renderUpdateSheetBody() {
   const u = typeof appUpdate === 'object' && appUpdate ? appUpdate : { status: 'idle', currentVersion: '1.0.0' };
   const cur = typeof Updater !== 'undefined' ? Updater.version() : u.currentVersion || '1.0.0';
@@ -1824,12 +1885,17 @@ function renderUpdateSheetBody() {
       kvRow('当前版本', 'v' + esc(cur)) +
         kvRow('更新通道', 'RelayHub · stable') +
         kvRow('检查状态', '<span class="updState ' + esc(u.status) + '">' + esc(statusText) + '</span>') +
-        (hasUpdate && u.fileName ? kvRow('安装包', esc(u.fileName) + (sizeMb ? ' · ' + sizeMb : '')) : ''),
+        (hasUpdate && u.fileName
+          ? kvRow(
+              '安装包',
+              esc(u.fileName) + (sizeMb ? ' · <span class="updSize">' + esc(sizeMb) + '</span>' : ''),
+            )
+          : ''),
     ) +
     (u.status === 'downloading' || u.status === 'verifying'
       ? `<div class="updBar"><i style="transform:scaleX(${Math.max(0.03, (u.progress || 0) / 100)})"></i></div>`
       : '') +
-    (hasUpdate && u.notes ? card(label('更新说明') + '<pre>' + esc(u.notes) + '</pre>') : '') +
+    (hasUpdate && u.notes ? card(label('更新说明') + renderUpdateNotes(u.notes)) : '') +
     (hasUpdate
       ? btn(
           u.status === 'downloading'
@@ -1844,6 +1910,19 @@ function renderUpdateSheetBody() {
           },
           'submit',
         ) +
+        (u.status === 'downloading'
+          ? btn(
+              '取消下载',
+              () => {
+                if (typeof Updater !== 'undefined' && typeof Updater.cancelDownload === 'function') {
+                  Updater.cancelDownload();
+                } else {
+                  toast('当前客户端版本暂不支持取消下载');
+                }
+              },
+              'submit alt',
+            )
+          : '') +
         (u.downloadUrl
           ? btn(
               '浏览器下载（兜底）',

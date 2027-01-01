@@ -191,6 +191,23 @@ public final class RuleEngine {
                 && body != null && WECHAT_SERVICE_NOTIF_BODY.matcher(body).find();
     }
 
+    /** Lightweight zero-allocation pre-screen for notifications before loading merchant rules. */
+    public static boolean mightBePaymentNotification(String packageName, String title, String body) {
+        if (packageName == null) return false;
+        String cleanTitle = normalizeOne(title);
+        String cleanBody = normalizeOne(body);
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return false;
+        if (ParsedRecord.PKG_WECHAT.equals(packageName)) {
+            return isWeChatPaymentNotification(cleanTitle, cleanBody);
+        }
+        if (ParsedRecord.PKG_ALIPAY.equals(packageName)) {
+            String combined = cleanTitle + "\n" + cleanBody;
+            return !ALIPAY_NOTIF_NOISE.matcher(combined).find()
+                    && ALIPAY_NOTIF_COMPLETION.matcher(combined).find();
+        }
+        return false;
+    }
+
     private final CategoryMemory categoryMemory;
     private final MerchantMemory merchantMemory;
 

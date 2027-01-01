@@ -107,12 +107,44 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private final Runnable trailingRead = () -> readDetail(generation);
     private WechatBillWatch walletWatch;
     private boolean screenReceiverRegistered;
+    private boolean packageReceiverRegistered;
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!serviceActive || walletWatch == null) return;
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) walletWatch.screenOff();
             else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())
                     || Intent.ACTION_USER_PRESENT.equals(intent.getAction())) walletWatch.unlocked();
+        }
+    };
+    private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!serviceActive) return;
+            AutobkConfig.clearTrustCache();
+            AutobkNotificationListener.clearUidCache();
+            String action = intent == null ? null : intent.getAction();
+            String changedPkg = intent != null && intent.getData() != null
+                    ? intent.getData().getSchemeSpecificPart() : null;
+            boolean watched = changedPkg == null
+                    || ParsedRecord.PKG_WECHAT.equals(changedPkg)
+                    || ParsedRecord.PKG_ALIPAY.equals(changedPkg)
+                    || CapturePolicy.isEmbeddedAlipayHost(changedPkg);
+            if (!watched) return;
+            if (Intent.ACTION_PACKAGE_CHANGED.equals(action) && changedPkg != null) {
+                // WeChat/Alipay/Taobao dynamically toggle internal components (widgets/mini-programs) at runtime.
+                // Only tear down & re-apply whitelist when the package itself or an MSP Activity changed.
+                String[] comps = intent.getStringArrayExtra(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST);
+                boolean relevant = false;
+                if (comps != null) {
+                    for (String c : comps) {
+                        if (changedPkg.equals(c) || CapturePolicy.isEmbeddedAlipayMspActivity(c)) {
+                            relevant = true;
+                            break;
+                        }
+                    }
+                }
+                if (!relevant) return;
+            }
+            applyWhitelistConfig();
         }
     };
 
@@ -200,6 +232,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             else registerReceiver(screenReceiver, filter);
             screenReceiverRegistered = true;
         }
+        if (!packageReceiverRegistered) {
+            IntentFilter pkgFilter = new IntentFilter();
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+            pkgFilter.addDataScheme("package");
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, pkgFilter, RECEIVER_NOT_EXPORTED);
+            else registerReceiver(packageReceiver, pkgFilter);
+            packageReceiverRegistered = true;
+        }
         AutobkConfig config = new AutobkConfig(this);
         if (config.walletSession() && config.isEnabled()) {
             walletWatch = new WechatBillWatch(this, ocrExecutor);
@@ -231,7 +273,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
-        if (screenReceiverRegistered) unregisterReceiver(screenReceiver);
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenReceiver);
+            screenReceiverRegistered = false;
+        }
+        if (packageReceiverRegistered) {
+            unregisterReceiver(packageReceiver);
+            packageReceiverRegistered = false;
+        }
         if (walletWatch != null) walletWatch.stop();
         serviceActive = false;
         instance = null;
@@ -441,11 +490,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     /** Verifies an embedded Alipay MSP host against its pinned APK signing cert + version + MSP manifest.
-     *  Uses cachedTrustedEmbeddedHosts on hot paths and live-verifies on new MSP payment entry. */
+     *  Delegates to AutobkConfig's TTL + broadcast-invalidated cache on hot paths and live-verifies on new MSP entry. */
     private boolean isTrustedEmbeddedHost(String hostPkg, AutobkConfig cfg, boolean forceVerify) {
         if (!CapturePolicy.isEmbeddedAlipayHost(hostPkg)) return false;
-        if (!forceVerify && cachedTrustedEmbeddedHosts.contains(hostPkg)) return true;
-        boolean ok = cfg.trustedEmbeddedHost(hostPkg);
+        boolean ok = forceVerify ? cfg.verifyTrustedEmbeddedHostNow(hostPkg) : cfg.trustedEmbeddedHost(hostPkg);
         if (ok) cachedTrustedEmbeddedHosts.add(hostPkg);
         else cachedTrustedEmbeddedHosts.remove(hostPkg);
         return ok;
@@ -1191,6 +1239,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         AutobkConfig cfg = new AutobkConfig(this);
         if (!cfg.getWhitelistPackages().contains(foreground) || !cfg.trusted(foreground)) return;
+        if (CapturePolicy.isEmbeddedAlipayHost(windowPkg) && !isTrustedEmbeddedHost(windowPkg, cfg, false)) return;
         if (!cfg.isNodeCaptureEnabled() && (!cfg.isOcrCaptureEnabled() || scheduled || attempts > 0)) return;
         inspectWindow(cfg, true, java.util.Collections.emptyList());
     }
@@ -1198,11 +1247,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private void inspectWindow(AutobkConfig cfg, boolean refresh, List<String> hints) {
         mainHandler.removeCallbacks(trailingRead);
         String pkg = foreground;
+        boolean nodesEnabled = cfg.isNodeCaptureEnabled();
         lastNodeParseMs = SystemClock.elapsedRealtime();
         List<String> lines = new ArrayList<>();
         billReadUptime = SystemClock.uptimeMillis();
-        if (!readWindow(cfg.isNodeCaptureEnabled() ? lines : null, refresh)) {
-            if (payContainer() && cfg.isNodeCaptureEnabled() && !hints.isEmpty()) {
+        // S1: ALWAYS perform read-only security scan (password/editable/sensitive cues)
+        // even when nodes capture is disabled. Node transaction parsing stays gated on nodesEnabled.
+        if (!readWindow(lines, refresh)) {
+            if (payContainer() && nodesEnabled && !hints.isEmpty()) {
                 String hc = BillTrigger.compact(hints);
                 long nowUp = SystemClock.uptimeMillis();
                 if (!PaySuccessGate.isCheckoutOrSensitive(hc)) {
@@ -1288,15 +1340,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             reportedTitle = true;
             trace("BILL_TITLE_READY");
         }
-        if (!lines.isEmpty() && (!shared || proof || payProof) && parseNodes(cfg, lines, false)) return;
-        if (pay && !lines.isEmpty() && cfg.isNodeCaptureEnabled()
+        if (CapturePolicy.shouldParseNodes(nodesEnabled, !lines.isEmpty())
+                && (!shared || proof || payProof) && parseNodes(cfg, lines, false)) return;
+        if (pay && !lines.isEmpty() && nodesEnabled
                 && PaySuccessGate.isCompletionCueOnly(pkg, text)
                 && checkoutDraft != null && checkoutDraft.isValidForSession(pkg, SystemClock.uptimeMillis(), paySessionId)) {
             armDraftConfirm(checkoutDraft, cfg, false, windowPkg.isEmpty() ? pkg : windowPkg);
             return;
         }
         // Do not merge fragments from a previous transaction into the current page.
-        if (shared && !proof && !hints.isEmpty() && (lines.isEmpty() || nativeTitle)
+        if (nodesEnabled && shared && !proof && !hints.isEmpty() && (lines.isEmpty() || nativeTitle)
                 && BillTrigger.evidence(pkg, hintCompact)
                 && parseNodes(cfg, hints, true)) return;
         if (shared && !proof && !nativeTitle && !(pay && payGate.isArmed(SystemClock.uptimeMillis()))) {
@@ -1393,13 +1446,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             nativeTitle = alipayWebContent = inputPresent = false;
             // XRiver's list exposes many off-screen rows and updates continuously.
             // Reject it by native title before touching any transaction row.
-            if (sharedBill() && ParsedRecord.PKG_ALIPAY.equals(foreground)
-                    && (lines != null || manualBill) && isAlipayList(root)) {
+            if (sharedBill() && ParsedRecord.PKG_ALIPAY.equals(foreground) && isAlipayList(root)) {
                 if (lines != null) lines.add("账单列表");
                 else inputPresent = true;
                 return true;
             }
-            if (lines != null || manualBill) collectText(root, lines, 0, new int[]{0}, refresh, sharedBill());
+            // Always walk nodes for read-only security scanning (password/editable/sensitive cues).
+            collectText(root, lines, 0, new int[]{0}, refresh, sharedBill());
             nativeTitle &= alipayWebContent;
             return true;
         } catch (RuntimeException e) {
@@ -1426,6 +1479,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean pay = payContainer() && !bill;
         if (pay && isPaySessionDelivered(paySessionId)) return;
         if (CapturePolicy.isEmbeddedAlipayHost(windowPkg)) {
+            if (!isTrustedEmbeddedHost(windowPkg, cfg, false)) return;
             r = r.requireManualConfirm();
         }
         String key = bill ? BillTrigger.visitKey(r) : r.dedupKey();
@@ -1459,16 +1513,20 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (!serviceActive || ticket != generation || locked() || ConfirmOverlayManager.isShowing()
                 || (!sharedBill() && !payGuard && !CapturePolicy.allowScreenshot(foreground, scene))) return false;
         AutobkConfig cfg = new AutobkConfig(this);
-        List<String> proof = (sharedBill() || payGuard) && cfg.isNodeCaptureEnabled() ? new ArrayList<>() : null;
+        boolean nodesEnabled = cfg.isNodeCaptureEnabled();
+        List<String> proof = new ArrayList<>();
         long readStart = SystemClock.uptimeMillis();
         if (!cfg.isOcrCaptureEnabled() || !cfg.getWhitelistPackages().contains(foreground)
-                || !cfg.trusted(foreground) || !readWindow(proof, false) || inputPresent) return false;
-        String text = proof == null ? "" : BillTrigger.compact(proof);
+                || !cfg.trusted(foreground)
+                || (CapturePolicy.isEmbeddedAlipayHost(windowPkg) && !isTrustedEmbeddedHost(windowPkg, cfg, false))
+                || !readWindow(proof, false) || inputPresent) return false;
+        if (!payGuard && sensitive(proof)) return false;
+        String text = BillTrigger.compact(proof);
         if (payGuard) {
             if (PaySuccessGate.isCheckoutOrSensitive(text) || PaySuccessGate.isNonPayPage(text)) {
                 return false;
             }
-            if (beforeShot && proof != null && PaySuccessGate.isPaySuccessEvidence(foreground, text)) {
+            if (nodesEnabled && beforeShot && PaySuccessGate.isPaySuccessEvidence(foreground, text)) {
                 billReadUptime = readStart;
                 if (parseNodes(cfg, proof, false)) return false;
             }
@@ -1478,7 +1536,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (!billReady && !payGuard) return false;
             // The body may have loaded during the OCR countdown. Reuse this read
             // rather than starting a screenshot and waiting for the next timer.
-            if (beforeShot && !manualBill && proof != null && BillTrigger.evidence(foreground, text)) {
+            if (nodesEnabled && beforeShot && !manualBill && BillTrigger.evidence(foreground, text)) {
                 billReadUptime = readStart;
                 if (parseNodes(cfg, proof, false)) return false;
             }
@@ -1869,7 +1927,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             List<AccessibilityNodeInfo> labels = node.findAccessibilityNodeInfosByText("支付时间");
             for (AccessibilityNodeInfo label : labels) label.recycle();
         }
-        if (node.isPassword() || ((shared || manualBill) && node.isEditable())) {
+        if (CapturePolicy.shouldBlockEditableInput(node.isPassword(), node.isEditable(),
+                node.isVisibleToUser(), node.isFocused(), shared, manualBill, payContainer())) {
             inputPresent = true;
             return;
         }

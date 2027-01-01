@@ -19,6 +19,10 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     public static final String OFFER_BILL_PICKER = "app.shipiao.action.OFFER_BILL_PICKER";
+    static final int REQ_EXPORT_BACKUP = 10;
+    static final int REQ_IMPORT_BACKUP = 11;
+    static final int REQ_PICK_ACCOUNT_COVER = 12;
+    static final int REQ_PICK_BILLS = 13;
     private WebView web;
     private AssistantClient assistant;
     private AutomationPanel automation;
@@ -106,7 +110,11 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("识别", (dialog,which)->billImport.start(images))
                 .show();
     }
-    @Override protected void onResume(){super.onResume(); js("window.refresh && refresh(false)");}
+    @Override protected void onResume(){
+        super.onResume();
+        if(updater!=null) updater.onHostResume();
+        js("window.refresh && refresh(false)");
+    }
     @Override public void onConfigurationChanged(Configuration newConfig){
         super.onConfigurationChanged(newConfig);
         js("window.onSystemThemeChanged && onSystemThemeChanged()");
@@ -144,7 +152,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{
                 Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
-                try{startActivityForResult(i,12);}catch(Exception e){message("未找到相册或文件选择器");}
+                try{startActivityForResult(i,REQ_PICK_ACCOUNT_COVER);}catch(Exception e){message("未找到相册或文件选择器");}
             });
         }
         @JavascriptInterface public boolean demo(){return LedgerBridge.ID_DEMO.equals(currentBook());}
@@ -194,6 +202,10 @@ public final class MainActivity extends Activity {
                 else ime.hideSoftInputFromWindow(web.getWindowToken(),0);
             });
         }
+        @JavascriptInterface public long revision(String id){
+            String target = (id == null || id.isEmpty()) ? currentId : id;
+            return LedgerBridge.revision(target);
+        }
         @JavascriptInterface public String read(boolean demo){
             return readBook(demo?LedgerBridge.ID_DEMO:LedgerBridge.ID_PERSONAL);
         }
@@ -220,6 +232,7 @@ public final class MainActivity extends Activity {
                     if(invalid!=null)return invalid;
                     if(!prior.isEmpty())LedgerCodec.writeUtf8Atomic(new File(f+".backup"),prior);
                     LedgerCodec.writeUtf8Atomic(f,body);
+                    LedgerBridge.bumpRevision(id);
                     snapshot=body;
                     if(!LedgerBridge.ID_DEMO.equals(id))Reminder.schedule(MainActivity.this);
                     return "";
@@ -250,22 +263,22 @@ public final class MainActivity extends Activity {
                 Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
                 if(export)i.putExtra(Intent.EXTRA_TITLE,"拾票-"+label+".json");
-                try{startActivityForResult(i,export?10:11);}catch(Exception e){message("未找到文件管理器");}
+                try{startActivityForResult(i,export?REQ_EXPORT_BACKUP:REQ_IMPORT_BACKUP);}catch(Exception e){message("未找到文件管理器");}
             });
         }
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(code==AutomationPanel.PICK_BILLS){
+        if(code==REQ_PICK_BILLS){
             if(result==RESULT_OK && data!=null)billImport.start(billImport.images(data,false));
             return;
         }
         if(result!=RESULT_OK||data==null||data.getData()==null){
-            if(code==10)pendingBackup=null;
+            if(code==REQ_EXPORT_BACKUP)pendingBackup=null;
             return;
         }
         final android.net.Uri uri=data.getData();
-        if(code==10){
+        if(code==REQ_EXPORT_BACKUP){
             final String payload=pendingBackup;
             pendingBackup=null;
             if(payload==null){
@@ -279,7 +292,7 @@ public final class MainActivity extends Activity {
                     message("已导出账本");
                 }catch(Exception e){message("文件导出失败，请检查存储权限与空间");}
             },"shipiao-export").start();
-        }else if(code==11){
+        }else if(code==REQ_IMPORT_BACKUP){
             new Thread(()->{
                 try(InputStream in=getContentResolver().openInputStream(uri)){
                     if(in==null)throw new IOException("无法打开输入流");
@@ -294,7 +307,7 @@ public final class MainActivity extends Activity {
                     runOnUiThread(()->js("restore("+JSONObject.quote(json)+")"));
                 }catch(Exception e){message("文件操作失败，请检查格式和权限（最大 12 MB）");}
             },"shipiao-import").start();
-        }else if(code==12){
+        }else if(code==REQ_PICK_ACCOUNT_COVER){
             new Thread(()->{
                 try{
                     byte[] rawBytes;

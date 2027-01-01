@@ -3,12 +3,15 @@ package app.shipiao.autobk;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Local SharedPreferences store for auto-bookkeeping configuration & merchant-category memory.
@@ -31,6 +34,39 @@ public final class AutobkConfig {
     private static final String KEY_MERCHANT_RULES = "merchant_rules_json";
     private static final String KEY_DEFAULT_LEDGER_ID = "default_ledger_id";
     private static final String KEY_PICK_LEDGER_ON_CONFIRM = "pick_ledger_on_confirm";
+    private static final long TRUST_CACHE_TTL_MS = 60_000L;
+
+    private static final class TrustCacheEntry {
+        final boolean trusted;
+        final long expiresAtMs;
+        TrustCacheEntry(boolean trusted, long expiresAtMs) {
+            this.trusted = trusted;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
+
+    private static final class MerchantRulesCache {
+        final String rawLegacy;
+        final String rawRules;
+        final Map<String, RuleEngine.MerchantRule> rules;
+        MerchantRulesCache(String rawLegacy, String rawRules, Map<String, RuleEngine.MerchantRule> rules) {
+            this.rawLegacy = rawLegacy;
+            this.rawRules = rawRules;
+            this.rules = rules;
+        }
+    }
+
+    private static final ConcurrentHashMap<String, TrustCacheEntry> TRUST_CACHE = new ConcurrentHashMap<>();
+    private static volatile MerchantRulesCache merchantRulesCache;
+
+    private static long monotonicMs() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    /** Immediately invalidates all cached package signing trust verdicts (e.g. on package change broadcast). */
+    public static void clearTrustCache() {
+        TRUST_CACHE.clear();
+    }
 
     private final SharedPreferences prefs;
     private final Context app;
@@ -81,30 +117,86 @@ public final class AutobkConfig {
 
     static boolean declaresEmbeddedMspActivity(android.content.pm.PackageManager pm, String hostPkg) {
         if (pm == null || hostPkg == null || hostPkg.isEmpty()) return false;
-        try {
-            android.content.pm.ActivityInfo info = pm.getActivityInfo(new android.content.ComponentName(
-                    hostPkg, "com.alipay.android.msp.ui.views.MspContainerActivity"), 0);
-            if (info != null && info.isEnabled()) return true;
-        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
-        try {
-            android.content.pm.ActivityInfo info = pm.getActivityInfo(new android.content.ComponentName(
-                    hostPkg, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"), 0);
-            if (info != null && info.isEnabled()) return true;
-        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        for (String activity : CapturePolicy.EMBEDDED_ALIPAY_MSP_ACTIVITIES) {
+            try {
+                android.content.pm.ActivityInfo info = pm.getActivityInfo(
+                        new android.content.ComponentName(hostPkg, activity), 0);
+                if (info != null && info.isEnabled()) return true;
+            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            }
+        }
         return false;
     }
 
     public boolean trusted(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
         String expected = prefs.getString("approved_" + pkg, "");
-        return !expected.isEmpty() && expected.equals(identity(pkg));
+        if (expected.isEmpty()) return false;
+        String cacheKey = "main|" + pkg + "|" + expected;
+        long now = monotonicMs();
+        TrustCacheEntry cached = TRUST_CACHE.get(cacheKey);
+        if (cached != null && now < cached.expiresAtMs) {
+            return cached.trusted;
+        }
+        boolean ok = expected.equals(identity(pkg));
+        if (TRUST_CACHE.size() > 64) TRUST_CACHE.clear();
+        TRUST_CACHE.put(cacheKey, new TrustCacheEntry(ok, now + TRUST_CACHE_TTL_MS));
+        return ok;
     }
 
-    /** True only when Alipay itself is trusted AND hostPkg's installed APK signer + versionCode + MSP manifest
-     *  exactly match the locally approved pin recorded during explicit Alipay opt-in. */
+    /** True only when Alipay itself is trusted AND hostPkg's installed APK signer SHA-256 + MSP manifest
+     *  match the locally approved pin (allowing official same-signer forward updates, blocking spoof/downgrade). */
     public boolean trustedEmbeddedHost(String hostPkg) {
         if (!CapturePolicy.isEmbeddedAlipayHost(hostPkg) || !trusted(ParsedRecord.PKG_ALIPAY)) return false;
         String expected = prefs.getString("approved_embedded_" + hostPkg, "");
-        return !expected.isEmpty() && expected.equals(packageSigningIdentity(hostPkg, true));
+        if (expected.isEmpty()) return false;
+        String cacheKey = "emb|" + hostPkg + "|" + expected;
+        long now = monotonicMs();
+        TrustCacheEntry cached = TRUST_CACHE.get(cacheKey);
+        if (cached != null && now < cached.expiresAtMs) {
+            return cached.trusted;
+        }
+        boolean ok = CapturePolicy.matchesEmbeddedHostIdentity(expected, packageSigningIdentity(hostPkg, true));
+        if (TRUST_CACHE.size() > 64) TRUST_CACHE.clear();
+        TRUST_CACHE.put(cacheKey, new TrustCacheEntry(ok, now + TRUST_CACHE_TTL_MS));
+        return ok;
+    }
+
+    /** Forces an uncached live verification of an embedded MSP host (e.g. on fresh MSP cashier entry)
+     *  and refreshes the cache entry. */
+    boolean verifyTrustedEmbeddedHostNow(String hostPkg) {
+        if (!CapturePolicy.isEmbeddedAlipayHost(hostPkg) || !trusted(ParsedRecord.PKG_ALIPAY)) return false;
+        String expected = prefs.getString("approved_embedded_" + hostPkg, "");
+        if (expected.isEmpty()) return false;
+        String cacheKey = "emb|" + hostPkg + "|" + expected;
+        boolean ok = CapturePolicy.matchesEmbeddedHostIdentity(expected, packageSigningIdentity(hostPkg, true));
+        if (TRUST_CACHE.size() > 64) TRUST_CACHE.clear();
+        TRUST_CACHE.put(cacheKey, new TrustCacheEntry(ok, monotonicMs() + TRUST_CACHE_TTL_MS));
+        return ok;
+    }
+
+    /** Lists all installed, enabled, non-debuggable Alibaba-ecosystem apps that declare an Alipay MSP Activity,
+     *  with their display label and current pin trust status. */
+    public List<Map<String, Object>> listInstalledEmbeddedHosts() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        android.content.pm.PackageManager pm = app.getPackageManager();
+        for (String host : CapturePolicy.EMBEDDED_ALIPAY_HOSTS) {
+            String id = packageSigningIdentity(host, true);
+            if (id.isEmpty()) continue;
+            String label = host;
+            try {
+                android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(host, 0);
+                CharSequence lbl = pm.getApplicationLabel(ai);
+                if (lbl != null && lbl.length() > 0) label = lbl.toString();
+            } catch (Exception ignored) {
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("pkg", host);
+            item.put("label", label);
+            item.put("trusted", Boolean.valueOf(trustedEmbeddedHost(host)));
+            out.add(item);
+        }
+        return out;
     }
 
     /** Pins currently installed, non-debuggable embedded MSP hosts and clears any uninstalled host pins. */
@@ -121,6 +213,7 @@ public final class AutobkConfig {
             }
         }
         ed.apply();
+        clearTrustCache();
         return count;
     }
 
@@ -128,6 +221,7 @@ public final class AutobkConfig {
         String installed = identity(pkg);
         if (installed.isEmpty()) return false;
         prefs.edit().putString("approved_" + pkg, installed).apply();
+        clearTrustCache();
         if (ParsedRecord.PKG_ALIPAY.equals(pkg)) {
             approveEmbeddedAlipayHosts();
         }
@@ -284,7 +378,7 @@ public final class AutobkConfig {
     }
 
     public RuleEngine.CategoryMemory getCategoryMemory() {
-        final Map<String, RuleEngine.MerchantRule> map = loadAllMerchantRules();
+        final Map<String, RuleEngine.MerchantRule> map = loadAllMerchantRulesCached();
         return new RuleEngine.CategoryMemory() {
             @Override
             public String lookup(String merchantKey) {
@@ -296,7 +390,7 @@ public final class AutobkConfig {
     }
 
     public RuleEngine.MerchantMemory getMerchantMemory(String pkg) {
-        final Map<String, RuleEngine.MerchantRule> map = loadAllMerchantRules();
+        final Map<String, RuleEngine.MerchantRule> map = loadAllMerchantRulesCached();
         String prefix = getDefaultLedgerId() + "|" + pkg + "|";
         return new RuleEngine.MerchantMemory() {
             public RuleEngine.MerchantRule lookupRule(String key) {
@@ -308,6 +402,10 @@ public final class AutobkConfig {
                 return scoped != null ? scoped : lookupRule(key);
             }
         };
+    }
+
+    public int getMerchantRulesCount() {
+        return loadAllMerchantRulesCached().size();
     }
 
     public void rememberMerchantRule(String ledgerId, String pkg, String kind, String merchant, String category,
@@ -337,17 +435,22 @@ public final class AutobkConfig {
         saveMerchantRules(rules);
     }
 
-    public Map<String, RuleEngine.MerchantRule> loadAllMerchantRules() {
+    private Map<String, RuleEngine.MerchantRule> loadAllMerchantRulesCached() {
+        String rawLegacy = prefs.getString(KEY_CATEGORY_MEM, "{}");
+        String rawRules = prefs.getString(KEY_MERCHANT_RULES, "{}");
+        MerchantRulesCache cache = merchantRulesCache;
+        if (cache != null && rawLegacy.equals(cache.rawLegacy) && rawRules.equals(cache.rawRules)) {
+            return cache.rules;
+        }
         Map<String, RuleEngine.MerchantRule> out = new LinkedHashMap<String, RuleEngine.MerchantRule>();
         // Seed from legacy category-only map first so existing users seamlessly keep history.
-        for (Map.Entry<String, String> e : loadMemoryMap().entrySet()) {
+        for (Map.Entry<String, String> e : parseMemoryMap(rawLegacy).entrySet()) {
             if (e.getValue() != null && !e.getValue().isEmpty()) {
                 out.put(e.getKey(), new RuleEngine.MerchantRule(e.getValue(), "", ""));
             }
         }
-        String raw = prefs.getString(KEY_MERCHANT_RULES, "{}");
         try {
-            Map<String, Object> parsed = MiniJson.parseObject(raw);
+            Map<String, Object> parsed = MiniJson.parseObject(rawRules);
             for (Map.Entry<String, Object> e : parsed.entrySet()) {
                 if (!(e.getValue() instanceof Map)) continue;
                 @SuppressWarnings("unchecked")
@@ -362,7 +465,13 @@ public final class AutobkConfig {
             }
         } catch (Exception ignored) {
         }
-        return out;
+        Map<String, RuleEngine.MerchantRule> frozen = Collections.unmodifiableMap(out);
+        merchantRulesCache = new MerchantRulesCache(rawLegacy, rawRules, frozen);
+        return frozen;
+    }
+
+    public Map<String, RuleEngine.MerchantRule> loadAllMerchantRules() {
+        return new LinkedHashMap<String, RuleEngine.MerchantRule>(loadAllMerchantRulesCached());
     }
 
     public void deleteMerchantRule(String key) {
@@ -373,6 +482,7 @@ public final class AutobkConfig {
         Map<String, String> legacy = loadMemoryMap();
         legacy.remove(key);
         prefs.edit().putString(KEY_CATEGORY_MEM, MiniJson.stringify(legacy)).apply();
+        merchantRulesCache = null;
     }
 
     public void clearMerchantRules() {
@@ -380,6 +490,7 @@ public final class AutobkConfig {
                 .putString(KEY_MERCHANT_RULES, "{}")
                 .putString(KEY_CATEGORY_MEM, "{}")
                 .apply();
+        merchantRulesCache = null;
     }
 
     private void saveMerchantRules(Map<String, RuleEngine.MerchantRule> rules) {
@@ -395,11 +506,15 @@ public final class AutobkConfig {
             }
         }
         prefs.edit().putString(KEY_MERCHANT_RULES, MiniJson.stringify(serialized)).apply();
+        merchantRulesCache = null;
     }
 
     private Map<String, String> loadMemoryMap() {
+        return parseMemoryMap(prefs.getString(KEY_CATEGORY_MEM, "{}"));
+    }
+
+    private static Map<String, String> parseMemoryMap(String raw) {
         Map<String, String> out = new LinkedHashMap<String, String>();
-        String raw = prefs.getString(KEY_CATEGORY_MEM, "{}");
         try {
             Map<String, Object> parsed = MiniJson.parseObject(raw);
             for (Map.Entry<String, Object> e : parsed.entrySet()) {

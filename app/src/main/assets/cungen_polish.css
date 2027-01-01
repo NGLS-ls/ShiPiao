@@ -2159,6 +2159,9 @@ nav.hasCanvasTheme .navSlider {
 .calPanel {
   position: relative;
 }
+.calPanel:not(.annual) {
+  padding-bottom: 28px;
+}
 .calPanel.hasPool {
   background:
     radial-gradient(ellipse at 22% 20%, rgba(255, 255, 255, 0.62) 0, transparent 48%),
@@ -2184,15 +2187,68 @@ nav.hasCanvasTheme .navSlider {
     ),
     linear-gradient(160deg, rgba(32, 54, 78, 0.64), rgba(24, 34, 52, 0.78)) !important;
 }
-.calPlug {
+.calPanel > button.calPlug {
   position: absolute;
-  right: 11px;
+  width: auto;
+  height: auto;
+  max-height: none;
+  min-width: 0;
+  right: 12px;
   bottom: 8px;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  opacity: 0.78;
+  padding: 2px 3px;
+  background: transparent;
+  border-radius: 999px;
+  opacity: 0.82;
+}
+.dark .calPanel > button.calPlug {
+  background: transparent;
+}
+.autoWarn {
+  color: #b5541a !important;
+  background: rgba(235, 138, 48, 0.12);
+  padding: 10px 13px;
+  border-radius: 14px;
+  margin: 10px 0 !important;
+}
+.dark .autoWarn {
+  color: #f6b368 !important;
+  background: rgba(246, 179, 104, 0.14);
+}
+.autoAlertCard {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(234, 88, 12, 0.08)) !important;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.28), var(--shadow) !important;
+}
+.autoAlertTitle {
+  color: #b45309;
+  font-weight: 650;
+}
+.dark .autoAlertTitle {
+  color: #fbbf24;
+}
+.autoWarnSub {
+  color: #c25e18 !important;
+}
+.dark .autoWarnSub {
+  color: #f6b368 !important;
+}
+.autoApprovePill {
+  flex: none;
+  font-size: 12.5px;
+  font-style: normal;
+  font-weight: 650;
+  color: #fff;
+  background: #d97706;
+  padding: 6px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.dark .autoApprovePill {
+  background: #f59e0b;
+  color: #18181f;
 }
 .plugChain {
   width: 22px;

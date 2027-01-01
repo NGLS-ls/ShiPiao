@@ -832,20 +832,55 @@ function renderMonthCatBudgetsPreview(outTxns) {
     return `<div class="repCbRow">${row(`<span>${logo(k, 20)}<b>${esc(name)}</b></span>`, `<small class="${over ? 'dangerTxt' : ''}">${money(spent)} / ${money(lim)}</small>`)}<div class="meter"><i style="width:${pct}%;background:${over ? '#db5235' : esc(clr)}"></i></div></div>`;
   })}</div>`;
 }
-function smoothLinePath(pts) {
-  if (!pts.length) return '';
-  if (pts.length === 1) return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+function smoothLinePath(pts, minY = -Infinity, maxY = Infinity) {
+  const n = pts.length;
+  if (!n) return '';
+  if (n === 1) return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  if (n === 2) {
+    return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)} L${pts[1][0].toFixed(1)},${pts[1][1].toFixed(1)}`;
+  }
+  const dx = new Array(n - 1);
+  const slopes = new Array(n - 1);
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = pts[i + 1][0] - pts[i][0];
+    slopes[i] = dx[i] > 0 ? (pts[i + 1][1] - pts[i][1]) / dx[i] : 0;
+  }
+  const m = new Array(n);
+  m[0] = slopes[0];
+  m[n - 1] = slopes[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (slopes[i - 1] === 0 || slopes[i] === 0 || slopes[i - 1] * slopes[i] < 0) {
+      m[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      m[i] = (w1 + w2) / (w1 / slopes[i - 1] + w2 / slopes[i]);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (slopes[i] === 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      const a = m[i] / slopes[i];
+      const b = m[i + 1] / slopes[i];
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const tau = 3 / h;
+        m[i] = tau * a * slopes[i];
+        m[i + 1] = tau * b * slopes[i];
+      }
+    }
+  }
+  const clampY = (y) => Math.max(minY, Math.min(maxY, y));
   let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[Math.max(0, i - 1)];
-    const p1 = pts[i];
-    const p2 = pts[i + 1];
-    const p3 = pts[Math.min(pts.length - 1, i + 2)];
-    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
-    const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
-    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
-    const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
-    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const stepX = dx[i] / 3;
+    const cp1x = pts[i][0] + stepX;
+    const cp1y = clampY(pts[i][1] + m[i] * stepX);
+    const cp2x = pts[i + 1][0] - stepX;
+    const cp2y = clampY(pts[i + 1][1] - m[i + 1] * stepX);
+    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${pts[i + 1][0].toFixed(1)},${pts[i + 1][1].toFixed(1)}`;
   }
   return d;
 }
@@ -863,8 +898,8 @@ function renderSixMonthLineChart(months, bars) {
   const toY = (v) => B - (v / maxV) * PH;
   const expPts = bars.map(([e], i) => [toX(i), toY(e)]);
   const incPts = bars.map(([, inc], i) => [toX(i), toY(inc)]);
-  const expCurve = smoothLinePath(expPts);
-  const incCurve = smoothLinePath(incPts);
+  const expCurve = smoothLinePath(expPts, T, B);
+  const incCurve = smoothLinePath(incPts, T, B);
   const expArea = `${expCurve} L${expPts[expPts.length - 1][0].toFixed(1)},${B} L${expPts[0][0].toFixed(1)},${B} Z`;
   const pvHidden = typeof isPrivacyHiddenNow === 'function' ? isPrivacyHiddenNow() : false;
   const yTicks = [0, maxV / 2, maxV]
