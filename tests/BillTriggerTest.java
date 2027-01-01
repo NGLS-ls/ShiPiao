@@ -450,6 +450,122 @@ public final class BillTriggerTest {
         check(parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspWebActivity",
                 CH_OCR, "立即支付|滴滴出行|¥24.60", NOW) == null,
                 "Alipay MspWebActivity checkout rejected");
+        check(CapturePolicy.payResultContainer(PKG_ALIPAY, "com.alipay.mobile.nebulacore.ui.H5Activity")
+                && !CapturePolicy.allowScreenshot(PKG_ALIPAY, "com.alipay.mobile.nebulacore.ui.H5Activity"),
+                "Alipay H5Activity is guarded payResultContainer");
+
+        // Real Scenario 1 (3rd-party Alipay fingerprint pay -> blue 支付成功 page with discount + ad coupon cards)
+        String aliDiscountedNodes = "回首页|支付成功|¥9.99|中广电移动网络有限公司|¥10.00|支付宝随机立减|-¥0.01|付款方式|账户余额|"
+                + "支金豆+100|体验金+18|一键领|0.1元购假刘海1件券|2.9元|免费领|西西美品|满3元可用|"
+                + "2027年：重疾险待投保|去看看|蚂蚁保|0.1元购亚克力钥匙扣券|3.9元|免费领|0.1元购洗涤剂一瓶券|32.9元|免费领|完成";
+        ParsedRecord aliDiscNode = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspContainerActivity",
+                CH_ACCESSIBILITY, aliDiscountedNodes, NOW);
+        check(aliDiscNode != null && aliDiscNode.amountFen == 999
+                && TYPE_EXPENSE.equals(aliDiscNode.type) && "中广电移动网络有限公司".equals(aliDiscNode.merchant),
+                "Alipay 3rd-party pay-success with discount & coupon ads (node)");
+        String aliDiscountedOcr = "回首页|支付成功|¥9.99|中广电移动网络有限公司 ¥10.00|支付宝随机立减 -¥0.01|付款方式 账户余额|"
+                + "支金豆+100 体验金+18 一键领|0.1元购假刘海1件券 2.9元 免费领|完成";
+        ParsedRecord aliDiscOcr = parse(PKG_ALIPAY, "com.alipay.android.msp.ui.views.MspUniRenderActivity",
+                CH_OCR, aliDiscountedOcr, NOW);
+        check(aliDiscOcr != null && aliDiscOcr.amountFen == 999
+                && TYPE_EXPENSE.equals(aliDiscOcr.type) && "中广电移动网络有限公司".equals(aliDiscOcr.merchant),
+                "Alipay 3rd-party pay-success with same-row merchant+original price & ads (OCR)");
+        // Post-payment screen with soft biometric upsell text is NOT falsely killed, while active fingerprint/password sheets ARE blocked
+        check(!PaySuccessGate.isCheckoutOrSensitive("支付成功¥9.99中广电移动网络有限公司已开启指纹支付"),
+                "post-payment screen with soft fingerprint footer allowed");
+        check(PaySuccessGate.isCheckoutOrSensitive("中广电移动网络有限公司¥10.00使用密码请验证指纹"),
+                "active Alipay fingerprint sheet blocked");
+        check(PaySuccessGate.isCheckoutOrSensitive("×使用密码¥9.20账号176******82花呗付款"),
+                "active Alipay half-screen checkout sheet blocked");
+
+        // Real Scenario 2 (half-screen Alipay checkout draft + 300-400ms flash "付款成功" overlay without amount)
+        PaySuccessGate.CheckoutDraft halfDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("×", "使用密码", "¥9.20", "账号", "176******82", "花呗", "信贷 | 由华鑫信托信用购提供服务", "付款"),
+                5000L, null);
+        check(halfDraft != null && halfDraft.amountFen == 920 && halfDraft.merchant.isEmpty() && halfDraft.isValid(PKG_ALIPAY, 8000L),
+                "extract non-sensitive checkout draft from Alipay half-screen sheet");
+        PaySuccessGate.CheckoutDraft splitDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("×", "使用密码", "¥", "9", ".20", "账号", "176******82", "花呗", "付款"),
+                5000L, null);
+        check(splitDraft != null && splitDraft.amountFen == 920,
+                "extract checkout draft when FlyBird splits ¥ / 9 / .20 across TextViews");
+        PaySuccessGate.CheckoutDraft splitDraft2 = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("使用密码", "¥", "9.20", "花呗", "付款"),
+                5000L, null);
+        check(splitDraft2 != null && splitDraft2.amountFen == 920,
+                "extract checkout draft when FlyBird splits ¥ / 9.20 across TextViews");
+        PaySuccessGate.CheckoutDraft yuanDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("使用密码", "9.20元", "花呗", "3期免息 每期3.06元", "付款"),
+                5000L, null);
+        check(yuanDraft != null && yuanDraft.amountFen == 920,
+                "extract checkout draft from 9.20元 ignoring installment line");
+        PaySuccessGate.CheckoutDraft splitNoSymDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("使用密码", "9", ".20", "花呗", "付款"),
+                5000L, null);
+        check(splitNoSymDraft != null && splitNoSymDraft.amountFen == 920,
+                "extract checkout draft when ¥ is icon-only and 9 / .20 are split");
+        PaySuccessGate.CheckoutDraft fingerDraft = PaySuccessGate.extractCheckoutDraft(PKG_ALIPAY,
+                Arrays.asList("中广电移动网络有限公司", "¥10.00", "×", "使用密码", "请验证指纹"),
+                5000L, null);
+        check(fingerDraft != null && fingerDraft.amountFen == 1000 && "中广电移动网络有限公司".equals(fingerDraft.merchant),
+                "extract merchant+amount draft from Alipay fingerprint sheet");
+        check(PaySuccessGate.isCompletionCueOnly(PKG_ALIPAY, "付款成功")
+                && PaySuccessGate.isCompletionCueOnly(PKG_ALIPAY, "支付成功")
+                && !PaySuccessGate.isCompletionCueOnly(PKG_ALIPAY, "请验证指纹")
+                && !PaySuccessGate.isCompletionCueOnly(PKG_ALIPAY, "确认付款"),
+                "completion-only flash cue gate");
+        ParsedRecord draftRec = new RuleEngine().fromCheckoutDraft(halfDraft, NOW);
+        check(draftRec != null && draftRec.amountFen == 920 && TYPE_EXPENSE.equals(draftRec.type) && "支付宝".equals(draftRec.sourceName),
+                "confirmed checkout draft produces valid Alipay expense record");
+        check(PaySuccessGate.isTransientPayOverlay("com.alipay.mobile.verifyidentity.module.fingerprint.FingerprintActivity")
+                && PaySuccessGate.isTransientPayOverlay("com.alipay.android.msp.ui.views.FullScreenBgActivity"),
+                "Alipay biometric/backdrop overlays recognized as transient");
+        // Embedded in-process Alipay MSP cashier inside Taobao / Eleme / Xianyu / Gaode
+        check(CapturePolicy.isEmbeddedAlipayHost("com.taobao.taobao")
+                && CapturePolicy.isEmbeddedAlipayHost("me.ele")
+                && CapturePolicy.isEmbeddedAlipayHost("com.taobao.idlefish")
+                && CapturePolicy.isEmbeddedAlipayHost("com.autonavi.minimap")
+                && !CapturePolicy.isEmbeddedAlipayHost(PKG_ALIPAY)
+                && !CapturePolicy.isEmbeddedAlipayHost("com.android.settings"),
+                "embedded Alipay MSP host whitelist");
+        check(CapturePolicy.isEmbeddedAlipayMspActivity("com.alipay.android.msp.ui.views.MspContainerActivity")
+                && CapturePolicy.isEmbeddedAlipayMspActivity("com.alipay.android.msp.ui.views.MspUniRenderActivity")
+                && !CapturePolicy.isEmbeddedAlipayMspActivity("com.taobao.android.detail.alittdetail.TTDetailActivity")
+                && !CapturePolicy.isEmbeddedAlipayMspActivity("com.taobao.tao.alipay.cashdesk.CashDeskActivity"),
+                "embedded MSP activity fence blocks all Taobao shopping pages");
+        check(CapturePolicy.isEmbeddedAlipayMspOverlay("com.alipay.mobile.verifyidentity.module.fingerprint.FingerprintCheckActivity")
+                && CapturePolicy.isEmbeddedAlipayMspOverlay("com.alipay.android.app.pay.MiniLaucherActivity")
+                && CapturePolicy.isEmbeddedAlipayMspOverlay("com.taobao.tao.alipay.cashdesk.CashDeskActivity")
+                && !CapturePolicy.isEmbeddedAlipayMspOverlay("com.taobao.android.detail.alittdetail.TTDetailActivity"),
+                "embedded MSP overlay fence allows Alipay SDK & CashDesk overlays only");
+        check(PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "付款中")
+                && PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "支付成功")
+                && !PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "请验证指纹")
+                && !PaySuccessGate.looksLikeActivePaySheet(PKG_ALIPAY, "招牌奶茶五选一"),
+                "looksLikeActivePaySheet detects resumed MSP sheet vs fingerprint or product page");
+        check(PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "招牌奶茶五选一支付成功小计¥9.2")
+                && PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "付款完成")
+                && !PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "支付成功输入支付密码")
+                && !PaySuccessGate.isPostBiometricFlashSuccess(PKG_ALIPAY, "支付失败"),
+                "post-biometric display flash tolerates background product text while blocking password/failure");
+
+        // Option B: 5-step deterministic biometric chain (stashed draft -> fingerprint -> processing >=300ms -> dialog >=400ms -> exit)
+        PaySuccessGate.BiometricChain chain = new PaySuccessGate.BiometricChain();
+        chain.onBiometricPause(10_000L);
+        chain.onPostBiometricProcessing(11_000L);
+        chain.onPostBiometricProcessing(11_600L);
+        chain.onCompletionDialogOpen(11_700L);
+        check(!chain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 11_900L), "too-short dialog (<400ms) does not fire");
+        check(chain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 12_300L), "valid 5-step biometric chain fires confirmation card");
+        chain.veto();
+        check(!chain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 12_400L), "vetoed chain (failure/password) never fires");
+        PaySuccessGate.BiometricChain cancelledChain = new PaySuccessGate.BiometricChain();
+        cancelledChain.onBiometricPause(10_000L);
+        check(!cancelledChain.isCompleteOnExit(halfDraft, PKG_ALIPAY, 12_000L), "cancelled fingerprint without processing/dialog never fires");
+        ParsedRecord bioRec = new RuleEngine().fromCheckoutDraft(halfDraft, NOW, true);
+        check(bioRec != null && bioRec.amountFen == 920 && !CapturePolicy.mayAutoCommit(bioRec)
+                && bioRec.note.contains("指纹付款待确认"),
+                "Option B biometric chain record always requires manual confirmation");
         ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
                 CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
         check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),
@@ -491,6 +607,16 @@ public final class BillTriggerTest {
                 "支出16.80元，余额宝支出，瑞幸咖啡", NOW, both);
         check(aliDongzhang != null && aliDongzhang.amountFen == 1680 && TYPE_EXPENSE.equals(aliDongzhang.type),
                 "Alipay 动账提醒 notification");
+        // Real RMX5010 OPush notifications: "交易提醒" with points promo + "退款提醒" with "点此查看账单详情！"
+        ParsedRecord aliTradeOpush = notifEngine.parseNotification(PKG_ALIPAY, "交易提醒",
+                "你有一笔6.01元的支出，点击领取2个支付宝积分。使用花呗支付，确认收货的订单请及时还款。", NOW, both);
+        check(aliTradeOpush != null && aliTradeOpush.amountFen == 601 && TYPE_EXPENSE.equals(aliTradeOpush.type),
+                "Alipay OPush 交易提醒 with points promo and Huabei reminder");
+        ParsedRecord aliRefundOpush = notifEngine.parseNotification(PKG_ALIPAY, "退款提醒",
+                "你收到一笔6.01元退款，点此查看账单详情！", NOW, both);
+        check(aliRefundOpush != null && aliRefundOpush.amountFen == 601 && TYPE_INCOME.equals(aliRefundOpush.type)
+                && "refund".equals(aliRefundOpush.eventKind()),
+                "Alipay OPush 退款提醒 with 账单详情 link");
         check(notifEngine.parseNotification(PKG_ALIPAY, "支付宝",
                 "花呗账单提醒：本月账单应还 1280.00元", NOW, both) == null,
                 "Alipay bill reminder still rejected");

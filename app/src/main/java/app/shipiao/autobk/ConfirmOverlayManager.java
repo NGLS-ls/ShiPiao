@@ -27,11 +27,19 @@ public final class ConfirmOverlayManager {
     private static volatile View currentView;
     private static volatile WindowManager currentWm;
     private static volatile long lastUiInteractionMs = 0L;
+    private static volatile long lastDispatchedUptimeMs = 0L;
+    private static volatile String lastDispatchedPkg = "";
 
     private ConfirmOverlayManager() {}
 
     public static boolean isShowing() {
         return currentView != null;
+    }
+
+    static boolean wasDispatchedRecently(String pkg, long withinMs) {
+        if (pkg == null || !pkg.equals(lastDispatchedPkg) || lastDispatchedUptimeMs <= 0L) return false;
+        long delta = android.os.SystemClock.uptimeMillis() - lastDispatchedUptimeMs;
+        return delta >= 0L && delta <= withinMs;
     }
 
     public static long getLastUiInteractionMs() {
@@ -94,6 +102,8 @@ public final class ConfirmOverlayManager {
             possibleDup = true;
         }
         ParsedRecord candidate = record.withLedgerId(targetId).withPossibleDuplicate(possibleDup);
+        lastDispatchedPkg = candidate.sourcePkg;
+        lastDispatchedUptimeMs = android.os.SystemClock.uptimeMillis();
         store.log(possibleDup ? "HIT_DUP" : "HIT");
 
         // Always confirm suspected duplicates instead of silently double-booking

@@ -55,7 +55,7 @@ public final class AutobkNotificationListener extends NotificationListenerServic
         AutobkConfig cfg = new AutobkConfig(this);
         if (!cfg.isNotifyCaptureEnabled()) return;
         Set<String> whitelist = cfg.getWhitelistPackages();
-        if (!whitelist.contains(pkg) || !pkg.equals(sbn.getOpPkg())
+        if (!whitelist.contains(pkg) || !isTrustedOpPkg(pkg, sbn.getOpPkg())
                 || !android.os.Process.myUserHandle().equals(sbn.getUser()) || !cfg.trusted(pkg)) return;
         try {
             if (getPackageManager().getPackageUid(pkg, 0) != sbn.getUid()) return;
@@ -83,8 +83,10 @@ public final class AutobkNotificationListener extends NotificationListenerServic
         AutobkStore store = new AutobkStore(this);
         if (record == null) {
             if (cfg.isDebugLogEnabled() && (title.contains("支付") || title.contains("收款")
+                    || title.contains("交易") || title.contains("退款")
                     || title.contains("支付宝") || title.contains("服务通知")
-                    || body.contains("动账") || body.contains("花呗") || body.contains("余额宝"))) {
+                    || body.contains("动账") || body.contains("支出") || body.contains("退款")
+                    || body.contains("花呗") || body.contains("余额宝"))) {
                 store.log(HAS_DIGIT.matcher(title + body).find() ? "NOTIFY_MISS" : "NOTIFY_NO_AMOUNT");
             }
             return;
@@ -99,6 +101,22 @@ public final class AutobkNotificationListener extends NotificationListenerServic
         }
 
         ConfirmOverlayManager.dispatchCandidate(this, record, cfg, store);
+    }
+
+    /** Allow direct posts (opPkg == pkg) as well as OS/OEM push delegation (e.g. ColorOS/MIUI/OriginOS/HMS
+     *  delivering Alipay/WeChat push notifications via opPkg="android" or system push agent),
+     *  while sbn.getUid() == getPackageUid(pkg) strictly guarantees package authenticity. */
+    private boolean isTrustedOpPkg(String pkg, String opPkg) {
+        if (pkg.equals(opPkg) || "android".equals(opPkg)) return true;
+        if (opPkg == null || opPkg.isEmpty()) return false;
+        try {
+            android.content.pm.ApplicationInfo ai = getPackageManager().getApplicationInfo(opPkg, 0);
+            int sysMask = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                    | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+            return (ai.flags & sysMask) != 0;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private static String sha256(String input) {

@@ -1,10 +1,57 @@
 package app.shipiao.autobk;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /** Classify the foreground activity before collecting any text. */
 public final class CapturePolicy {
+    /** Curated Alibaba/Alipay ecosystem apps that embed Alipay's in-process MSP cashier
+     *  (MspContainerActivity / FlyBirdWindowActivity / FingerprintCheckActivity).
+     *  Non-MSP activities in these hosts are dropped in O(1) with 0 node reads and 0 screenshots. */
+    static final Set<String> EMBEDDED_ALIPAY_HOSTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "com.taobao.taobao",
+            "com.tmall.wireless",
+            "me.ele",
+            "com.taobao.idlefish",
+            "com.autonavi.minimap",
+            "com.taobao.trip",
+            "com.cainiao.wireless",
+            "com.alibaba.wireless",
+            "com.taobao.litetao",
+            "com.alibaba.android.rimet",
+            "com.antgroup.aijk.android",
+            "com.aliyun.tongyi"
+    )));
+
     private CapturePolicy() {}
+
+    public static boolean isEmbeddedAlipayHost(String pkg) {
+        return pkg != null && EMBEDDED_ALIPAY_HOSTS.contains(pkg);
+    }
+
+    /** Exact Alipay MSP cashier activities that may run embedded inside an Alibaba-ecosystem host app. */
+    public static boolean isEmbeddedAlipayMspActivity(String cls) {
+        return "com.alipay.android.msp.ui.views.MspContainerActivity".equals(cls)
+                || "com.alipay.android.msp.ui.views.MspUniRenderActivity".equals(cls)
+                || "com.alipay.android.msp.ui.views.MspWebActivity".equals(cls)
+                || "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity".equals(cls);
+    }
+
+    /** Transient Alipay SDK overlays (biometric verification, AntUI dialogs, MSP sub-windows)
+     *  that may appear over an already-active embedded MSP cashier inside a host app. */
+    public static boolean isEmbeddedAlipayMspOverlay(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        String lower = cls.toLowerCase(Locale.ROOT);
+        return lower.startsWith("com.alipay.")
+                || lower.startsWith("com.taobao.tao.alipay.")
+                || lower.startsWith("android.app.")
+                || lower.startsWith("android.widget.")
+                || lower.startsWith("android.view.")
+                || lower.startsWith("androidx.");
+    }
 
     private static String scene(String cls) {
         if (cls == null) return "";
@@ -51,7 +98,9 @@ public final class CapturePolicy {
                 || "com.alipay.android.msp.ui.views.MspUniRenderActivity".equals(cls)
                 || "com.alipay.android.msp.ui.views.MspWebActivity".equals(cls)
                 || "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity".equals(cls)
-                || "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity".equals(cls));
+                || "com.alipay.mobile.nebulax.xriver.activity.XRiverActivity".equals(cls)
+                || "com.alipay.mobile.nebulacore.ui.H5Activity".equals(cls)
+                || "com.alipay.mobile.nebulax.integration.mpaas.activity.NebulaActivity".equals(cls));
     }
 
     public static boolean billDetail(String pkg, String cls) {
