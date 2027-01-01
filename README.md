@@ -10,8 +10,7 @@
 <p>
   <img alt="Version" src="https://img.shields.io/badge/version-1.1.2-5B62E0?style=flat-square">
   <img alt="Android" src="https://img.shields.io/badge/Android-11%2B%20(API%2030)-168A56?style=flat-square">
-  <img alt="Package" src="https://img.shields.io/badge/package-app.shipiao-262938?style=flat-square">
-  <img alt="OCR" src="https://img.shields.io/badge/OCR-PP--OCRv5%20ONNX%20Offline-DC714E?style=flat-square">
+  <img alt="OCR" src="https://img.shields.io/badge/OCR-PP--OCRv5%20Offline-DC714E?style=flat-square">
   <img alt="Storage" src="https://img.shields.io/badge/data-Offline--First-0EA5E9?style=flat-square">
 </p>
 
@@ -19,10 +18,7 @@
   <a href="#实机效果总览">实机截图</a> ·
   <a href="#亮点模块详解">亮点模块</a> ·
   <a href="#端侧自动记账引擎">自动记账</a> ·
-  <a href="#隐私与安全设计">隐私安全</a> ·
-  <a href="#技术架构">技术架构</a> ·
-  <a href="#构建与测试">构建与测试</a> ·
-  <a href="#版本演进">版本演进</a>
+  <a href="#隐私与安全设计">隐私安全</a>
 </p>
 
 </div>
@@ -31,7 +27,7 @@
 
 ## 实机效果总览
 
-> 以下全部截图均采集自 **v1.1.2（`versionCode 13`）Android 真机（1080×2408 / 480dpi）**，使用内置**「示例账本」虚构演示数据**，不含任何真实个人财务信息。
+> 以下截图均为拾票记账 **v1.1.2** 实机画面（已隐藏系统状态栏），使用内置**「示例账本」虚构演示数据**，不含任何真实个人财务信息。
 
 <table>
   <tr>
@@ -173,9 +169,9 @@
 
 ### 5. 三段式设置、外观定制与 13 款动境底栏
 
-- **清晰克制的设置信息架构**：收敛为「日常与感官」「连接与智能」「数据与关于」三组白卡，每行自带实时状态摘要（当前账本、提醒状态、主题模式、自动记账状态、本机/AI 服务商、本位币与 RelayHub 版本检查状态）。
+- **清晰克制的设置信息架构**：收敛为「日常与感官」「连接与智能」「数据与关于」三组白卡，每行自带实时状态摘要（当前账本、提醒状态、主题模式、自动记账状态、本机/AI 服务商、本位币与在线更新状态）。
 - **所见即所得外观定制**：三态深色模式斜切缩略图（跟随系统 / 浅色 / 深色）、首页默认停靠态（小票 / 汇总）与左右小卡槽位定制。
-- **13 款底栏材质与动境主题**：默认零额外开销的**液态玻璃**，以及 12 款 Canvas 实时绘制的交互式动境主题——`水墨山水`、`引力星环`、`海上列车`、`深海浮光`、`落樱神社`、`极光雪境`、`金龙流焰`、`森间萤火`、`熔岩雷暴`、`莲灯夜渡`、`双鲤幻池`、`落日音浪`。同时提供**底栏动效省电模式**与**日历水波光感开关**，颜值与续航兼得。
+- **13 款底栏材质与动境主题**：默认零额外开销的**液态玻璃**，以及 12 款实时绘制的交互式动境主题——`水墨山水`、`引力星环`、`海上列车`、`深海浮光`、`落樱神社`、`极光雪境`、`金龙流焰`、`森间萤火`、`熔岩雷暴`、`莲灯夜渡`、`双鲤幻池`、`落日音浪`。同时提供**底栏动效省电模式**与**日历水波光感开关**，颜值与续航兼得。
 
 <table>
   <tr>
@@ -218,26 +214,26 @@
 
 ## 端侧自动记账引擎
 
-拾票记账原生内置了一套**完全在端侧运行**的三通道自动记账引擎（`app.shipiao.autobk`），不依赖任何第三方云端 OCR 接口：
+拾票记账原生内置**完全在端侧运行**的三通道自动记账引擎，不依赖任何第三方云端 OCR 接口：
 
 ```mermaid
 flowchart LR
     subgraph Sources["支付与账单来源"]
         WX["微信支付<br/>(支付完成页 / 红包 / 账单详情)"]
         ALI["支付宝<br/>(支付页 / 交易与退款通知)"]
-        EMB["阿里系 12 宿主内嵌 MSP 收银台<br/>(淘宝/天猫/饿了么/闲鱼/高德/飞猪等)"]
+        EMB["阿里系内嵌收银台<br/>(淘宝/天猫/饿了么/闲鱼/高德/飞猪等)"]
     end
 
     subgraph Engine["端侧识别引擎 (100% 本机)"]
-        A11Y["无障碍节点采集<br/>(O(1) 宿主围栏 + 状态机)"]
+        A11Y["无障碍节点采集"]
         NL["系统通知监听<br/>(含系统级 Push 委托通知)"]
-        OCR["PP-OCRv5 Mobile<br/>(ONNX Runtime 全离线 DBNet+SVTR)"]
+        OCR["PP-OCRv5 Mobile<br/>(全离线文字检测与识别)"]
         RULE["规则引擎 + 去重缓存<br/>(交易单号 / 疑似重复 / 商户记忆)"]
     end
 
     subgraph Output["核对与入账"]
         UI["悬浮确认卡<br/>(可选入账账本 / 账户联动)"]
-        BOOK["目标本地账本<br/>(平衡更新账户余额)"]
+        BOOK["目标本地账本<br/>(同步更新账户余额)"]
     end
 
     WX --> A11Y & NL & OCR
@@ -246,12 +242,12 @@ flowchart LR
     A11Y & NL & OCR --> RULE --> UI --> BOOK
 ```
 
-核心工程能力：
-- **PP-OCRv5 全离线中文识别**：随包集成 `ch_PP-OCRv5_det_mobile.onnx`（4.8 MB）与精简版 `ch_PP-OCRv5_rec_mobile.onnx`（16.6 MB），基于 **ONNX Runtime Mobile** 完成 DBNet 检测 + 动态宽高比批处理 SVTR 识别，截图即用即焚、绝不落盘。
-- **阿里系内嵌收银台支持**：针对淘宝、天猫、饿了么、闲鱼、高德地图、飞猪、菜鸟、1688、淘特、钉钉、`com.antgroup.aijk.android`、通义 12 个宿主应用中的 4 类 Alipay MSP Activity（`MspContainerActivity`、`MspUniRenderActivity`、`MspWebActivity`、`FlyBirdWindowActivity`），采用 **O(1) 宿主白名单围栏**，非收银台页面零节点读取、零截图。
-- **生物识别付款链路加固**：支持支付宝三方指纹付款后极短闪现确认页的捕获、挂起看门狗、会话级迟到 OCR 守卫与有界已投递会话集合去重。
-- **账单截图补记与系统入口**：支持多选账单列表/详情截图批量识别、从微信/相册直接分享至「拾票 · 账单识别」、以及下拉控制中心快捷磁贴「拾票 · 识别账单」。
-- **微信钱包连续核账（可选）**：用户显式开启后，在进入微信「服务 → 钱包 → 账单/零钱」会话内按需补漏并保持严格权限边界。
+核心能力：
+- **PP-OCRv5 全离线中文识别**：内置轻量化检测与识别模型，基于 **ONNX Runtime Mobile** 在本机完成推理，截图即用即焚、绝不落盘。
+- **阿里系内嵌收银台识别**：覆盖淘宝、天猫、饿了么、闲鱼、高德地图、飞猪、菜鸟、1688、淘特、钉钉等常见宿主内的支付宝收银台，仅在收银台页面按需触发识别，非收银台页面零读取、零截图。
+- **指纹付款与通知兜底**：支持支付宝三方指纹付款后短时确认页捕获，并结合系统通知解析交易与退款提醒，减少漏记与重复入账。
+- **账单截图补记与快捷入口**：支持多选账单列表/详情截图批量识别、从微信/相册直接分享至「拾票 · 账单识别」、以及下拉控制中心快捷磁贴「拾票 · 识别账单」。
+- **微信钱包连续核账（可选）**：开启后可在进入微信「服务 → 钱包 → 账单/零钱」会话内按需补漏，切屏或锁屏即暂停。
 
 ---
 
@@ -259,120 +255,8 @@ flowchart LR
 
 | 维度 | 设计与防护策略 |
 | --- | --- |
-| **数据存储** | 离线优先本机 JSON 存储，设置 `android:allowBackup="false"`，支持用户手动导出/导入备份 |
-| **网络策略** | 禁用明文 HTTP（`usesCleartextTraffic="false"`），默认不申请 `ACCESS_NETWORK_STATE`；个人记账核心路径完全零联网 |
+| **数据存储** | 离线优先本机存储，禁止系统自动云端备份，支持用户手动导出/导入备份 |
+| **网络策略** | 禁用明文 HTTP 流量，个人记账核心路径完全零联网 |
 | **AI 助手** | 默认纯本机问答；联网模式仅发送问题与相关摘要（不上传整本流水、订单号与图片）；API Key 由 **Android Keystore** 加密存储且不随账本导出 |
-| **WebView 安全** | 启用严格 CSP（`default-src 'none'; script-src 'self'`），禁用任意远程脚本与外部图片加载 |
-| **自动记账围栏** | 应用版本确认机制、内嵌宿主签名与 Activity 白名单校验、OCR 图片内存即用即毁、示例账本隔离防误写 |
-| **在线更新（RelayHub）** | 仅允许受信任 HTTPS 域名与固定路径前缀，执行路径规范化防穿越、`SHA256SUMS.txt` 校验、APK `versionCode` 防降级校验与前台节流静默检查 |
-
----
-
-## 技术架构
-
-```mermaid
-flowchart TB
-    subgraph UI["WebView 前端层 (app/src/main/assets)"]
-        Pages["pages.js / forms.js / entry_cungen.js<br/>首页抽屉 · 日历 · 报告 · 钱包 · 周期 · 录入"]
-        Visual["style.css / update.css / cungen_polish.css<br/>SVG 票据 · 5 材质防窥 · 动效系统"]
-        Dock["nav_themes.js<br/>13 款 Canvas 动境底栏引擎"]
-        Logic["ledger.js / ui.js / find.js / automation.js / assistant.js<br/>多账本计算 · 搜索 · 设置 · 助手"]
-    end
-
-    subgraph Native["Android 原生层 (Java 17 · API 30–35)"]
-        Main["MainActivity / Reminder<br/>WebView 桥接 · 多账本持久化 · 到期提醒"]
-        AutoBk["app.shipiao.autobk<br/>无障碍 · 通知监听 · PP-OCRv5 · 悬浮确认卡"]
-        Import["BillImageImport / BillTileService<br/>分享识别 · 快捷磁贴"]
-        AI["AssistantClient<br/>Keystore 密钥管理 · HTTPS 转发"]
-        Upd["RelayHubUpdater / RelayHubUpdateCore<br/>安全更新校验 · 静默检测"]
-    end
-
-    UI <-->|"JS Bridge"| Native
-```
-
-<details>
-<summary><b>展开查看关键目录结构</b></summary>
-
-```text
-ShiPiao/
-├── app/src/main/
-│   ├── AndroidManifest.xml              # 权限声明、宿主 <queries>、分享别名与快捷磁贴
-│   ├── assets/
-│   │   ├── index.html                   # 严格 CSP 入口与 SVG 笔触滤镜定义
-│   │   ├── pages.js / forms.js          # 首页、日历、报告、钱包、设置、周期账单与表单
-│   │   ├── entry_cungen.js              # 存根式记一笔录入交互
-│   │   ├── nav_themes.js                # 液态玻璃 + 12 款实时 Canvas 动境底栏
-│   │   ├── bank_icons.js / icons.js     # 银行卡、支付渠道、订阅品牌与通用 SVG 图标
-│   │   ├── ledger.js / motion.js        # 多账本核算引擎与 GPU 动效编排
-│   │   ├── cungen_polish.css / update.css / style.css
-│   │   ├── automation.js / assistant.js / find.js / start.js
-│   │   └── ppocrv5/                     # 离线 PP-OCRv5 检测与识别 ONNX 模型
-│   └── java/app/shipiao/
-│       ├── MainActivity.java            # 主容器、账本读写与系统桥接
-│       ├── AssistantClient.java         # AI 联网客户端与 Keystore 密钥保护
-│       ├── RelayHubUpdater.java         # 应用内在线更新状态机与安装调度
-│       ├── RelayHubUpdateCore.java      # 纯 JVM 可测的 URL/SemVer/SHA-256/防降级核心
-│       ├── BillImageImport.java         # 账单截图分享与批量导入解析
-│       ├── Reminder.java                # 开机恢复与到期账单通知提醒
-│       └── autobk/                      # 自动记账引擎（无障碍/通知/OCR/规则/悬浮确认）
-├── tests/                               # JS 回归、账本计算、Java 规则与探针测试
-├── docs/                                # 架构方案、UI 拆解手册、复盘记录与 README 实机图
-│   └── images/                          # 本文展示的 v1.1.2 真机优化截图
-└── test.ps1                             # 一键全量自测脚本
-```
-
-</details>
-
----
-
-## 版本演进
-
-| 版本 | 核心里程碑 |
-| --- | --- |
-| **v1.1.2** | 支付宝内嵌收银台签名与宿主围栏安全加固、有界会话级去重、Updater 取消竞态与缓存锁保护、轻量性能优化、客观 UI 修复与「记一笔」完成出票微弹 |
-| **v1.1.1** | 打通支付宝三方指纹付款链路、阿里系 12 宿主内嵌 MSP 收银台识别、挂起看门狗与系统级 Push 委托通知解析（交易提醒 / 退款提醒） |
-| **v1.1.0** | 全面升级三段式设置架构、外观与界面布置可视化定制、**13 款动境底栏**、**5 材质涂抹防窥 + 逐位翻牌**、周/月/年三维报告与行动级洞察、分类预算与专属数字键盘、银行卡图标与周期账单重构 |
-| **v1.0.9** | 修复第三方微信支付识别、支付宝 MSP 白名单与首页毛玻璃在线更新进度按钮 |
-| **v1.0.8** | 支付完成页前置识别、24 段阶梯预算水位条（多米诺动效）、前台节流静默更新检测与按版本单次闲置提示 |
-| **v1.0.6–1.0.7** | 微信账单状态机与亚秒级 OCR 优化、微信钱包连续核账（可选）及 Android 11–16 主流厂商与折叠屏兼容加固 |
-| **v1.0.0** | 独立离线优先底座：双停靠抽屉票夹、无限多账本、端侧自动记账、多币种钱包、报告动效与双模 AI 助手 |
-
----
-
-## 构建与测试
-
-环境要求：**JDK 17**、**Android SDK 36**（`minSdk 30` / `targetSdk 35`）、**Node.js** 与 **PowerShell**（仓库内置 Gradle 8.13 Wrapper）。
-
-```powershell
-# 1. 运行全量自测（JS 回归 / 账本计算 / Java 自动记账规则 / RelayHub 核心 / 助手）
-powershell -ExecutionPolicy Bypass -File .\test.ps1
-
-# 2. 编译 Debug APK（产物位于 app/build/outputs/apk/debug/app-debug.apk）
-$env:JAVA_HOME = 'D:\dev\jdk\17'
-.\gradlew.bat :app:assembleDebug
-
-# 3. 可选：构建并存测试包（不覆盖正式 app.shipiao 数据）
-.\gradlew.bat :app:assembleDebug "-PappIdSuffix=.dev"
-
-# 4. 构建 Release APK（仅打包 arm64-v8a，需提前通过环境变量注入签名）
-$env:KEYSTORE_PATH = 'path\to\release.jks'
-$env:STORE_PASSWORD = '***'
-$env:KEY_ALIAS = '***'
-$env:KEY_PASSWORD = '***'
-.\gradlew.bat :app:assembleRelease
-```
-
----
-
-## 延伸文档与路线图
-
-- **多人账本同步方案（规划中）**：[docs/multi-user-ledger-plan-a.md](docs/multi-user-ledger-plan-a.md) —— 面向家庭/情侣/旅行 AA/小团队的轻量自托管 Go + SQLite WAL 增量 OpLog + HLC/LWW 同步架构设计，严守「零侵入个人私密账本」与「自动记账隐私防火墙」约束。
-- **UI/UX 设计研究手册**：[docs/cungen-ui-design-study.md](docs/cungen-ui-design-study.md) —— 温润纸感拟物、视觉 Design Token、信息架构与微交互拆解。
-- **自动记账复盘与修复记录**：[docs/autobk-review-fixes.md](docs/autobk-review-fixes.md) —— 多轮实机边界问题排查、安全加固与验证沉淀。
-
----
-
-## 致谢与第三方资产
-
-- UI 图标与品牌图标许可声明见 [`app/src/main/assets/lucide-static-LICENSE.txt`](app/src/main/assets/lucide-static-LICENSE.txt) 与 [`app/src/main/assets/simple-icons-LICENSE.txt`](app/src/main/assets/simple-icons-LICENSE.txt)。
-- 端侧离线 OCR 基于 **PaddleOCR PP-OCRv5 Mobile** 模型与 **ONNX Runtime Mobile**（`com.microsoft.onnxruntime:onnxruntime-android:1.32.0`）。
+| **自动记账围栏** | 支持应用版本确认与宿主白名单限制，识别图片仅在内存中处理且不保存；自动记账不会写入「示例账本」 |
+| **应用内更新** | 仅允许受信任 HTTPS 源，提供完整性哈希校验与版本防降级保护 |
