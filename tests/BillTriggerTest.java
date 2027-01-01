@@ -589,6 +589,16 @@ public final class BillTriggerTest {
                 "支出16.80元，余额宝支出，瑞幸咖啡", NOW, both);
         check(aliDongzhang != null && aliDongzhang.amountFen == 1680 && TYPE_EXPENSE.equals(aliDongzhang.type),
                 "Alipay 动账提醒 notification");
+        // Real RMX5010 OPush notifications: "交易提醒" with points promo + "退款提醒" with "点此查看账单详情！"
+        ParsedRecord aliTradeOpush = notifEngine.parseNotification(PKG_ALIPAY, "交易提醒",
+                "你有一笔6.01元的支出，点击领取2个支付宝积分。使用花呗支付，确认收货的订单请及时还款。", NOW, both);
+        check(aliTradeOpush != null && aliTradeOpush.amountFen == 601 && TYPE_EXPENSE.equals(aliTradeOpush.type),
+                "Alipay OPush 交易提醒 with points promo and Huabei reminder");
+        ParsedRecord aliRefundOpush = notifEngine.parseNotification(PKG_ALIPAY, "退款提醒",
+                "你收到一笔6.01元退款，点此查看账单详情！", NOW, both);
+        check(aliRefundOpush != null && aliRefundOpush.amountFen == 601 && TYPE_INCOME.equals(aliRefundOpush.type)
+                && "refund".equals(aliRefundOpush.eventKind()),
+                "Alipay OPush 退款提醒 with 账单详情 link");
         check(notifEngine.parseNotification(PKG_ALIPAY, "支付宝",
                 "花呗账单提醒：本月账单应还 1280.00元", NOW, both) == null,
                 "Alipay bill reminder still rejected");

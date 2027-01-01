@@ -128,17 +128,21 @@ public final class RuleEngine {
             "(?:\\d{7}|验证码|订单号|交易号|交易单号|卡号|余额|尾号|https?://|@|支付成功|付款成功|交易成功|人民币|[¥￥])");
 
     private static final Pattern ALIPAY_EXPENSE_ACTIONS = Pattern.compile(
-            "(?:支付成功|付款成功|交易成功|消费成功|成功扣款|支付支出|成功支付|成功付款|已支付|已付款|消费支出|消费人民币|扣款成功|支出人民币|快捷支付支出|自动扣款|免密支付|付款给)");
+            "(?:支付成功|付款成功|交易成功|消费成功|成功扣款|支付支出|成功支付|成功付款|已支付|已付款|消费支出|消费人民币|扣款成功|支出人民币|快捷支付支出|自动扣款|免密支付|付款给|元的支出|一笔\\s*[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?\\s*元(?:的)?支出)");
 
     private static final Pattern ALIPAY_NOTIF_NOISE = Pattern.compile(
             "(?:账单提醒|还款提醒|本月账单|下月账单|待还款|应还|最后还款日|账单已出|信用额度|可用额度|支付红包|消费红包|立减红包|红包待领取|免息额度|借呗额度|花呗额度|瓜分红包)");
 
     private static final Pattern ALIPAY_NOTIF_COMPLETION = Pattern.compile(
             "(?:支付成功|付款成功|交易成功|消费成功|扣款成功|成功支付|成功付款|成功扣款|已支付|已付款|已扣款|"
-            + "动账提醒|交易提醒|支出提醒|收款提醒|花呗消费|余额宝支出|余额支出|快捷支付|"
+            + "动账提醒|交易提醒|支出提醒|收款提醒|退款提醒|花呗消费|余额宝支出|余额支出|快捷支付|"
             + "(?:支出|付款|扣款|消费|收钱|收款)\\s*[¥￥]?\\s*\\d|"
+            + "一笔\\s*[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?\\s*元(?:的)?(?:支出|退款|收入|收款)|"
             + "收款成功|收钱到账|已收款|收钱码收款|到账\\d|已到账|转账到账|转出成功|转入成功|"
-            + "退款成功|退款到账|已退款|还款成功)");
+            + "退款成功|退款到账|已退款|元退款|还款成功)");
+
+    private static final Pattern NOTIF_PROMO_CLAUSE = Pattern.compile(
+            "[，,。；;]?\\s*(?:点击领取|点此领取|点此查看|点击查看|确认收货的订单请及时还款|立即领取)[^。；;!！]*");
 
     private static final Pattern PAY_SUCCESS_PROMO_CUTOFF = Pattern.compile(
             "(?:支金豆|体验金|一键领|免费领|去看看|蚂蚁保|满\\d+(?:\\.\\d+)?元可用|购.{1,16}券|优惠券|限时福利|签到领|摇一摇|立即领取)");
@@ -150,6 +154,7 @@ public final class RuleEngine {
             "完成", "回首页", "返回商家", "返回", "确定", "知道了", "查看账单", "查看详情", "商家服务",
             "一键领", "免费领", "去看看", "支金豆", "体验金", "蚂蚁保", "支付宝随机立减", "随机立减",
             "使用密码", "请验证指纹", "付款", "账号", "账户", "信贷",
+            "交易提醒", "动账提醒", "退款提醒", "支出提醒", "收款提醒",
             "支付方式", "付款方式", "优惠", "已优惠", "微信支付", "支付宝", "支付宝支付", "财付通",
             "支付成功", "付款成功", "交易成功", "消费成功", "收款成功", "转账成功", "充值成功",
             "提现成功", "退款成功", "退款到账", "已退款", "已支付", "已付款", "已收款", "已收钱",
@@ -241,6 +246,16 @@ public final class RuleEngine {
                 String p = part.trim();
                 if (!p.isEmpty()) lines.add(p);
             }
+        }
+        if (ParsedRecord.PKG_ALIPAY.equals(packageName)) {
+            // Strip appended marketing/action suffixes (e.g. "点击领取2个支付宝积分", "点此查看账单详情！")
+            // from verified completion notifications so they never poison amount/noise filters.
+            List<String> cleaned = new ArrayList<String>(lines.size());
+            for (String l : lines) {
+                String c = NOTIF_PROMO_CLAUSE.matcher(l).replaceAll("").trim();
+                cleaned.add(c.isEmpty() ? l : c);
+            }
+            lines = cleaned;
         }
         return parse(new CaptureEvent(packageName, "notification", lines,
                 ParsedRecord.CH_NOTIFICATION, timestampMs), whitelist);
@@ -769,8 +784,9 @@ public final class RuleEngine {
         if (isNotif && ALIPAY_NOTIF_NOISE.matcher(joined).find() && !ALIPAY_NOTIF_COMPLETION.matcher(joined).find()) {
             return null;
         }
-        boolean isBillDetail = containsAny(joined, "账单详情", "交易详情");
-        boolean isStrongRefund = containsAny(joined, "退款成功", "退款到账", "已退款", "已全额退款");
+        boolean isBillDetail = !isNotif && containsAny(joined, "账单详情", "交易详情");
+        boolean isStrongRefund = containsAny(joined, "退款成功", "退款到账", "已退款", "已全额退款")
+                || (isNotif && (containsAny(joined, "退款提醒", "元退款") || joined.matches("(?s).*收到一笔.*退款.*")));
         boolean isRefund = isStrongRefund || containsAny(joined, "已退回", "原路退回成功", "退款已退回");
         boolean isRepay = containsAny(joined, "花呗还款", "信用卡还款", "借呗还款", "账单还款", "还款成功", "主动还款");
         boolean isNeutralTransfer = containsAny(joined,
@@ -783,6 +799,7 @@ public final class RuleEngine {
             return null;
         }
         if (MARKETING_NOISE.matcher(joined).find() && !isBillDetail && !isReceipt && !isRefund
+                && !isNotif
                 && !joined.contains("支付成功") && !joined.contains("交易成功") && !joined.contains("付款成功")) {
             return null;
         }
