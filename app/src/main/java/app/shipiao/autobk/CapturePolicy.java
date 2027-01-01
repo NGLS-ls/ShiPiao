@@ -2,16 +2,16 @@ package app.shipiao.autobk;
 
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
 /** Classify the foreground activity before collecting any text. */
 public final class CapturePolicy {
     /** Curated Alibaba/Alipay ecosystem apps that embed Alipay's in-process MSP cashier
-     *  (MspContainerActivity / FlyBirdWindowActivity / FingerprintCheckActivity).
+     *  (MspContainerActivity / MspUniRenderActivity / MspWebActivity / FlyBirdWindowActivity).
      *  Non-MSP activities in these hosts are dropped in O(1) with 0 node reads and 0 screenshots. */
-    static final Set<String> EMBEDDED_ALIPAY_HOSTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+    static final Set<String> EMBEDDED_ALIPAY_HOSTS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
             "com.taobao.taobao",
             "com.tmall.wireless",
             "me.ele",
@@ -26,6 +26,14 @@ public final class CapturePolicy {
             "com.aliyun.tongyi"
     )));
 
+    /** Single source of truth for all 4 embedded Alipay MSP cashier activities. */
+    public static final String[] EMBEDDED_ALIPAY_MSP_ACTIVITIES = new String[]{
+            "com.alipay.android.msp.ui.views.MspContainerActivity",
+            "com.alipay.android.msp.ui.views.MspUniRenderActivity",
+            "com.alipay.android.msp.ui.views.MspWebActivity",
+            "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"
+    };
+
     private CapturePolicy() {}
 
     public static boolean isEmbeddedAlipayHost(String pkg) {
@@ -34,10 +42,63 @@ public final class CapturePolicy {
 
     /** Exact Alipay MSP cashier activities that may run embedded inside an Alibaba-ecosystem host app. */
     public static boolean isEmbeddedAlipayMspActivity(String cls) {
-        return "com.alipay.android.msp.ui.views.MspContainerActivity".equals(cls)
-                || "com.alipay.android.msp.ui.views.MspUniRenderActivity".equals(cls)
-                || "com.alipay.android.msp.ui.views.MspWebActivity".equals(cls)
-                || "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity".equals(cls);
+        if (cls == null) return false;
+        for (String msp : EMBEDDED_ALIPAY_MSP_ACTIVITIES) {
+            if (msp.equals(cls)) return true;
+        }
+        return false;
+    }
+
+    /** Pure-JVM S1 safety gate: read-only sensitive scan ALWAYS runs regardless of nodes toggle;
+     *  node parsing runs ONLY when nodes=true and the window is not sensitive/editable/password. */
+    public static boolean shouldBlockScreenshotOnScan(boolean payContainer, boolean inputPresent,
+                                                      boolean hasSensitiveWords, boolean hasPayCheckoutOrSensitive) {
+        if (inputPresent) return true;
+        return payContainer ? hasPayCheckoutOrSensitive : hasSensitiveWords;
+    }
+
+    /** Pure-JVM S1 helper: password fields always block; editable inputs block on shared/manual bill pages,
+     *  and on pay containers only when actively visible & focused (prevents unfocused promo/remark EditText on
+     *  a payment-success page from breaking auto-bookkeeping). */
+    public static boolean shouldBlockEditableInput(boolean isPassword, boolean isEditable,
+                                                   boolean sharedBill, boolean manualBill, boolean payContainer) {
+        return shouldBlockEditableInput(isPassword, isEditable, true, true, sharedBill, manualBill, payContainer);
+    }
+
+    public static boolean shouldBlockEditableInput(boolean isPassword, boolean isEditable,
+                                                   boolean visibleToUser, boolean focused,
+                                                   boolean sharedBill, boolean manualBill, boolean payContainer) {
+        if (isPassword) return true;
+        if (!isEditable) return false;
+        if (sharedBill || manualBill) return true;
+        return payContainer && visibleToUser && focused;
+    }
+
+    /** Pure-JVM helper: compares a pinned embedded host identity ("<minVersionCode>|<certs>") against
+     *  the current installed identity ("<curVersionCode>|<certs>"). Allows official same-signer forward
+     *  app-store updates while blocking spoofed/re-signed or downgraded APKs. */
+    public static boolean matchesEmbeddedHostIdentity(String expectedPin, String currentIdentity) {
+        if (expectedPin == null || expectedPin.isEmpty() || currentIdentity == null || currentIdentity.isEmpty()) {
+            return false;
+        }
+        int sepExp = expectedPin.indexOf('|');
+        int sepCur = currentIdentity.indexOf('|');
+        if (sepExp <= 0 || sepCur <= 0) return false;
+        String expCerts = expectedPin.substring(sepExp + 1);
+        String curCerts = currentIdentity.substring(sepCur + 1);
+        if (expCerts.isEmpty() || !expCerts.equals(curCerts)) return false;
+        try {
+            long expVer = Long.parseLong(expectedPin.substring(0, sepExp));
+            long curVer = Long.parseLong(currentIdentity.substring(0, sepCur));
+            return curVer >= expVer;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    /** Pure-JVM S1 helper: node-based transaction parsing is only allowed when nodes=true and lines are non-empty. */
+    public static boolean shouldParseNodes(boolean nodesEnabled, boolean hasLines) {
+        return nodesEnabled && hasLines;
     }
 
     /** Transient Alipay SDK overlays (biometric verification, AntUI dialogs, MSP sub-windows)

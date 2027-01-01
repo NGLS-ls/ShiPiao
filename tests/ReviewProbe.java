@@ -169,6 +169,23 @@ public class ReviewProbe {
     row("U02","windows assets list","error",update("\"assets\":["+win+"]"));
     row("U03","windows assets and top-level fallback","error",update("\"assets\":["+win+"],"+fields));
     row("U04","windows legacy asset","error",update("\"asset\":"+win));
+    // S4 regressions: strict SemVer regex, canonical child path, anti-downgrade versionCode
+    row("U05","valid semver plain","true",RelayHubUpdateCore.isValidSemVer("1.2.3"));
+    row("U06","valid semver v-prefix prerelease","true",RelayHubUpdateCore.isValidSemVer("v1.2.3-rc.1"));
+    row("U07","reject path traversal version","false",RelayHubUpdateCore.isValidSemVer("1.2.3/../../evil"));
+    row("U08","reject short version","false",RelayHubUpdateCore.isValidSemVer("1.2"));
+    String badVerDoc="{\"status\":\"update_available\",\"latest_version\":\"1.0.9/../../evil\","
+        +"\"asset\":{\"filename\":\"ShiPiao.apk\",\"download_url\":\""+RelayHubUpdateCore.BASE_URL+"/dl/ShiPiao.apk\"}}";
+    row("U09","evaluateCheckResponse rejects invalid latest_version","error",
+        String.valueOf(RelayHubUpdateCore.evaluateCheckResponse(200,badVerDoc,"1.0.2").get("status")));
+    File tmpUpdatesDir=Files.createTempDirectory("shipiao-upd-s4-").toFile();
+    row("U10","canonical child inside updatesDir","true",
+        RelayHubUpdateCore.isCanonicalChild(tmpUpdatesDir,new File(tmpUpdatesDir,"ShiPiao-1.2.0.apk")));
+    row("U11","canonical child rejects parent traversal","false",
+        RelayHubUpdateCore.isCanonicalChild(tmpUpdatesDir,new File(tmpUpdatesDir,"../escape.apk")));
+    row("U12","anti-downgrade allows higher versionCode","true",RelayHubUpdateCore.isUpgradeVersionCode(13,12));
+    row("U13","anti-downgrade rejects equal versionCode","false",RelayHubUpdateCore.isUpgradeVersionCode(12,12));
+    row("U14","anti-downgrade rejects lower versionCode","false",RelayHubUpdateCore.isUpgradeVersionCode(11,12));
 
     String detail="com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI";
     for(String ch:List.of(N,O)){

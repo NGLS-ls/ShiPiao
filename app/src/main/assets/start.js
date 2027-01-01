@@ -67,7 +67,8 @@ function updateState(raw) {
     tab === 0 &&
     Array.isArray(stack) &&
     stack.length === 0 &&
-    !(typeof homeDrawer === 'object' && homeDrawer && homeDrawer.dragging) &&
+    !(typeof homeDrawer === 'object' && homeDrawer && homeDrawer.drag) &&
+    !(typeof gesture === 'object' && gesture && gesture.drag) &&
     typeof updateSheet === 'function'
   ) {
     let seenVer = '';
@@ -126,13 +127,26 @@ function readBook(idOrDemo) {
   if (error) throw Error(error);
   return data;
 }
+let lastRevision = null;
+function getBookRevision(id) {
+  if (typeof Phone !== 'undefined' && typeof Phone.revision === 'function') {
+    try {
+      const rev = Phone.revision(id);
+      if (rev != null && rev !== '' && Number.isFinite(Number(rev))) return Number(rev);
+    } catch (ignored) {}
+  }
+  return null;
+}
 function save() {
+  const beforeRev = getBookRevision(bookId);
   let error = Phone.saveBook
     ? Phone.saveBook(bookId, JSON.stringify(book))
     : Phone.save(demo, JSON.stringify(book));
   if (error) {
     try {
+      const readBeforeRev = getBookRevision(bookId);
       book = readBook(bookId);
+      lastRevision = readBeforeRev;
     } catch (e) {
       toast('刷新账本失败：' + e.message);
       return false;
@@ -142,12 +156,15 @@ function save() {
     toast(error);
     return false;
   }
+  const afterRev = getBookRevision(bookId);
+  lastRevision = beforeRev !== null && afterRev === beforeRev + 1 ? afterRev : null;
   return true;
 }
 function switchBook(idOrDemo) {
   const id = normalizeBookId(idOrDemo);
   loadBooks();
   let nextBook;
+  const beforeRev = getBookRevision(id);
   try {
     nextBook = readBook(id);
   } catch (e) {
@@ -160,6 +177,7 @@ function switchBook(idOrDemo) {
   bookId = id;
   demo = id === 'demo';
   book = nextBook;
+  lastRevision = beforeRev;
   if (!demo && typeof autoSettleDueSubs === 'function' && autoSettleDueSubs(demo) > 0) {
     save();
   }
@@ -203,11 +221,23 @@ function refresh(changed) {
     if (changed) toast('账本已有新记录，关闭当前窗口后刷新');
     return;
   }
-  let old = JSON.stringify(book);
-  book = readBook(bookId);
   const count = Phone.pending();
-  if (old !== JSON.stringify(book) || lastDay !== now() || changed || lastPending !== count) {
-    lastDay = now();
+  const todayStr = now();
+  const rev = getBookRevision(bookId);
+  const bookUnchangedByRev = !changed && rev !== null && lastRevision !== null && rev === lastRevision;
+  if (bookUnchangedByRev && lastDay === todayStr && lastPending === count) {
+    return;
+  }
+  let bookChanged = false;
+  if (!bookUnchangedByRev) {
+    const old = rev === null || lastRevision === null ? JSON.stringify(book) : null;
+    const beforeRev = getBookRevision(bookId);
+    book = readBook(bookId);
+    bookChanged = old !== null ? old !== JSON.stringify(book) : beforeRev !== lastRevision;
+    lastRevision = beforeRev;
+  }
+  if (bookChanged || lastDay !== todayStr || changed || lastPending !== count) {
+    lastDay = todayStr;
     lastPending = count;
     render(true);
   }
@@ -221,7 +251,6 @@ try {
     } catch (ignored) {}
     maybeCheckUpdates(1200);
   }
-  readBook('personal');
   switchBook(Phone.currentBook ? Phone.currentBook() : Phone.demo());
 } catch (e) {
   page.textContent = '打开拾票失败　' + e.message;

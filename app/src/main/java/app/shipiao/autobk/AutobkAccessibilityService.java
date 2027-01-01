@@ -57,20 +57,28 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private final Handler suspendHandler = new Handler(Looper.getMainLooper());
     private final PaySuccessGate payGate = new PaySuccessGate();
     private final PaySuccessGate.BiometricChain bioChain = new PaySuccessGate.BiometricChain();
+    private final Set<String> cachedTrustedEmbeddedHosts = new java.util.HashSet<>();
+    private static final int MAX_DELIVERED_PAY_SESSIONS = 32;
+    private final java.util.LinkedHashSet<Long> deliveredPaySessions = new java.util.LinkedHashSet<>();
     private volatile long generation;
+    private long paySessionId;
     private int windowId = -1;
     private String foreground = "", windowPkg = "", scene = "";
     private String lastTrackedPkg = "", lastTrackedCls = "";
     private int suspendedPayWindowId = -1;
     private String suspendedPayPkg = "", suspendedPayWindowPkg = "", suspendedPayScene = "";
+    private long suspendedPaySessionId;
     private long suspendedPayUntilUptime;
     private long lastTryResumeUptime;
     private boolean suspendedFromBiometricOrLoading;
     private long postBiometricUntilUptime;
+    private long postBiometricSessionId;
     private boolean postBiometricDialogBound;
     private PaySuccessGate.CheckoutDraft checkoutDraft;
     private PaySuccessGate.CheckoutDraft pendingDraftConfirm;
     private boolean pendingDraftFromBioChain;
+    private boolean pendingDraftFromOcr;
+    private String pendingDraftHostPkg = "";
     private boolean loggedDraftStashed;
     private ParsedRecord deferredPayRecord;
     private long deferredPayUntilUptime;
@@ -92,6 +100,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private boolean reportedTitle;
     private boolean nativeTitle;
     private boolean alipayWebContent;
+    private boolean alipayListDetected;
     private boolean inputPresent;
     private long lastPacketEntryUptime;
     private long requestMs;
@@ -99,12 +108,44 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private final Runnable trailingRead = () -> readDetail(generation);
     private WechatBillWatch walletWatch;
     private boolean screenReceiverRegistered;
+    private boolean packageReceiverRegistered;
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!serviceActive || walletWatch == null) return;
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) walletWatch.screenOff();
             else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())
                     || Intent.ACTION_USER_PRESENT.equals(intent.getAction())) walletWatch.unlocked();
+        }
+    };
+    private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!serviceActive) return;
+            String action = intent == null ? null : intent.getAction();
+            String changedPkg = intent != null && intent.getData() != null
+                    ? intent.getData().getSchemeSpecificPart() : null;
+            boolean watched = changedPkg == null
+                    || ParsedRecord.PKG_WECHAT.equals(changedPkg)
+                    || ParsedRecord.PKG_ALIPAY.equals(changedPkg)
+                    || CapturePolicy.isEmbeddedAlipayHost(changedPkg);
+            if (!watched) return;
+            if (Intent.ACTION_PACKAGE_CHANGED.equals(action) && changedPkg != null) {
+                // WeChat/Alipay/Taobao dynamically toggle internal components (widgets/mini-programs) at runtime.
+                // Only clear trust cache & re-apply whitelist when the package itself or an MSP Activity changed.
+                String[] comps = intent.getStringArrayExtra(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST);
+                boolean relevant = (comps == null || comps.length == 0);
+                if (!relevant) {
+                    for (String c : comps) {
+                        if (changedPkg.equals(c) || CapturePolicy.isEmbeddedAlipayMspActivity(c)) {
+                            relevant = true;
+                            break;
+                        }
+                    }
+                }
+                if (!relevant) return;
+            }
+            AutobkConfig.clearTrustCache();
+            AutobkNotificationListener.clearUidCache();
+            applyWhitelistConfig();
         }
     };
 
@@ -192,6 +233,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             else registerReceiver(screenReceiver, filter);
             screenReceiverRegistered = true;
         }
+        if (!packageReceiverRegistered) {
+            IntentFilter pkgFilter = new IntentFilter();
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+            pkgFilter.addDataScheme("package");
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, pkgFilter, RECEIVER_NOT_EXPORTED);
+            else registerReceiver(packageReceiver, pkgFilter);
+            packageReceiverRegistered = true;
+        }
         AutobkConfig config = new AutobkConfig(this);
         if (config.walletSession() && config.isEnabled()) {
             walletWatch = new WechatBillWatch(this, ocrExecutor);
@@ -223,7 +274,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
-        if (screenReceiverRegistered) unregisterReceiver(screenReceiver);
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenReceiver);
+            screenReceiverRegistered = false;
+        }
+        if (packageReceiverRegistered) {
+            unregisterReceiver(packageReceiver);
+            packageReceiverRegistered = false;
+        }
         if (walletWatch != null) walletWatch.stop();
         serviceActive = false;
         instance = null;
@@ -426,33 +484,20 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         suspendHandler.removeCallbacksAndMessages(null);
         suspendedPayWindowId = -1;
         suspendedPayPkg = suspendedPayWindowPkg = suspendedPayScene = "";
+        suspendedPaySessionId = 0L;
         suspendedPayUntilUptime = 0L;
         lastTryResumeUptime = 0L;
         suspendedFromBiometricOrLoading = false;
     }
 
-    /** True only when hostPkg is genuinely installed on this device, enabled, and declares
-     *  Alipay's embedded MSP cashier activity in its manifest. */
-    private boolean hasInstalledEmbeddedMsp(String hostPkg) {
-        if (hostPkg == null || hostPkg.isEmpty()) return false;
-        try {
-            android.content.pm.PackageManager pm = getPackageManager();
-            android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(hostPkg, 0);
-            if (ai == null || !ai.enabled) return false;
-            try {
-                pm.getActivityInfo(new android.content.ComponentName(
-                        hostPkg, "com.alipay.android.msp.ui.views.MspContainerActivity"), 0);
-                return true;
-            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
-            try {
-                pm.getActivityInfo(new android.content.ComponentName(
-                        hostPkg, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"), 0);
-                return true;
-            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
-            return false;
-        } catch (Exception ignored) {
-            return false;
-        }
+    /** Verifies an embedded Alipay MSP host against its pinned APK signing cert + version + MSP manifest.
+     *  Delegates to AutobkConfig's TTL + broadcast-invalidated cache on hot paths and live-verifies on new MSP entry. */
+    private boolean isTrustedEmbeddedHost(String hostPkg, AutobkConfig cfg, boolean forceVerify) {
+        if (!CapturePolicy.isEmbeddedAlipayHost(hostPkg)) return false;
+        boolean ok = forceVerify ? cfg.verifyTrustedEmbeddedHostNow(hostPkg) : cfg.trustedEmbeddedHost(hostPkg);
+        if (ok) cachedTrustedEmbeddedHosts.add(hostPkg);
+        else cachedTrustedEmbeddedHosts.remove(hostPkg);
+        return ok;
     }
 
     private void startSuspendedPayWatchdog() {
@@ -519,6 +564,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         draftHandler.removeCallbacksAndMessages(null);
         pendingDraftConfirm = null;
         pendingDraftFromBioChain = false;
+        pendingDraftFromOcr = false;
+        pendingDraftHostPkg = "";
     }
 
     private void clearCheckoutState() {
@@ -526,18 +573,44 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         checkoutDraft = null;
         loggedDraftStashed = false;
         postBiometricUntilUptime = 0L;
+        postBiometricSessionId = 0L;
+        postBiometricDialogBound = false;
         bioChain.reset();
+    }
+
+    private boolean isPaySessionDelivered(long sessionId) {
+        return sessionId > 0L && deliveredPaySessions.contains(sessionId);
+    }
+
+    private void markPaySessionDelivered(long sessionId) {
+        if (sessionId <= 0L) return;
+        deliveredPaySessions.remove(sessionId);
+        deliveredPaySessions.add(sessionId);
+        while (deliveredPaySessions.size() > MAX_DELIVERED_PAY_SESSIONS) {
+            java.util.Iterator<Long> it = deliveredPaySessions.iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            } else {
+                break;
+            }
+        }
     }
 
     /** If a 5-step embedded Alipay biometric chain finished cleanly without OCR veto,
      *  schedule a manual confirmation card (yielding to notifications if they arrive within 1.2s). */
     private void maybeArmBiometricChainOnExit(long nowUp, AutobkConfig cfg) {
         if (pendingDraftConfirm != null || checkoutDraft == null) return;
+        if (paySessionId <= 0L || isPaySessionDelivered(paySessionId)) return;
+        if (!checkoutDraft.isValidForSession(checkoutDraft.pkg, nowUp, paySessionId)) return;
         if (!bioChain.isCompleteOnExit(checkoutDraft, checkoutDraft.pkg, nowUp)) return;
         PaySuccessGate.CheckoutDraft draft = checkoutDraft;
+        String hostPkg = windowPkg.isEmpty() ? draft.pkg : windowPkg;
         bioChain.reset();
         pendingDraftConfirm = draft;
         pendingDraftFromBioChain = true;
+        pendingDraftFromOcr = false;
+        pendingDraftHostPkg = hostPkg;
         long grace = (cfg.isNotifyCaptureEnabled() && AutobkNotificationListener.isConnected())
                 ? BIO_CHAIN_NOTIFY_GRACE_MS : BIO_CHAIN_NO_NOTIFY_GRACE_MS;
         draftHandler.removeCallbacksAndMessages(null);
@@ -545,9 +618,12 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     }
 
     private void stashCheckoutDraft(String logicalPkg, List<String> lines, long nowUp, AutobkConfig cfg) {
-        PaySuccessGate.CheckoutDraft draft = PaySuccessGate.extractCheckoutDraft(logicalPkg, lines, nowUp, checkoutDraft);
+        if (paySessionId <= 0L) paySessionId++;
+        PaySuccessGate.CheckoutDraft draft = PaySuccessGate.extractCheckoutDraft(
+                logicalPkg, lines, nowUp, checkoutDraft, paySessionId);
         if (draft != null) {
-            boolean changed = checkoutDraft == null || checkoutDraft.amountFen != draft.amountFen;
+            boolean changed = checkoutDraft == null || checkoutDraft.amountFen != draft.amountFen
+                    || checkoutDraft.sessionId != draft.sessionId;
             checkoutDraft = draft;
             if ((changed || !loggedDraftStashed) && cfg.isDebugLogEnabled()) {
                 loggedDraftStashed = true;
@@ -559,13 +635,18 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     /** Arm short-grace delivery of a checkout draft after explicit "支付成功/付款成功" flash.
      *  If a full result page with discounted actual amount (e.g. ¥9.99) arrives within 450ms,
      *  deliver() cancels this draft so only the exact result page is shown. */
-    private void armDraftConfirm(PaySuccessGate.CheckoutDraft draft, AutobkConfig cfg) {
+    private void armDraftConfirm(PaySuccessGate.CheckoutDraft draft, AutobkConfig cfg,
+                                 boolean fromOcr, String hostPkg) {
         long now = SystemClock.uptimeMillis();
         if (draft == null || !draft.isValid(draft.pkg, now)) return;
+        if (isPaySessionDelivered(draft.sessionId)) return;
         if (pendingDraftConfirm != null && pendingDraftConfirm.amountFen == draft.amountFen
-                && pendingDraftConfirm.pkg.equals(draft.pkg)) return;
+                && pendingDraftConfirm.pkg.equals(draft.pkg)
+                && pendingDraftConfirm.sessionId == draft.sessionId) return;
         clearDraftConfirm();
         pendingDraftConfirm = draft;
+        pendingDraftFromOcr = fromOcr;
+        pendingDraftHostPkg = hostPkg == null ? "" : hostPkg;
         draftHandler.postDelayed(this::flushPendingDraftConfirm, DRAFT_CONFIRM_GRACE_MS);
     }
 
@@ -578,17 +659,39 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private void flushPendingDraftConfirm() {
         PaySuccessGate.CheckoutDraft draft = pendingDraftConfirm;
         boolean fromBioChain = pendingDraftFromBioChain;
-        clearCheckoutState();
-        if (!serviceActive || draft == null || locked() || ConfirmOverlayManager.isShowing()) return;
+        boolean fromOcr = pendingDraftFromOcr;
+        String hostPkg = pendingDraftHostPkg;
+        clearDraftConfirm();
+        if (draft == null) return;
+        if (checkoutDraft == null || checkoutDraft.sessionId == draft.sessionId) {
+            checkoutDraft = null;
+            loggedDraftStashed = false;
+            bioChain.reset();
+        }
+        if (postBiometricSessionId == draft.sessionId) {
+            postBiometricUntilUptime = 0L;
+            postBiometricSessionId = 0L;
+            postBiometricDialogBound = false;
+        }
+        if (!serviceActive || locked() || ConfirmOverlayManager.isShowing()) return;
+        if (isPaySessionDelivered(draft.sessionId)) return;
         if (fromBioChain && ConfirmOverlayManager.wasDispatchedRecently(draft.pkg, 5_000L)) return;
         AutobkConfig cfg = new AutobkConfig(this);
-        if (!cfg.isNodeCaptureEnabled() || !cfg.getWhitelistPackages().contains(draft.pkg)
+        boolean channelEnabled = fromOcr ? cfg.isOcrCaptureEnabled() : cfg.isNodeCaptureEnabled();
+        if (!channelEnabled || !cfg.getWhitelistPackages().contains(draft.pkg)
                 || !cfg.trusted(draft.pkg)) return;
+        if (CapturePolicy.isEmbeddedAlipayHost(hostPkg) && !cfg.trustedEmbeddedHost(hostPkg)) return;
         ParsedRecord r = new RuleEngine(cfg.getMerchantMemory(draft.pkg))
                 .fromCheckoutDraft(draft, System.currentTimeMillis(), fromBioChain);
         if (r == null) return;
+        markPaySessionDelivered(draft.sessionId);
         if (cfg.isDebugLogEnabled()) trace(fromBioChain ? "PAY_BIO_CHAIN_CONFIRMED" : "PAY_DRAFT_CONFIRMED");
-        ConfirmOverlayManager.dispatchCandidate(this, r, cfg, new AutobkStore(this), 0L, false, null);
+        ConfirmOverlayManager.OverlayBlockedCallback onBlocked = candidate -> {
+            deferredPayRecord = candidate;
+            deferredPayUntilUptime = SystemClock.uptimeMillis() + DEFERRED_PAY_TTL_MS;
+            if (cfg.isDebugLogEnabled()) trace("PAY_DEFERRED");
+        };
+        ConfirmOverlayManager.dispatchCandidate(this, r, cfg, new AutobkStore(this), 0L, false, onBlocked);
     }
 
     private List<String> collectEventAndOverlayTexts(AccessibilityEvent event, String pkg) {
@@ -651,8 +754,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             scene = prevScene;
         }
         if (PaySuccessGate.isCompletionCueOnly(logicalPkg, compact)
-                && checkoutDraft != null && checkoutDraft.isValid(logicalPkg, now)) {
-            armDraftConfirm(checkoutDraft, cfg);
+                && checkoutDraft != null && checkoutDraft.isValidForSession(logicalPkg, now, paySessionId)) {
+            armDraftConfirm(checkoutDraft, cfg, false, hostPkg);
             return true;
         }
         return false;
@@ -703,25 +806,31 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private boolean resumeSuspendedPay(long eventTime, AutobkConfig cfg) {
         if (suspendedPayWindowId < 0 || suspendedPayPkg.isEmpty() || suspendedPayScene.isEmpty()) return false;
         long now = SystemClock.uptimeMillis();
+        String checkWinPkg = suspendedPayWindowPkg.isEmpty() ? suspendedPayPkg : suspendedPayWindowPkg;
         if (now > suspendedPayUntilUptime || !payGate.isArmed(now)
-                || !cfg.getWhitelistPackages().contains(suspendedPayPkg) || !cfg.trusted(suspendedPayPkg)) {
+                || !cfg.getWhitelistPackages().contains(suspendedPayPkg) || !cfg.trusted(suspendedPayPkg)
+                || (CapturePolicy.isEmbeddedAlipayHost(checkWinPkg) && !isTrustedEmbeddedHost(checkWinPkg, cfg, false))) {
             clearSuspendedPay();
             return false;
         }
         String resumePkg = suspendedPayPkg;
-        String resumeWinPkg = suspendedPayWindowPkg.isEmpty() ? suspendedPayPkg : suspendedPayWindowPkg;
+        String resumeWinPkg = checkWinPkg;
         String resumeScene = suspendedPayScene;
         int resumeWinId = suspendedPayWindowId;
+        long resumeSessionId = suspendedPaySessionId;
         boolean fastOcr = suspendedFromBiometricOrLoading;
         resetWindow();
         foreground = resumePkg;
         windowPkg = resumeWinPkg;
         scene = resumeScene;
         windowId = resumeWinId;
+        if (resumeSessionId > paySessionId) paySessionId = resumeSessionId;
+        else if (paySessionId <= 0L) paySessionId++;
         clearSuspendedPay();
         if (fastOcr) {
             payGate.clearSensitiveImmediate();
             postBiometricUntilUptime = now + 8_000L;
+            postBiometricSessionId = paySessionId;
         } else {
             payGate.clearSensitive();
         }
@@ -742,6 +851,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         clearSuspendedPay();
         clearCheckoutState();
         resetWindow();
+        cachedTrustedEmbeddedHosts.clear();
         AutobkConfig cfg = new AutobkConfig(this);
         Set<String> apps = new java.util.HashSet<>(cfg.getWhitelistPackages());
         apps.removeIf(pkg -> !cfg.trusted(pkg));
@@ -758,7 +868,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (apps.contains(ParsedRecord.PKG_ALIPAY)
                     && (cfg.isNodeCaptureEnabled() || cfg.isOcrCaptureEnabled())) {
                 for (String host : CapturePolicy.EMBEDDED_ALIPAY_HOSTS) {
-                    if (hasInstalledEmbeddedMsp(host)) listenPkgs.add(host);
+                    if (cfg.trustedEmbeddedHost(host)) {
+                        cachedTrustedEmbeddedHosts.add(host);
+                        listenPkgs.add(host);
+                    }
                 }
             }
             info.packageNames = listenPkgs.toArray(new String[0]);
@@ -818,11 +931,17 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         // replace the Activity event. Throttle content locally before querying the signer.
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (windowId < 0 && suspendedPayWindowId >= 0 && suspendedPayWindowPkg.equals(eventPkg)) {
-                AutobkConfig cfg = new AutobkConfig(this);
                 if (event.getWindowId() == suspendedPayWindowId) {
-                    if (!resumeSuspendedPay(event.getEventTime(), cfg)) return;
-                } else if (!tryResumeSuspendedPay(event.getEventTime(), cfg)) {
-                    return;
+                    if (!resumeSuspendedPay(event.getEventTime(), new AutobkConfig(this))) return;
+                } else {
+                    long now = SystemClock.uptimeMillis();
+                    if (lastTryResumeUptime > 0L && now >= lastTryResumeUptime
+                            && now - lastTryResumeUptime < TRY_RESUME_THROTTLE_MS) {
+                        return;
+                    }
+                    if (!tryResumeSuspendedPay(event.getEventTime(), new AutobkConfig(this))) {
+                        return;
+                    }
                 }
             }
             if (windowId < 0 || windowId != event.getWindowId() || !windowPkg.equals(eventPkg)) return;
@@ -850,6 +969,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         AutobkConfig cfg = new AutobkConfig(this);
         Set<String> whitelist = cfg.getWhitelistPackages();
         if (!whitelist.contains(pkg) || !cfg.trusted(pkg)) return;
+        if (embeddedHost) {
+            boolean forceVerify = type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && CapturePolicy.isEmbeddedAlipayMspActivity(String.valueOf(event.getClassName()))
+                    && !(windowId >= 0 && windowPkg.equals(eventPkg))
+                    && !(suspendedPayWindowId >= 0 && suspendedPayWindowPkg.equals(eventPkg));
+            if (!isTrustedEmbeddedHost(eventPkg, cfg, forceVerify)) return;
+        }
         if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
             if (!cfg.isNotifyCaptureEnabled() || AutobkNotificationListener.isConnected()
                     || !(event.getParcelableData() instanceof android.app.Notification)) return;
@@ -887,6 +1013,9 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         clearSuspendedPay();
                         if (pendingDraftConfirm == null) {
                             checkoutDraft = null;
+                            postBiometricUntilUptime = 0L;
+                            postBiometricSessionId = 0L;
+                            postBiometricDialogBound = false;
                             bioChain.reset();
                         }
                         resetWindow();
@@ -935,7 +1064,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 if (payContainer() && windowId >= 0 && lastHit.isEmpty()
                         && windowPkg.equals(eventPkg) && event.getWindowId() >= 0
                         && "android.app.Dialog".equals(cls)
-                        && postBiometricUntilUptime > now && payGate.isArmed(now)) {
+                        && postBiometricUntilUptime > now && postBiometricSessionId == paySessionId
+                        && payGate.isArmed(now)) {
                     List<String> dlgLines = collectEventAndOverlayTexts(event, eventPkg);
                     String dlgCompact = BillTrigger.compact(dlgLines);
                     if (dlgLines.isEmpty() && !PaySuccessGate.isCheckoutOrSensitive(dlgCompact)) {
@@ -977,6 +1107,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     suspendedPayPkg = foreground;
                     suspendedPayWindowPkg = windowPkg;
                     suspendedPayScene = scene;
+                    suspendedPaySessionId = paySessionId;
                     suspendedPayUntilUptime = now + SUSPENDED_TTL_MS;
                     String clsLower = cls == null ? "" : cls.toLowerCase(java.util.Locale.ROOT);
                     suspendedFromBiometricOrLoading = clsLower.contains("fingerprint")
@@ -1031,7 +1162,20 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     && SystemClock.elapsedRealtime() - detailStartedMs > DETAIL_REARM_MS
                     && (CapturePolicy.packetDetail(cls) || CapturePolicy.billDetail(pkg, cls) || isPayScene);
             if (retryDetail || windowId != event.getWindowId() || !windowPkg.equals(eventPkg) || !scene.equals(cls)) {
+                boolean keepPaySession = isPayScene && windowId >= 0 && windowPkg.equals(eventPkg)
+                        && paySessionId > 0L && !isPaySessionDelivered(paySessionId);
                 resetWindow();
+                if (isPayScene && !keepPaySession) {
+                    paySessionId++;
+                    if (pendingDraftConfirm == null) {
+                        checkoutDraft = null;
+                        loggedDraftStashed = false;
+                        postBiometricUntilUptime = 0L;
+                        postBiometricSessionId = 0L;
+                        postBiometricDialogBound = false;
+                        bioChain.reset();
+                    }
+                }
                 foreground = pkg;
                 windowPkg = eventPkg;
                 scene = cls;
@@ -1096,6 +1240,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         AutobkConfig cfg = new AutobkConfig(this);
         if (!cfg.getWhitelistPackages().contains(foreground) || !cfg.trusted(foreground)) return;
+        if (CapturePolicy.isEmbeddedAlipayHost(windowPkg) && !isTrustedEmbeddedHost(windowPkg, cfg, false)) return;
         if (!cfg.isNodeCaptureEnabled() && (!cfg.isOcrCaptureEnabled() || scheduled || attempts > 0)) return;
         inspectWindow(cfg, true, java.util.Collections.emptyList());
     }
@@ -1103,18 +1248,21 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private void inspectWindow(AutobkConfig cfg, boolean refresh, List<String> hints) {
         mainHandler.removeCallbacks(trailingRead);
         String pkg = foreground;
+        boolean nodesEnabled = cfg.isNodeCaptureEnabled();
         lastNodeParseMs = SystemClock.elapsedRealtime();
         List<String> lines = new ArrayList<>();
         billReadUptime = SystemClock.uptimeMillis();
-        if (!readWindow(cfg.isNodeCaptureEnabled() ? lines : null, refresh)) {
-            if (payContainer() && cfg.isNodeCaptureEnabled() && !hints.isEmpty()) {
+        // S1: ALWAYS perform read-only security scan (password/editable/sensitive cues)
+        // even when nodes capture is disabled. Node transaction parsing stays gated on nodesEnabled.
+        if (!readWindow(lines, refresh)) {
+            if (payContainer() && nodesEnabled && !hints.isEmpty()) {
                 String hc = BillTrigger.compact(hints);
                 long nowUp = SystemClock.uptimeMillis();
                 if (!PaySuccessGate.isCheckoutOrSensitive(hc)) {
                     if (PaySuccessGate.isPaySuccessEvidence(pkg, hc) && parseNodes(cfg, hints, true)) return;
                     if (PaySuccessGate.isCompletionCueOnly(pkg, hc)
-                            && checkoutDraft != null && checkoutDraft.isValid(pkg, nowUp)) {
-                        armDraftConfirm(checkoutDraft, cfg);
+                            && checkoutDraft != null && checkoutDraft.isValidForSession(pkg, nowUp, paySessionId)) {
+                        armDraftConfirm(checkoutDraft, cfg, false, windowPkg.isEmpty() ? pkg : windowPkg);
                         return;
                     }
                 }
@@ -1138,11 +1286,10 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 if (cfg.isNodeCaptureEnabled() && !lines.isEmpty()) {
                     stashCheckoutDraft(pkg, lines, nowUp, cfg);
                 }
-                if (postBiometricUntilUptime > nowUp) {
-                    if (inputPresent || text.contains("输入支付密码") || text.contains("验证密码")
-                            || text.contains("支付失败") || text.contains("付款失败") || text.contains("余额不足")) {
+                if (postBiometricUntilUptime > nowUp && postBiometricSessionId == paySessionId) {
+                    if (inputPresent || PaySuccessGate.isPostBiometricVeto(text)) {
                         bioChain.veto();
-                    } else if (!lines.isEmpty()) {
+                    } else if (PaySuccessGate.isPostBiometricProcessing(text)) {
                         bioChain.onPostBiometricProcessing(nowUp);
                     }
                 }
@@ -1153,9 +1300,17 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         if (pay) {
+            long nowUp = SystemClock.uptimeMillis();
+            if (postBiometricUntilUptime > nowUp && postBiometricSessionId == paySessionId) {
+                if (PaySuccessGate.isPostBiometricVeto(text)) {
+                    bioChain.veto();
+                } else if (PaySuccessGate.isPostBiometricProcessing(text)) {
+                    bioChain.onPostBiometricProcessing(nowUp);
+                }
+            }
             if (cfg.isNodeCaptureEnabled() && !lines.isEmpty()
                     && !PaySuccessGate.isCompletionCueOnly(pkg, text)) {
-                stashCheckoutDraft(pkg, lines, SystemClock.uptimeMillis(), cfg);
+                stashCheckoutDraft(pkg, lines, nowUp, cfg);
             }
             payGate.clearSensitive();
             if (!shared && PaySuccessGate.isNonPayPage(text)) {
@@ -1186,15 +1341,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             reportedTitle = true;
             trace("BILL_TITLE_READY");
         }
-        if (!lines.isEmpty() && (!shared || proof || payProof) && parseNodes(cfg, lines, false)) return;
-        if (pay && !lines.isEmpty() && cfg.isNodeCaptureEnabled()
+        if (CapturePolicy.shouldParseNodes(nodesEnabled, !lines.isEmpty())
+                && (!shared || proof || payProof) && parseNodes(cfg, lines, false)) return;
+        if (pay && !lines.isEmpty() && nodesEnabled
                 && PaySuccessGate.isCompletionCueOnly(pkg, text)
-                && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
-            armDraftConfirm(checkoutDraft, cfg);
+                && checkoutDraft != null && checkoutDraft.isValidForSession(pkg, SystemClock.uptimeMillis(), paySessionId)) {
+            armDraftConfirm(checkoutDraft, cfg, false, windowPkg.isEmpty() ? pkg : windowPkg);
             return;
         }
         // Do not merge fragments from a previous transaction into the current page.
-        if (shared && !proof && !hints.isEmpty() && (lines.isEmpty() || nativeTitle)
+        if (nodesEnabled && shared && !proof && !hints.isEmpty() && (lines.isEmpty() || nativeTitle)
                 && BillTrigger.evidence(pkg, hintCompact)
                 && parseNodes(cfg, hints, true)) return;
         if (shared && !proof && !nativeTitle && !(pay && payGate.isArmed(SystemClock.uptimeMillis()))) {
@@ -1288,16 +1444,17 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             String expectedPkg = windowPkg.isEmpty() ? foreground : windowPkg;
             if (root == null || root.getWindowId() != windowId || root.getPackageName() == null
                     || !expectedPkg.contentEquals(root.getPackageName())) return false;
-            nativeTitle = alipayWebContent = inputPresent = false;
+            nativeTitle = alipayWebContent = alipayListDetected = inputPresent = false;
             // XRiver's list exposes many off-screen rows and updates continuously.
             // Reject it by native title before touching any transaction row.
-            if (sharedBill() && ParsedRecord.PKG_ALIPAY.equals(foreground)
-                    && (lines != null || manualBill) && isAlipayList(root)) {
+            if (sharedBill() && ParsedRecord.PKG_ALIPAY.equals(foreground) && isAlipayList(root)) {
+                alipayListDetected = true;
+                if (manualBill) inputPresent = true;
                 if (lines != null) lines.add("账单列表");
-                else inputPresent = true;
                 return true;
             }
-            if (lines != null || manualBill) collectText(root, lines, 0, new int[]{0}, refresh, sharedBill());
+            // Always walk nodes for read-only security scanning (password/editable/sensitive cues).
+            collectText(root, lines, 0, new int[]{0}, refresh, sharedBill());
             nativeTitle &= alipayWebContent;
             return true;
         } catch (RuntimeException e) {
@@ -1322,9 +1479,17 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean bill = CapturePolicy.billDetail(foreground, scene)
                 && (!payContainer() || r.timestampMs != r.capturedAtMs || !r.tradeNo.isEmpty());
         boolean pay = payContainer() && !bill;
+        if (pay && isPaySessionDelivered(paySessionId)) return;
+        if (CapturePolicy.isEmbeddedAlipayHost(windowPkg)) {
+            if (!isTrustedEmbeddedHost(windowPkg, cfg, false)) return;
+            r = r.requireManualConfirm();
+        }
         String key = bill ? BillTrigger.visitKey(r) : r.dedupKey();
         if (lastHit.equals(key)) return;
         if (bill && ConfirmOverlayManager.isShowing()) return;
+        if (pay && paySessionId > 0L) {
+            markPaySessionDelivered(paySessionId);
+        }
         clearSuspendedPay();
         clearCheckoutState();
         generation++;
@@ -1350,16 +1515,20 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (!serviceActive || ticket != generation || locked() || ConfirmOverlayManager.isShowing()
                 || (!sharedBill() && !payGuard && !CapturePolicy.allowScreenshot(foreground, scene))) return false;
         AutobkConfig cfg = new AutobkConfig(this);
-        List<String> proof = (sharedBill() || payGuard) && cfg.isNodeCaptureEnabled() ? new ArrayList<>() : null;
+        boolean nodesEnabled = cfg.isNodeCaptureEnabled();
+        List<String> proof = new ArrayList<>();
         long readStart = SystemClock.uptimeMillis();
         if (!cfg.isOcrCaptureEnabled() || !cfg.getWhitelistPackages().contains(foreground)
-                || !cfg.trusted(foreground) || !readWindow(proof, false) || inputPresent) return false;
-        String text = proof == null ? "" : BillTrigger.compact(proof);
+                || !cfg.trusted(foreground)
+                || (CapturePolicy.isEmbeddedAlipayHost(windowPkg) && !isTrustedEmbeddedHost(windowPkg, cfg, false))
+                || !readWindow(proof, false) || inputPresent || alipayListDetected) return false;
+        if (!payGuard && sensitive(proof)) return false;
+        String text = BillTrigger.compact(proof);
         if (payGuard) {
             if (PaySuccessGate.isCheckoutOrSensitive(text) || PaySuccessGate.isNonPayPage(text)) {
                 return false;
             }
-            if (beforeShot && proof != null && PaySuccessGate.isPaySuccessEvidence(foreground, text)) {
+            if (nodesEnabled && beforeShot && PaySuccessGate.isPaySuccessEvidence(foreground, text)) {
                 billReadUptime = readStart;
                 if (parseNodes(cfg, proof, false)) return false;
             }
@@ -1369,7 +1538,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (!billReady && !payGuard) return false;
             // The body may have loaded during the OCR countdown. Reuse this read
             // rather than starting a screenshot and waiting for the next timer.
-            if (beforeShot && !manualBill && proof != null && BillTrigger.evidence(foreground, text)) {
+            if (nodesEnabled && beforeShot && !manualBill && BillTrigger.evidence(foreground, text)) {
                 billReadUptime = readStart;
                 if (parseNodes(cfg, proof, false)) return false;
             }
@@ -1401,6 +1570,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                     boolean alipayHalfSheet = payGuard && ParsedRecord.PKG_ALIPAY.equals(foreground);
                     if (w.getId() != windowId || !w.isActive() || w.getDisplayId() != Display.DEFAULT_DISPLAY) {
                         if (!(alipayHalfSheet && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                                && w.getDisplayId() == Display.DEFAULT_DISPLAY
                                 && !w.isActive() && !w.isFocused())) {
                             disallowed = true;
                         }
@@ -1466,61 +1636,75 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }, delay);
     }
 
-    private void handleOcr(long ticket, String pkg, String cls, long captured,
+    /** Guarded late delivery for an in-flight payOcr frame that returned after the 3rd-party SDK sheet closed.
+     *  Enforces session dedup, OCR/whitelist/trust/embedded-host checks, and deferred overlay protection. */
+    private boolean handleLatePayOcr(long sessionId, String pkg, String hostPkg, String cls,
+                                     long captured, List<String> lines, String error, boolean allowDialogBound) {
+        if (!serviceActive || locked() || ConfirmOverlayManager.isShowing()
+                || error != null || lines == null || lines.isEmpty()) return false;
+        if (sessionId <= 0L || isPaySessionDelivered(sessionId)) return false;
+        if (ConfirmOverlayManager.wasDispatchedRecently(pkg, 3_000L)) return false;
+        AutobkConfig cfgLate = new AutobkConfig(this);
+        Set<String> wl = cfgLate.getWhitelistPackages();
+        if (!cfgLate.isOcrCaptureEnabled() || !wl.contains(pkg) || !cfgLate.trusted(pkg)) return false;
+        if (CapturePolicy.isEmbeddedAlipayHost(hostPkg) && !cfgLate.trustedEmbeddedHost(hostPkg)) return false;
+        String compactLate = BillTrigger.compact(lines);
+        if (PaySuccessGate.isCheckoutOrSensitive(compactLate) || PaySuccessGate.isNonPayPage(compactLate)) {
+            return false;
+        }
+        ParsedRecord lateRec = new RuleEngine(cfgLate.getMerchantMemory(pkg)).parse(
+                new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured), wl);
+        if (lateRec != null && PaySuccessGate.matchesPaySuccess(lateRec, lines)) {
+            if (CapturePolicy.isEmbeddedAlipayHost(hostPkg)) lateRec = lateRec.requireManualConfirm();
+            markPaySessionDelivered(sessionId);
+            if (cfgLate.isDebugLogEnabled()) trace("PAY_SUCCESS_OCR");
+            if (pendingDraftConfirm != null && pendingDraftConfirm.sessionId == sessionId) {
+                clearDraftConfirm();
+            }
+            if (paySessionId == sessionId) {
+                clearSuspendedPay();
+                clearCheckoutState();
+                generation++;
+                mainHandler.removeCallbacksAndMessages(null);
+                scheduled = false;
+                attempts = PaySuccessGate.MAX_PAY_ATTEMPTS;
+                manualBill = false;
+                lastHit = lateRec.dedupKey();
+            }
+            ConfirmOverlayManager.OverlayBlockedCallback onBlocked = candidate -> {
+                deferredPayRecord = candidate;
+                deferredPayUntilUptime = SystemClock.uptimeMillis() + DEFERRED_PAY_TTL_MS;
+                if (cfgLate.isDebugLogEnabled()) trace("PAY_DEFERRED");
+            };
+            ConfirmOverlayManager.dispatchCandidate(this, lateRec, cfgLate, new AutobkStore(this), 0L, false, onBlocked);
+            return true;
+        }
+        long nowUp = SystemClock.uptimeMillis();
+        boolean flashOk = postBiometricSessionId == sessionId
+                && ((allowDialogBound && postBiometricDialogBound) || postBiometricUntilUptime > nowUp)
+                && PaySuccessGate.isPostBiometricFlashSuccess(pkg, compactLate);
+        if ((flashOk || PaySuccessGate.isCompletionCueOnly(pkg, compactLate))
+                && checkoutDraft != null && checkoutDraft.isValidForSession(pkg, nowUp, sessionId)) {
+            armDraftConfirm(checkoutDraft, cfgLate, true, hostPkg);
+            flushPendingDraftConfirmSoon();
+            return true;
+        }
+        return false;
+    }
+
+    private void handleOcr(long ticket, long sessionId, String pkg, String hostPkg, String cls, long captured,
                            List<String> lines, long elapsed, String error, boolean payOcr) {
         boolean packet = CapturePolicy.packetDetail(cls);
         boolean sameVisit = ticket == generation;
         if (sameVisit) scheduled = false;
+        if (payOcr && isPaySessionDelivered(sessionId)) return;
         if (!sameVisit) {
-            // Alipay 3rd-party SDK sheets often auto-close back to the merchant app while PP-OCRv5 is still running.
-            // If we already captured a valid pay-success frame, deliver it instead of discarding it!
-            if (payOcr && serviceActive && !locked() && error == null && lines != null && !lines.isEmpty()) {
-                String compactLate = BillTrigger.compact(lines);
-                AutobkConfig cfgLate = new AutobkConfig(this);
-                boolean flashOk = postBiometricUntilUptime > SystemClock.uptimeMillis()
-                        && PaySuccessGate.isPostBiometricFlashSuccess(pkg, compactLate);
-                if (!PaySuccessGate.isCheckoutOrSensitive(compactLate) && !PaySuccessGate.isNonPayPage(compactLate)) {
-                    ParsedRecord lateRec = new RuleEngine(cfgLate.getMerchantMemory(pkg)).parse(
-                            new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured),
-                            cfgLate.getWhitelistPackages());
-                    if (lateRec != null && PaySuccessGate.matchesPaySuccess(lateRec, lines)) {
-                        if (cfgLate.isDebugLogEnabled()) trace("PAY_SUCCESS_OCR");
-                        clearCheckoutState();
-                        ConfirmOverlayManager.dispatchCandidate(this, lateRec, cfgLate, new AutobkStore(this), 0L, false, null);
-                        return;
-                    }
-                }
-                if ((flashOk || PaySuccessGate.isCompletionCueOnly(pkg, compactLate))
-                        && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
-                    armDraftConfirm(checkoutDraft, cfgLate);
-                    flushPendingDraftConfirmSoon();
-                }
-            }
+            if (payOcr) handleLatePayOcr(sessionId, pkg, hostPkg, cls, captured, lines, error, false);
             return;
         }
         if (!valid(ticket)) {
-            // Same guard if window closed just before valid(ticket) check completed on a payOcr frame.
-            if (payOcr && serviceActive && !locked() && error == null && lines != null && !lines.isEmpty()) {
-                String compactLate = BillTrigger.compact(lines);
-                AutobkConfig cfgLate = new AutobkConfig(this);
-                boolean flashOk = (postBiometricDialogBound || postBiometricUntilUptime > SystemClock.uptimeMillis())
-                        && PaySuccessGate.isPostBiometricFlashSuccess(pkg, compactLate);
-                if (!PaySuccessGate.isCheckoutOrSensitive(compactLate) && !PaySuccessGate.isNonPayPage(compactLate)) {
-                    ParsedRecord lateRec = new RuleEngine(cfgLate.getMerchantMemory(pkg)).parse(
-                            new CaptureEvent(pkg, cls, lines, ParsedRecord.CH_OCR, captured),
-                            cfgLate.getWhitelistPackages());
-                    if (lateRec != null && PaySuccessGate.matchesPaySuccess(lateRec, lines)) {
-                        if (cfgLate.isDebugLogEnabled()) trace("PAY_SUCCESS_OCR");
-                        deliver(lateRec, cfgLate);
-                        return;
-                    }
-                }
-                if ((flashOk || PaySuccessGate.isCompletionCueOnly(pkg, compactLate))
-                        && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
-                    armDraftConfirm(checkoutDraft, cfgLate);
-                    flushPendingDraftConfirmSoon();
-                    return;
-                }
+            if (payOcr && handleLatePayOcr(sessionId, pkg, hostPkg, cls, captured, lines, error, true)) {
+                return;
             }
             blocked(ticket);
             return;
@@ -1545,17 +1729,14 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             return;
         }
         String compact = BillTrigger.compact(lines);
-        boolean flashSuccess = payOcr && postBiometricDialogBound
-                && PaySuccessGate.isPostBiometricFlashSuccess(pkg, compact);
-        if (flashSuccess && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
-            armDraftConfirm(checkoutDraft, new AutobkConfig(this));
-            return;
-        }
         if (payOcr ? PaySuccessGate.isCheckoutOrSensitive(compact) : sensitive(lines)) {
-            if (payOcr && (compact.contains("输入支付密码") || compact.contains("验证密码") || compact.contains("请验证指纹"))) {
+            long nowUp = SystemClock.uptimeMillis();
+            if (payOcr && (PaySuccessGate.isPostBiometricVeto(compact)
+                    || (postBiometricSessionId == sessionId && postBiometricUntilUptime > nowUp
+                        && (compact.contains("请验证指纹") || compact.contains("验证指纹"))))) {
                 bioChain.veto();
             }
-            if (payOcr) pausePaySensitive(SystemClock.uptimeMillis());
+            if (payOcr) pausePaySensitive(nowUp);
             else pauseSensitiveWindow(true);
             return;
         }
@@ -1570,10 +1751,16 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (payOcr && record != null && !PaySuccessGate.matchesPaySuccess(record, lines)) {
             record = null;
         }
-        if (payOcr && record == null && PaySuccessGate.isCompletionCueOnly(pkg, compact)
-                && checkoutDraft != null && checkoutDraft.isValid(pkg, SystemClock.uptimeMillis())) {
-            armDraftConfirm(checkoutDraft, config);
-            return;
+        if (payOcr && record == null) {
+            long nowUp = SystemClock.uptimeMillis();
+            boolean flashSuccess = postBiometricSessionId == sessionId
+                    && (postBiometricDialogBound || postBiometricUntilUptime > nowUp)
+                    && PaySuccessGate.isPostBiometricFlashSuccess(pkg, compact);
+            if ((flashSuccess || PaySuccessGate.isCompletionCueOnly(pkg, compact))
+                    && checkoutDraft != null && checkoutDraft.isValidForSession(pkg, nowUp, sessionId)) {
+                armDraftConfirm(checkoutDraft, config, true, hostPkg);
+                return;
+            }
         }
         if (payOcr) {
             if (config.isDebugLogEnabled()) {
@@ -1639,6 +1826,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             requestMs = SystemClock.elapsedRealtime();
             if (CapturePolicy.billDetail(foreground, scene)) billShotUptime = SystemClock.uptimeMillis();
             final String pkg = foreground, cls = scene;
+            final String hostPkg = windowPkg.isEmpty() ? foreground : windowPkg;
+            final long sessionId = paySessionId;
             final boolean packet = CapturePolicy.packetDetail(cls);
             final boolean payOcr = CapturePolicy.payResultContainer(pkg, cls)
                     && (!CapturePolicy.sharedBillContainer(pkg, cls) || (!nativeTitle && !manualBill));
@@ -1658,7 +1847,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             return;
                         }
                         AutobkOcrEngine.Callback parsed = (lines, elapsed, error) ->
-                                getMainExecutor().execute(() -> handleOcr(ticket, pkg, cls, captured, lines, elapsed, error, payOcr));
+                                getMainExecutor().execute(() -> handleOcr(ticket, sessionId, pkg, hostPkg, cls, captured, lines, elapsed, error, payOcr));
                         if (packet) {
                             AutobkOcrEngine.recognizePacket(AutobkAccessibilityService.this, image, parsed);
                         } else if (payOcr) {
@@ -1740,7 +1929,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             List<AccessibilityNodeInfo> labels = node.findAccessibilityNodeInfosByText("支付时间");
             for (AccessibilityNodeInfo label : labels) label.recycle();
         }
-        if (node.isPassword() || ((shared || manualBill) && node.isEditable())) {
+        if (CapturePolicy.shouldBlockEditableInput(node.isPassword(), node.isEditable(),
+                node.isVisibleToUser(), node.isFocused(), shared, manualBill, payContainer())) {
             inputPresent = true;
             return;
         }

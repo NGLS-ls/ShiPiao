@@ -1,6 +1,8 @@
 package app.shipiao;
 
 import app.shipiao.autobk.MiniJson;
+import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -8,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Pure-JVM security, SemVer, SHA256SUMS.txt parsing, and response evaluation logic
@@ -22,8 +25,31 @@ public final class RelayHubUpdateCore {
     public static final String PLATFORM = "android";
     public static final String ARCH = "any";
     public static final String INSTALL_MODE = "apk";
+    private static final Pattern STRICT_SEMVER = Pattern.compile("^v?\\d+\\.\\d+\\.\\d+(?:-[A-Za-z0-9.-]+)?$");
 
     private RelayHubUpdateCore() {}
+
+    public static boolean isValidSemVer(String v) {
+        return v != null && STRICT_SEMVER.matcher(v.trim()).matches();
+    }
+
+    /** Verifies child resolves strictly inside parentDir after canonicalization (blocks symlink/traversal). */
+    public static boolean isCanonicalChild(File parentDir, File child) {
+        if (parentDir == null || child == null) return false;
+        try {
+            String dirPath = parentDir.getCanonicalPath();
+            String childPath = child.getCanonicalPath();
+            String prefix = dirPath.endsWith(File.separator) ? dirPath : (dirPath + File.separator);
+            return childPath.startsWith(prefix);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Anti-downgrade guard: downloaded APK versionCode must be strictly greater than installed versionCode. */
+    public static boolean isUpgradeVersionCode(long archiveVersionCode, long installedVersionCode) {
+        return archiveVersionCode > installedVersionCode && installedVersionCode >= 0L;
+    }
 
     public static boolean isTrustedUrl(String raw) {
         if (raw == null || raw.isEmpty() || raw.length() > 2048) return false;
@@ -187,6 +213,11 @@ public final class RelayHubUpdateCore {
             Map<String, Object> doc = MiniJson.parseObject(body == null ? "" : body);
             String srvStatus = asStr(doc.get("status"));
             String latest = asStr(doc.get("latest_version"));
+            if ("update_available".equals(srvStatus) && !latest.isEmpty() && !isValidSemVer(latest)) {
+                out.put("status", "error");
+                out.put("message", "更新版本号未通过安全格式校验");
+                return out;
+            }
             if (!"update_available".equals(srvStatus) || latest.isEmpty()
                     || compareSemVer(latest, currentVersion) <= 0) {
                 out.put("status", "up_to_date");
