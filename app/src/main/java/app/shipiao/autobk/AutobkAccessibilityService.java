@@ -524,6 +524,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         loggedDraftStashed = false;
         postBiometricUntilUptime = 0L;
         postBiometricSessionId = 0L;
+        postBiometricDialogBound = false;
         bioChain.reset();
     }
 
@@ -591,8 +592,19 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean fromBioChain = pendingDraftFromBioChain;
         boolean fromOcr = pendingDraftFromOcr;
         String hostPkg = pendingDraftHostPkg;
-        clearCheckoutState();
-        if (!serviceActive || draft == null || locked() || ConfirmOverlayManager.isShowing()) return;
+        clearDraftConfirm();
+        if (draft == null) return;
+        if (checkoutDraft == null || checkoutDraft.sessionId == draft.sessionId) {
+            checkoutDraft = null;
+            loggedDraftStashed = false;
+            bioChain.reset();
+        }
+        if (postBiometricSessionId == draft.sessionId) {
+            postBiometricUntilUptime = 0L;
+            postBiometricSessionId = 0L;
+            postBiometricDialogBound = false;
+        }
+        if (!serviceActive || locked() || ConfirmOverlayManager.isShowing()) return;
         if (draft.sessionId > 0L && draft.sessionId == deliveredPaySessionId) return;
         if (fromBioChain && ConfirmOverlayManager.wasDispatchedRecently(draft.pkg, 5_000L)) return;
         AutobkConfig cfg = new AutobkConfig(this);
@@ -934,6 +946,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                             checkoutDraft = null;
                             postBiometricUntilUptime = 0L;
                             postBiometricSessionId = 0L;
+                            postBiometricDialogBound = false;
                             bioChain.reset();
                         }
                         resetWindow();
@@ -1090,6 +1103,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                         loggedDraftStashed = false;
                         postBiometricUntilUptime = 0L;
                         postBiometricSessionId = 0L;
+                        postBiometricDialogBound = false;
                         bioChain.reset();
                     }
                 }
@@ -1390,6 +1404,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         boolean bill = CapturePolicy.billDetail(foreground, scene)
                 && (!payContainer() || r.timestampMs != r.capturedAtMs || !r.tradeNo.isEmpty());
         boolean pay = payContainer() && !bill;
+        if (pay && paySessionId > 0L && paySessionId == deliveredPaySessionId) return;
         if (CapturePolicy.isEmbeddedAlipayHost(windowPkg)) {
             r = r.requireManualConfirm();
         }
@@ -1563,8 +1578,19 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (CapturePolicy.isEmbeddedAlipayHost(hostPkg)) lateRec = lateRec.requireManualConfirm();
             deliveredPaySessionId = sessionId;
             if (cfgLate.isDebugLogEnabled()) trace("PAY_SUCCESS_OCR");
-            clearSuspendedPay();
-            clearCheckoutState();
+            if (pendingDraftConfirm != null && pendingDraftConfirm.sessionId == sessionId) {
+                clearDraftConfirm();
+            }
+            if (paySessionId == sessionId) {
+                clearSuspendedPay();
+                clearCheckoutState();
+                generation++;
+                mainHandler.removeCallbacksAndMessages(null);
+                scheduled = false;
+                attempts = PaySuccessGate.MAX_PAY_ATTEMPTS;
+                manualBill = false;
+                lastHit = lateRec.dedupKey();
+            }
             ConfirmOverlayManager.OverlayBlockedCallback onBlocked = candidate -> {
                 deferredPayRecord = candidate;
                 deferredPayUntilUptime = SystemClock.uptimeMillis() + DEFERRED_PAY_TTL_MS;
@@ -1624,10 +1650,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         }
         String compact = BillTrigger.compact(lines);
         if (payOcr ? PaySuccessGate.isCheckoutOrSensitive(compact) : sensitive(lines)) {
-            if (payOcr && PaySuccessGate.isPostBiometricVeto(compact)) {
+            long nowUp = SystemClock.uptimeMillis();
+            if (payOcr && (PaySuccessGate.isPostBiometricVeto(compact)
+                    || (postBiometricSessionId == sessionId && postBiometricUntilUptime > nowUp
+                        && (compact.contains("请验证指纹") || compact.contains("验证指纹"))))) {
                 bioChain.veto();
             }
-            if (payOcr) pausePaySensitive(SystemClock.uptimeMillis());
+            if (payOcr) pausePaySensitive(nowUp);
             else pauseSensitiveWindow(true);
             return;
         }
