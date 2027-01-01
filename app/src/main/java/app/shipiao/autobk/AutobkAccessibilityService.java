@@ -100,6 +100,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private boolean reportedTitle;
     private boolean nativeTitle;
     private boolean alipayWebContent;
+    private boolean alipayListDetected;
     private boolean inputPresent;
     private long lastPacketEntryUptime;
     private long requestMs;
@@ -119,8 +120,6 @@ public final class AutobkAccessibilityService extends AccessibilityService {
     private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!serviceActive) return;
-            AutobkConfig.clearTrustCache();
-            AutobkNotificationListener.clearUidCache();
             String action = intent == null ? null : intent.getAction();
             String changedPkg = intent != null && intent.getData() != null
                     ? intent.getData().getSchemeSpecificPart() : null;
@@ -131,7 +130,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             if (!watched) return;
             if (Intent.ACTION_PACKAGE_CHANGED.equals(action) && changedPkg != null) {
                 // WeChat/Alipay/Taobao dynamically toggle internal components (widgets/mini-programs) at runtime.
-                // Only tear down & re-apply whitelist when the package itself or an MSP Activity changed.
+                // Only clear trust cache & re-apply whitelist when the package itself or an MSP Activity changed.
                 String[] comps = intent.getStringArrayExtra(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST);
                 boolean relevant = false;
                 if (comps != null) {
@@ -144,6 +143,8 @@ public final class AutobkAccessibilityService extends AccessibilityService {
                 }
                 if (!relevant) return;
             }
+            AutobkConfig.clearTrustCache();
+            AutobkNotificationListener.clearUidCache();
             applyWhitelistConfig();
         }
     };
@@ -1443,12 +1444,13 @@ public final class AutobkAccessibilityService extends AccessibilityService {
             String expectedPkg = windowPkg.isEmpty() ? foreground : windowPkg;
             if (root == null || root.getWindowId() != windowId || root.getPackageName() == null
                     || !expectedPkg.contentEquals(root.getPackageName())) return false;
-            nativeTitle = alipayWebContent = inputPresent = false;
+            nativeTitle = alipayWebContent = alipayListDetected = inputPresent = false;
             // XRiver's list exposes many off-screen rows and updates continuously.
             // Reject it by native title before touching any transaction row.
             if (sharedBill() && ParsedRecord.PKG_ALIPAY.equals(foreground) && isAlipayList(root)) {
+                alipayListDetected = true;
+                if (manualBill) inputPresent = true;
                 if (lines != null) lines.add("账单列表");
-                else inputPresent = true;
                 return true;
             }
             // Always walk nodes for read-only security scanning (password/editable/sensitive cues).
@@ -1519,7 +1521,7 @@ public final class AutobkAccessibilityService extends AccessibilityService {
         if (!cfg.isOcrCaptureEnabled() || !cfg.getWhitelistPackages().contains(foreground)
                 || !cfg.trusted(foreground)
                 || (CapturePolicy.isEmbeddedAlipayHost(windowPkg) && !isTrustedEmbeddedHost(windowPkg, cfg, false))
-                || !readWindow(proof, false) || inputPresent) return false;
+                || !readWindow(proof, false) || inputPresent || alipayListDetected) return false;
         if (!payGuard && sensitive(proof)) return false;
         String text = BillTrigger.compact(proof);
         if (payGuard) {

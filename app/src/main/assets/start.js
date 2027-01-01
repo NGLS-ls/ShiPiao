@@ -143,8 +143,9 @@ function save() {
     : Phone.save(demo, JSON.stringify(book));
   if (error) {
     try {
+      const beforeRev = getBookRevision(bookId);
       book = readBook(bookId);
-      lastRevision = getBookRevision(bookId);
+      lastRevision = beforeRev;
     } catch (e) {
       toast('刷新账本失败：' + e.message);
       return false;
@@ -161,6 +162,7 @@ function switchBook(idOrDemo) {
   const id = normalizeBookId(idOrDemo);
   loadBooks();
   let nextBook;
+  const beforeRev = getBookRevision(id);
   try {
     nextBook = readBook(id);
   } catch (e) {
@@ -173,7 +175,7 @@ function switchBook(idOrDemo) {
   bookId = id;
   demo = id === 'demo';
   book = nextBook;
-  lastRevision = getBookRevision(id);
+  lastRevision = beforeRev;
   if (!demo && typeof autoSettleDueSubs === 'function' && autoSettleDueSubs(demo) > 0) {
     save();
   }
@@ -227,10 +229,10 @@ function refresh(changed) {
   let bookChanged = false;
   if (!bookUnchangedByRev) {
     const old = rev === null || lastRevision === null ? JSON.stringify(book) : null;
+    const beforeRev = getBookRevision(bookId);
     book = readBook(bookId);
-    const nextRev = getBookRevision(bookId);
-    bookChanged = old !== null ? old !== JSON.stringify(book) : nextRev !== lastRevision;
-    lastRevision = nextRev;
+    bookChanged = old !== null ? old !== JSON.stringify(book) : beforeRev !== lastRevision;
+    lastRevision = beforeRev;
   }
   if (bookChanged || lastDay !== todayStr || changed || lastPending !== count) {
     lastDay = todayStr;

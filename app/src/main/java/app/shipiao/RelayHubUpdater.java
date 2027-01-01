@@ -300,8 +300,15 @@ public final class RelayHubUpdater {
                 File partFile = null;
                 HttpsURLConnection conn = null;
                 try {
-                    conn = (HttpsURLConnection) new URL(sumsUrl).openConnection();
-                    activeConn = conn;
+                    HttpsURLConnection openedSums = (HttpsURLConnection) new URL(sumsUrl).openConnection();
+                    synchronized (stateLock) {
+                        if (closed || requestSeq.get() != mySeq) {
+                            try { openedSums.disconnect(); } catch (Throwable ignored) {}
+                            return;
+                        }
+                        conn = openedSums;
+                        activeConn = conn;
+                    }
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(15000);
@@ -311,8 +318,10 @@ public final class RelayHubUpdater {
                     }
                     String sumsText = readStreamUtf8(conn.getInputStream(), 256 * 1024);
                     conn.disconnect();
+                    synchronized (stateLock) {
+                        if (activeConn == conn) activeConn = null;
+                    }
                     conn = null;
-                    activeConn = null;
 
                     if (closed || requestSeq.get() != mySeq) return;
 
@@ -338,8 +347,16 @@ public final class RelayHubUpdater {
                     if (partFile.exists()) partFile.delete();
                     cleanupOldUpdateFiles(updatesDir, partFile, null);
 
-                    conn = (HttpsURLConnection) new URL(dlUrl).openConnection();
-                    activeConn = conn;
+                    HttpsURLConnection openedDl = (HttpsURLConnection) new URL(dlUrl).openConnection();
+                    synchronized (stateLock) {
+                        if (closed || requestSeq.get() != mySeq) {
+                            try { openedDl.disconnect(); } catch (Throwable ignored) {}
+                            if (partFile.exists()) partFile.delete();
+                            return;
+                        }
+                        conn = openedDl;
+                        activeConn = conn;
+                    }
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(30000);
@@ -422,15 +439,17 @@ public final class RelayHubUpdater {
                     // S4: Verify packageName, signing certificates, anti-downgrade versionCode, and canonical path BEFORE renameTo
                     verifyApkArchive(partFile, updatesDir, null);
 
-                    if (finalFile.exists()) finalFile.delete();
-                    if (!partFile.renameTo(finalFile)) {
-                        throw new IOException("写入最终安装包失败");
-                    }
-                    partFile = null;
-                    cleanupOldUpdateFiles(updatesDir, finalFile, null);
-
                     synchronized (stateLock) {
-                        if (requestSeq.get() != mySeq) return;
+                        if (closed || requestSeq.get() != mySeq) {
+                            if (partFile.exists()) partFile.delete();
+                            return;
+                        }
+                        if (finalFile.exists()) finalFile.delete();
+                        if (!partFile.renameTo(finalFile)) {
+                            throw new IOException("写入最终安装包失败");
+                        }
+                        partFile = null;
+                        cleanupOldUpdateFiles(updatesDir, finalFile, null);
                         downloadedApk = finalFile;
                         verifiedSha256 = expectedSha;
                         status = "ready";
@@ -445,8 +464,8 @@ public final class RelayHubUpdater {
                 } finally {
                     synchronized (stateLock) {
                         if (requestSeq.get() == mySeq) checkInFlight = false;
+                        if (activeConn == conn) activeConn = null;
                     }
-                    activeConn = null;
                     if (conn != null) {
                         try { conn.disconnect(); } catch (Throwable ignored) {}
                     }
@@ -470,9 +489,9 @@ public final class RelayHubUpdater {
                     verifyApkArchive(apkFile, updatesDir, expectedSha);
                     launchInstaller(apkFile);
                 } catch (Exception e) {
-                    if (apkFile != null && apkFile.exists()) apkFile.delete();
                     synchronized (stateLock) {
                         if (requestSeq.get() == mySeq) {
+                            if (apkFile != null && apkFile.exists()) apkFile.delete();
                             downloadedApk = null;
                             verifiedSha256 = "";
                         }

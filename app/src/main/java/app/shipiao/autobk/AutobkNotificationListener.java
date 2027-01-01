@@ -35,8 +35,8 @@ public final class AutobkNotificationListener extends NotificationListenerServic
 
     private static final ConcurrentHashMap<String, UidCacheEntry> UID_CACHE = new ConcurrentHashMap<>();
     private static volatile boolean connected;
-    private AutobkConfig cachedCfg;
-    private AutobkStore cachedStore;
+    private volatile AutobkConfig cachedCfg;
+    private volatile AutobkStore cachedStore;
 
     public static boolean isConnected() {
         return connected;

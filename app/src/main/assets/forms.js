@@ -149,14 +149,19 @@ function entry(original = {}) {
         : '已记 ' + t.title + ' ' + fmtP(n, t.currency);
       const undoFn = original.id ? null : () => undoTxn(t.id);
       const nextAcct = draft.accountId;
-      const complete = () => {
-        savingTicket = false;
-        closeAll();
-        render(true);
-        if (msg) toast(msg, undoFn);
-        if (k === '再记') entry({ accountId: nextAcct });
-      };
       const topEl = $('article.entry .entryTop');
+      const complete = (fromTimer) => {
+        savingTicket = false;
+        if (!fromTimer || (topEl && topEl.isConnected)) {
+          closeAll();
+          render(true);
+          if (msg) toast(msg, undoFn);
+          if (k === '再记') entry({ accountId: nextAcct });
+        } else {
+          render(true);
+          if (msg) toast(msg, undoFn);
+        }
+      };
       const allowMotion = !(typeof reduced === 'function' && reduced());
       if (book?.haptic) Phone.haptic();
       if (allowMotion && topEl) {
@@ -164,9 +169,9 @@ function entry(original = {}) {
         topEl.classList.remove('is-issuing');
         void topEl.offsetWidth;
         topEl.classList.add('is-issuing');
-        setTimeout(complete, 180);
+        setTimeout(() => complete(true), 180);
       } else {
-        complete();
+        complete(false);
       }
       return;
     } else if (k === '+' || k === '-') expr = String(result()) + k;
