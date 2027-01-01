@@ -500,6 +500,22 @@ public final class BillTriggerTest {
         check(PaySuccessGate.isTransientPayOverlay("com.alipay.mobile.verifyidentity.module.fingerprint.FingerprintActivity")
                 && PaySuccessGate.isTransientPayOverlay("com.alipay.android.msp.ui.views.FullScreenBgActivity"),
                 "Alipay biometric/backdrop overlays recognized as transient");
+        // Embedded in-process Alipay MSP cashier inside Taobao / Eleme / Xianyu / Gaode
+        check(CapturePolicy.isEmbeddedAlipayHost("com.taobao.taobao")
+                && CapturePolicy.isEmbeddedAlipayHost("me.ele")
+                && CapturePolicy.isEmbeddedAlipayHost("com.taobao.idlefish")
+                && CapturePolicy.isEmbeddedAlipayHost("com.autonavi.minimap")
+                && !CapturePolicy.isEmbeddedAlipayHost(PKG_ALIPAY)
+                && !CapturePolicy.isEmbeddedAlipayHost("com.android.settings"),
+                "embedded Alipay MSP host whitelist");
+        check(CapturePolicy.isEmbeddedAlipayMspActivity("com.alipay.android.msp.ui.views.MspContainerActivity")
+                && CapturePolicy.isEmbeddedAlipayMspActivity("com.alipay.android.msp.ui.views.MspUniRenderActivity")
+                && !CapturePolicy.isEmbeddedAlipayMspActivity("com.taobao.android.detail.alittdetail.TTDetailActivity")
+                && !CapturePolicy.isEmbeddedAlipayMspActivity("com.taobao.tao.alipay.cashdesk.CashDeskActivity"),
+                "embedded MSP activity fence blocks all Taobao shopping pages");
+        check(CapturePolicy.isEmbeddedAlipayMspOverlay("com.alipay.mobile.verifyidentity.module.fingerprint.FingerprintCheckActivity")
+                && !CapturePolicy.isEmbeddedAlipayMspOverlay("com.taobao.android.detail.alittdetail.TTDetailActivity"),
+                "embedded MSP overlay fence allows FingerprintCheckActivity only");
         ParsedRecord aliFly = parse(PKG_ALIPAY, "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity",
                 CH_OCR, "付款成功|美团外卖|¥26.50|完成", NOW);
         check(aliFly != null && aliFly.amountFen == 2650 && TYPE_EXPENSE.equals(aliFly.type),
